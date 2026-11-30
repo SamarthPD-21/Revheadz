@@ -210,7 +210,7 @@ rr = [c for c in contacts if not c[0]]
 if fr and rr:
     fx, fz = sum(c[1] for c in fr) / len(fr), sum(c[2] for c in fr) / len(fr)
     rx, rz = sum(c[1] for c in rr) / len(rr), sum(c[2] for c in rr) / len(rr)
-    pitch = math.atan2(fz - rz, fx - rx)
+    pitch = math.atan((fz - rz) / (fx - rx))  # (the slope, whichever way the nose points)
     if abs(math.degrees(pitch)) > 0.05:
         turn = Matrix.Translation((rx, 0, rz)) @ Matrix.Rotation(pitch, 4, "Y") @ Matrix.Translation((-rx, 0, -rz))
         for o in [o for o in bpy.data.objects if o.parent is None]:
