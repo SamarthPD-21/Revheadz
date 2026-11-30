@@ -1,6 +1,15 @@
 import type { MouseEvent, PointerEvent } from "react";
 
 /**
+ * Android pops a context menu after a long press, and the press it interrupts is cancelled:
+ * the gas pedal let go while the thumb is still on it. A mouse's right click is left alone.
+ */
+export function blockTouchMenu(e: MouseEvent): void {
+  const type = (e.nativeEvent as globalThis.PointerEvent).pointerType;
+  if (type === "touch" || type === "pen") e.preventDefault();
+}
+
+/**
  * Fires on finger/mouse *down* rather than click, so buttons work while another finger
  * is holding the throttle (mobile browsers often drop clicks during multitouch).
  * Keyboard activation (Enter/Space) still arrives as a click with detail 0.

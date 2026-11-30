@@ -48,12 +48,13 @@ body {
   overflow: hidden;
   background: #07060d;
   --edge: max(0.75rem, env(safe-area-inset-left));
+  --edge-r: max(0.75rem, env(safe-area-inset-right));
   --hud-top: 3.6rem;
 }
 .drive-stage { position: absolute; inset: 0; }
 .drive-header {
   position: absolute; top: 0; left: 0; right: 0; z-index: 20;
-  padding: 0.6rem var(--edge) 1.4rem;
+  padding: max(0.6rem, env(safe-area-inset-top)) var(--edge-r) 1.4rem var(--edge);
   background: linear-gradient(to bottom, rgba(7, 6, 13, 0.82), rgba(7, 6, 13, 0));
 }
 .drive-start {
@@ -62,8 +63,10 @@ body {
 }
 @media (min-width: 640px) { .drive { --hud-top: 4.25rem; } }
 /* phones: the full-screen button gives way to the car's name (the sound switch stays) */
-@media (max-width: 639px) {
+@media (max-width: 639px) and (pointer: fine) {
   .drive-fs { display: none !important; }
+}
+@media (max-width: 639px) {
   .drive-header .segmented > button { padding: 0.3rem 0.5rem; }
 }
 .drive-status { position: absolute; left: 50%; top: calc(var(--hud-top) + 0.2rem); transform: translateX(-50%); font-size: 11px; color: #a1a1aa; pointer-events: none; }
@@ -84,17 +87,17 @@ body {
 .drive-touch { display: none; }
 @media (pointer: coarse) {
   .drive-touch {
-    position: absolute; left: var(--edge); right: var(--edge); bottom: max(0.75rem, env(safe-area-inset-bottom)); z-index: 10;
+    position: absolute; left: var(--edge); right: var(--edge-r); bottom: max(0.75rem, env(safe-area-inset-bottom)); z-index: 10;
     display: flex; align-items: flex-end; justify-content: space-between; pointer-events: none;
   }
   .drive-touch > * { pointer-events: auto; }
   .drive-touch-left { display: flex; flex-direction: column; gap: 0.4rem; width: 10.5rem; }
-  .drive-touch-left .ctl { padding-top: 0.55rem; padding-bottom: 0.55rem; background: rgba(24, 24, 30, 0.55); }
+  .drive-touch-left .ctl { min-height: 2.75rem; padding-top: 0.55rem; padding-bottom: 0.55rem; background: rgba(24, 24, 30, 0.55); }
   .drive-touch-brake { height: 4.75rem; }
   .drive-touch-gas { width: 4.5rem; height: 9.75rem; }
   .drive-touch .pedal { background: rgba(24, 24, 30, 0.45); }
   .drive-touch .brake-pad { background: rgba(127, 29, 29, 0.3); }
-  .drive .track-cluster { right: calc(var(--edge) + 5.25rem); }
+  .drive .track-cluster { right: calc(var(--edge-r) + 5.25rem); }
 }
 /* portrait phones: the pads take the bottom, so the gauges go above them */
 @media (pointer: coarse) and (orientation: portrait) {
@@ -107,6 +110,54 @@ body {
   .drive-touch-gas { height: 8.25rem; }
   .drive-start .ignition { width: 4.5rem; }
 }
+
+/* ---- Phones while driving ------------------------------------------------
+   Only what a thumb needs stays on screen: the car, the key, the gauges, the pedals and one
+   menu button. Everything else in the header folds into that menu. On a computer the menu
+   wrapper is invisible to layout and the header looks as it always has. */
+.drive-more, .drive-more-items { display: contents; }
+.drive-more-btn, .drive-more-label { display: none; }
+@media (max-width: 639px) and (pointer: fine) { .hide-narrow { display: none !important; } }
+@media (pointer: coarse) and (max-width: 940px) {
+  .phone-hide, .picker-eyebrow, .drive-more-hide, .drive .track-boost { display: none !important; }
+  .drive-more { display: block; position: relative; }
+  .drive-more-btn {
+    display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.12); background: rgba(10, 11, 16, 0.55); color: #e4e4e7;
+    transition: background-color 120ms ease, color 120ms ease, transform 120ms ease;
+  }
+  .drive-more-btn:active { transform: scale(0.94); }
+  .drive-more[data-open] .drive-more-btn { background: #f4f4f5; color: #0b0b0f; border-color: transparent; }
+  .drive-more-items { display: none; }
+  .drive-more[data-open] .drive-more-items {
+    position: absolute; right: 0; top: calc(100% + 0.5rem); z-index: 40;
+    display: flex; flex-direction: column; gap: 1px;
+    width: min(17rem, calc(100vw - var(--edge) - var(--edge-r)));
+    max-height: calc(100dvh - var(--hud-top) - max(1rem, env(safe-area-inset-bottom)));
+    overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
+    padding: 0.35rem; border-radius: 1rem; background: rgba(10, 11, 16, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.08); box-shadow: 0 18px 40px -12px rgba(0, 0, 0, 0.7);
+    transform-origin: top right; animation: drive-more-in 140ms ease-out;
+  }
+  .drive-more-items > button, .drive-more-items > a, .drive-more-items > .volume > button {
+    display: flex !important; align-items: center; justify-content: flex-start; gap: 0.8rem;
+    width: 100% !important; height: auto !important; min-height: 2.75rem; padding: 0 0.8rem !important;
+    border: 0 !important; border-radius: 0.7rem; background: transparent !important; box-shadow: none !important;
+    color: #e4e4e7 !important; font-size: 0.875rem; font-weight: 500; text-align: left;
+  }
+  .drive-more-items > button:active, .drive-more-items > a:active, .drive-more-items > .volume > button:active { background: rgba(255, 255, 255, 0.07) !important; }
+  .drive-more-items > .volume { display: block; padding: 0; border: 0; background: none; }
+  .drive-more-items input[type="range"] { display: none !important; }
+  .drive-more-items > .segmented { display: flex; margin: 0.3rem 0.45rem; }
+  .drive-more-items > .segmented > button { flex: 1; min-height: 2.5rem; }
+  .drive-more-label, .drive-more-items .cruise-btn-label { display: inline; font-size: 0.875rem; font-weight: 500; }
+  /* touch targets in the header: a thumb, not a cursor */
+  .drive-header .picker-trigger { min-height: 2.75rem; }
+  .drive-more-caption { display: block; padding: 0.5rem 0.8rem 0; font-size: 0.75rem; font-weight: 500; color: #a1a1aa; }
+  .drive .track-status { text-transform: none; letter-spacing: 0; font-size: 0.75rem; }
+}
+@keyframes drive-more-in { from { opacity: 0; transform: scale(0.96) translateY(-4px); } }
+@media (prefers-reduced-motion: reduce) { .drive-more[data-open] .drive-more-items { animation: none; } }
 
 /* Start button breathes softly until the engine is started (no layout-affecting scale). */
 @keyframes ignition-breathe {
@@ -875,12 +926,18 @@ button.menu-option:hover { background: #17171d; }
   position: absolute; inset: 0; z-index: 30; display: flex; flex-direction: column; align-items: center; justify-content: center;
   background: radial-gradient(ellipse at 50% 60%, #141824, #05060a 70%); text-align: center; padding: 1rem;
 }
-.cruise-loading { font-size: 0.8rem; letter-spacing: 0.24em; text-transform: uppercase; color: #a1a1aa; animation: cruise-pulse 1.4s ease-in-out infinite; }
+.cruise-loading { font-size: 0.9rem; color: #a1a1aa; animation: cruise-pulse 1.4s ease-in-out infinite; }
 @keyframes cruise-pulse { 50% { opacity: 0.4; } }
 /* the HUD steps aside when nothing has moved for a while; H hides it all */
 .cruise-fade { transition: opacity 600ms ease; }
 .cruise[data-idle="1"] .cruise-fade { opacity: 0; pointer-events: none; }
 .cruise[data-idle="1"] .cruise-cluster { opacity: 0.55; }
+/* on a touch screen a faded header still takes the tap: with no hover to bring it back first,
+   a tap on the menu or the key would otherwise only wake the HUD and do nothing */
+@media (pointer: coarse) {
+  .cruise[data-idle="1"] .drive-header { opacity: 0.4; pointer-events: auto; }
+  .cruise[data-idle="1"] .drive-header:has(.drive-more[data-open]) { opacity: 1; }
+}
 .cruise-cluster { transition: opacity 600ms ease; }
 .cruise[data-hidden="1"] .cruise-fade, .cruise[data-hidden="1"] .cruise-cluster, .cruise[data-hidden="1"] .cruise-panel { opacity: 0; pointer-events: none; }
 .cruise .drive-header { background: linear-gradient(to bottom, rgba(5, 6, 10, 0.55), rgba(5, 6, 10, 0)); }
@@ -895,7 +952,8 @@ button.menu-option:hover { background: #17171d; }
 }
 .cruise-pilot span { margin-left: 0.5rem; color: #71717a; font-size: 0.66rem; }
 .cruise-panel {
-  position: absolute; right: var(--edge); top: var(--hud-top); z-index: 25; width: min(21rem, calc(100vw - 1.5rem));
+  position: absolute; right: var(--edge-r); top: var(--hud-top); z-index: 25; width: min(21rem, calc(100vw - 1.5rem));
+  max-height: calc(100dvh - var(--hud-top) - max(0.75rem, env(safe-area-inset-bottom))); overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
   display: flex; flex-direction: column; gap: 0.5rem; padding: 0.8rem; border-radius: 12px;
   background: rgba(10, 11, 16, 0.78); border: 1px solid rgba(255, 255, 255, 0.08); backdrop-filter: blur(10px);
   font-size: 0.75rem; color: #d4d4d8;
@@ -904,7 +962,7 @@ button.menu-option:hover { background: #17171d; }
 .cruise-panel .segmented { display: flex; }
 .cruise-panel .segmented > button { flex: 1; }
 .cruise-row { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-top: 0.15rem; }
-.cruise-label { font-size: 0.64rem; letter-spacing: 0.1em; text-transform: uppercase; color: #71717a; }
+.cruise-label { font-size: 0.75rem; font-weight: 600; color: #a1a1aa; }
 .cruise-clock { font-family: var(--font-mono); font-size: 0.95rem; color: #fafafa; margin-right: auto; }
 .cruise-hint { font-family: var(--font-mono); font-size: 0.62rem; color: #52525b; }
 /* a feature still being tuned */
@@ -938,7 +996,7 @@ button.menu-option:hover { background: #17171d; }
 .cruise-btn-label { font-size: 0.75rem; font-weight: 600; }
 @media (max-width: 640px) { .cruise-btn-label { display: none; } .cruise-settings-btn { padding: 0 0.55rem; } }
 /* settings: tabs along the top, a close button, and the frame counter in the corner */
-.cruise-settings { max-height: calc(100dvh - 6rem); overflow-y: auto; }
+
 .cruise-tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid #27272a; margin: 0.1rem 0 0.35rem; }
 .cruise-tabs > button { flex: 1; padding: 0.4rem 0.2rem; font-size: 0.72rem; font-weight: 600; color: #a1a1aa; border-bottom: 2px solid transparent; margin-bottom: -1px; transition: color 0.15s, border-color 0.15s; }
 .cruise-tabs > button:hover { color: #fff; }
@@ -976,11 +1034,10 @@ button.menu-option:hover { background: #17171d; }
   }
   .cruise-touch[data-tilt="1"] .cruise-steer { visibility: hidden; }
   .cruise-pedals { display: flex; flex-direction: column; gap: 0.45rem; width: 10rem; }
-  .cruise-pedals .ctl { padding-top: 0.4rem; padding-bottom: 0.4rem; font-size: 0.9rem; background: rgba(24, 24, 30, 0.55); }
+  .cruise-pedals .ctl { min-height: 2.75rem; padding-top: 0.4rem; padding-bottom: 0.4rem; font-size: 0.9rem; background: rgba(24, 24, 30, 0.55); }
   .cruise-pedal-row { display: flex; align-items: flex-end; gap: 0.5rem; }
   .cruise-touch .drive-touch-brake { flex: 1; width: auto; height: 5rem; }
   .cruise-touch .drive-touch-gas { flex: 1; width: auto; height: 7.25rem; }
-  .cruise-touch .brake-pad { letter-spacing: 0.12em; }
   .cruise .track-cluster, .cruise .cruise-keys { display: none; }
   .cruise-map { width: 6rem; height: 6rem; top: calc(var(--hud-top, 3.6rem) + 0.6rem); bottom: auto; }
 
@@ -1006,7 +1063,7 @@ button.menu-option:hover { background: #17171d; }
     position: absolute; inset: 0.7rem 0.75rem 1.9rem; border-radius: 0.4rem;
     background: repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0.45) 0 4px, rgba(255, 255, 255, 0.07) 4px 9px);
   }
-  .gas-pedal-label { position: absolute; inset: auto 0 0.55rem; text-align: center; font-size: 0.66rem; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase; color: #d4d4d8; }
+  .gas-pedal-label { position: absolute; inset: auto 0 0.5rem; text-align: center; font-size: 0.875rem; font-weight: 600; color: #d4d4d8; }
   .gas-pedal[data-on="1"] { transform: translateY(3px) scaleY(0.97); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 1px 0 #111114, 0 0 0 1px var(--accent); }
   .gas-pedal[data-on="1"] .gas-pedal-label { color: var(--accent); }
 }
@@ -1034,4 +1091,4 @@ button.menu-option:hover { background: #17171d; }
 .cruise-lights { display: inline-flex; gap: 0.25rem; }
 .cruise-lights i { font-style: normal; font-family: var(--font-sans, inherit); font-size: 0.55rem; font-weight: 800; letter-spacing: 0.06em; padding: 0.05rem 0.28rem; border-radius: 0.2rem; border: 1px solid #3f3f46; color: #52525b; }
 .cruise-lights i.lit { color: #1c1917; background: #f59e0b; border-color: #f59e0b; box-shadow: 0 0 8px #f59e0b88; }
-.cruise-stalled { font-size: 0.8rem; font-weight: 800; letter-spacing: 0.24em; text-transform: uppercase; color: #f87171; text-shadow: 0 1px 8px #000; }
+.cruise-stalled { font-size: 0.95rem; font-weight: 700; color: #f87171; text-shadow: 0 1px 8px #000; }

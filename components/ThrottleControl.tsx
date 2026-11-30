@@ -73,7 +73,7 @@ export function ThrottleControl({ input, accent }: { input: InputManager; accent
         className="absolute inset-0 origin-bottom transition-transform duration-75 ease-out"
         style={{ transform: "scaleY(0)", background: `linear-gradient(to top, ${accent}, ${accent}bb 85%, ${accent}66)` }}
       />
-      <span className="pointer-events-none absolute inset-x-0 top-2 text-center text-[10px] font-bold uppercase tracking-[0.2em] text-white/80">
+      <span className="pointer-events-none absolute inset-x-0 top-2 text-center text-xs font-semibold text-white/80">
         Gas
       </span>
       <span ref={readout} className="pointer-events-none absolute inset-x-0 bottom-2 text-center font-mono text-xs font-bold text-white/90">

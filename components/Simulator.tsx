@@ -15,11 +15,13 @@ import { IgnitionButton } from "./IgnitionButton";
 import { ShiftButtons } from "./ShiftButtons";
 import { ThrottleControl } from "./ThrottleControl";
 import { TrackView } from "./TrackView";
-import { pressHandlers } from "./press";
+import { blockTouchMenu, pressHandlers } from "./press";
 import { KeyLegend } from "./KeyLegend";
 import { LogoMark } from "./Logo";
 import { flash } from "./useFrame";
 import { VehiclePicker, type PickerVehicle } from "./VehiclePicker";
+import { DriveMore } from "./DriveMore";
+import { useGestureResume } from "./useGestureResume";
 import { markDriven } from "../lib/garageStore";
 import { loadTrackTime, saveTrackTime, type TimeOfDay } from "../lib/ui/trackTime";
 
@@ -234,6 +236,9 @@ export default function Simulator({ vehicle, prev, next, maxKmh, garage }: Props
     };
   }, [rig, vehicle.id]);
 
+  useGestureResume(() => {
+    if (rig.audio.current.unlocked) rig.audio.current.unlock();
+  });
   const { sim, input, press, setSound } = rig;
   const { ignition } = useEngineState(sim.store);
   const canSwitch = Boolean(vehicle.ui.recorded && vehicle.audioGenerated);
@@ -247,7 +252,7 @@ export default function Simulator({ vehicle, prev, next, maxKmh, garage }: Props
     "grid h-9 w-9 shrink-0 place-items-center rounded-full border border-white/10 bg-white/5 text-zinc-300 transition hover:border-white/25 hover:text-white active:scale-90";
 
   return (
-    <main ref={mainRef} className="drive" style={{ "--accent": accent } as React.CSSProperties}>
+    <main ref={mainRef} className="drive" onContextMenu={blockTouchMenu} style={{ "--accent": accent } as React.CSSProperties}>
       {/* the strip fills the screen; everything else floats over it */}
       <section className="drive-stage" aria-label="Drag strip">
         <TrackView sim={sim} vehicle={vehicle} subscribe={rig.subscribe} maxKmh={maxKmh} timeOfDay={timeOfDay} />
@@ -258,7 +263,7 @@ export default function Simulator({ vehicle, prev, next, maxKmh, garage }: Props
           <Link href="/playground" className="group mr-1 flex shrink-0 items-center gap-2 rounded-xl p-0.5 transition active:scale-95" aria-label="Back to the playground" title="Playground">
             <LogoMark className="h-9 w-9 transition group-hover:brightness-125" />
           </Link>
-          <Link href={`/drive/${prev.id}`} className={navLink} aria-label={`Previous vehicle: ${prev.name}`} title={`${prev.name} ( [ )`}>
+          <Link href={`/drive/${prev.id}`} className={`${navLink} phone-hide`} aria-label={`Previous vehicle: ${prev.name}`} title={`${prev.name} ( [ )`}>
             <Chevron dir="left" />
           </Link>
           <VehiclePicker
@@ -266,18 +271,20 @@ export default function Simulator({ vehicle, prev, next, maxKmh, garage }: Props
             vehicles={garage}
             eyebrow={[vehicle.ui.make ?? vehicle.ui.category, vehicle.ui.year, vehicle.ui.layout].filter(Boolean).join(" · ")}
           />
-          <Link href={`/drive/${next.id}`} className={navLink} aria-label={`Next vehicle: ${next.name}`} title={`${next.name} ( ] )`}>
+          <Link href={`/drive/${next.id}`} className={`${navLink} phone-hide`} aria-label={`Next vehicle: ${next.name}`} title={`${next.name} ( ] )`}>
             <Chevron dir="right" />
           </Link>
         </div>
         <div className="flex items-center gap-1.5 sm:gap-2">
           <IgnitionButton store={sim.store} onPress={press} pending={pending} subscribe={rig.subscribe} compact />
-          <Link href={`/cruise/${vehicle.id}`} className="chip shrink-0 max-sm:hidden!" title={`Take the ${vehicle.name} for a cruise`}>
-            Cruise
+          <DriveMore>
+          <Link href={`/cruise/${vehicle.id}`} className="chip shrink-0 hide-narrow" title={`Take the ${vehicle.name} for a cruise`}>
+            <span className="drive-more-hide">Cruise</span>
+            <span className="drive-more-label">Take it for a cruise</span>
           </Link>
           <button
             type="button"
-            className={`${iconBtn} max-sm:hidden!`}
+            className={`${iconBtn} hide-narrow`}
             onClick={() => {
               const next = timeOfDay === "night" ? "dusk" : "night";
               setTimeOfDay(next);
@@ -287,9 +294,11 @@ export default function Simulator({ vehicle, prev, next, maxKmh, garage }: Props
             title={timeOfDay === "night" ? "Dusk" : "Night"}
           >
             <TimeIcon time={timeOfDay} />
+            <span className="drive-more-label">{timeOfDay === "night" ? "Dusk on the strip" : "Night on the strip"}</span>
           </button>
+          {canSwitch && <span className="drive-more-label drive-more-caption" aria-hidden>Engine sound</span>}
           {canSwitch && (
-            <div className="segmented" role="group" aria-label="Sound source">
+            <div className="segmented" role="group" aria-label="Sound source" data-keep-open>
               {(["recorded", "generated"] as const).map((set) => (
                 <button
                   key={set}
@@ -310,6 +319,7 @@ export default function Simulator({ vehicle, prev, next, maxKmh, garage }: Props
           <div className="volume flex items-center gap-1 rounded-full border border-white/10 bg-white/5 p-0.5 sm:pr-3">
             <button type="button" className="grid h-8 w-8 place-items-center rounded-full text-zinc-300 transition hover:text-white active:scale-90" onClick={toggleMute} aria-pressed={muted} aria-label={muted ? "Unmute (M)" : "Mute (M)"} title={muted ? "Unmute (M)" : "Mute (M)"}>
               <SpeakerIcon muted={muted || volume === 0} />
+              <span className="drive-more-label">{muted ? "Sound on" : "Sound off"}</span>
             </button>
             <input
               type="range"
@@ -331,8 +341,10 @@ export default function Simulator({ vehicle, prev, next, maxKmh, garage }: Props
           {canFullscreen && (
           <button type="button" className={`drive-fs ${iconBtn}`} onClick={toggleFullscreen} aria-pressed={fullscreen} aria-label="Fullscreen (F)" title="Fullscreen (F)">
             <FullscreenIcon exit={fullscreen} />
+            <span className="drive-more-label">{fullscreen ? "Leave full screen" : "Full screen"}</span>
           </button>
           )}
+          </DriveMore>
         </div>
       </header>
 

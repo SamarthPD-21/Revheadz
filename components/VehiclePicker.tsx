@@ -98,7 +98,7 @@ export function VehiclePicker({
         className="picker-trigger group flex min-w-0 max-w-full items-center gap-2 rounded-xl px-2 py-1 text-left transition hover:bg-white/5 active:scale-[0.98]"
       >
         <span className="min-w-0">
-          <span className="block truncate text-[10px] font-bold uppercase tracking-[0.2em] max-sm:hidden" style={{ color: current.accent }}>
+          <span className="picker-eyebrow block truncate text-[10px] font-bold uppercase tracking-[0.2em] max-sm:hidden" style={{ color: current.accent }}>
             {eyebrow}
           </span>
           <span className="line-clamp-2 text-sm leading-tight font-bold text-zinc-100 sm:truncate sm:text-base">{current.name}</span>

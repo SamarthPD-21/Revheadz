@@ -18,7 +18,7 @@ export function BrakePad({ input }: { input: InputManager }) {
       type="button"
       data-on="0"
       aria-label="Brake (hold S or Down arrow)"
-      className="brake-pad flex h-full min-h-10 w-full touch-none select-none flex-col items-center justify-center gap-1.5 rounded-2xl text-xs font-bold uppercase tracking-[0.25em] text-red-200/90"
+      className="brake-pad flex h-full min-h-10 w-full touch-none select-none flex-col items-center justify-center gap-1.5 rounded-2xl text-sm font-semibold text-red-200/90"
       onPointerDown={(e) => {
         e.currentTarget.setPointerCapture(e.pointerId);
         input.setTouchBrake(true);

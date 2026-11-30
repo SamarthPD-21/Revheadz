@@ -34,6 +34,10 @@ import { SettingsPanel } from "./SettingsPanel";
 import { drawMinimap } from "./minimap";
 import { Odometer, loadOdometer, saveOdometer } from "./Odometer";
 import { DEFAULTS, graphicsOf, type Settings } from "./settings";
+import { NO_STEER, steerFrom, steerHold, type SteerHeld } from "./touchSteer";
+import { DriveMore } from "../DriveMore";
+import { useGestureResume } from "../useGestureResume";
+import { blockTouchMenu } from "../press";
 import { RANGES, World, type TileData } from "./world";
 
 export interface Neighbour {
@@ -205,6 +209,21 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   const steerKeys = useRef(new Set<string>());
   /** Touch steering: -1, 0 or 1 from the on-screen arrows. */
   const touchSteer = useRef(0);
+  const steerHeld = useRef<SteerHeld>(NO_STEER);
+  const releaseSteer = (dir: -1 | 1) => {
+    steerHeld.current = steerHold(steerHeld.current, dir, false);
+    touchSteer.current = steerFrom(steerHeld.current);
+  };
+  // a phone locked or switched away mid-corner comes back with its hands off the wheel
+  useEffect(() => {
+    const letGo = () => {
+      if (document.visibilityState === "visible") return;
+      steerHeld.current = NO_STEER;
+      touchSteer.current = 0;
+    };
+    document.addEventListener("visibilitychange", letGo);
+    return () => document.removeEventListener("visibilitychange", letGo);
+  }, []);
   /** Phones with tilt steering on: the phone turned like a wheel, -1 to 1. */
   const tiltSteerRef = useRef(0);
   useTiltSteer(settings.steering === "tilt", tiltSteerRef);
@@ -331,7 +350,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     // in development, or with ?debug in the address: lets a test drive measure the renderer
     if (process.env.NODE_ENV !== "production" || new URLSearchParams(location.search).has("debug")) (window as unknown as { __cruise?: CruiseScene }).__cruise = scene;
     const { sim, audio, ambience, input } = rig;
-    const resize = () => scene.resize(canvas.clientWidth || 1, canvas.clientHeight || 1, Math.min(window.devicePixelRatio || 1, 2));
+    const resize = () => scene.resize(canvas.clientWidth || 1, canvas.clientHeight || 1, Math.min(window.devicePixelRatio || 1, maxPixelRatio()));
     resize();
     const ro = new ResizeObserver(resize);
     ro.observe(canvas);
@@ -563,6 +582,10 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     };
   }, [rig, vehicle.id]);
 
+  useGestureResume(() => {
+    if (rig.audio.unlocked) rig.audio.unlock();
+    if (rig.ambience.unlocked) rig.ambience.unlock();
+  });
   const { sim, input, press, subscribe } = rig;
   const { ignition } = useEngineState(sim.store);
   const accent = vehicle.ui.accent;
@@ -570,7 +593,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     "grid h-9 w-9 shrink-0 place-items-center rounded-full border border-white/10 bg-white/5 text-zinc-300 transition hover:border-white/25 hover:text-white active:scale-90";
 
   return (
-    <main ref={mainRef} className="drive cruise" data-idle={idle && !panel ? "1" : undefined} data-hidden={hidden ? "1" : undefined} style={{ "--accent": accent } as React.CSSProperties}>
+    <main ref={mainRef} className="drive cruise" onContextMenu={blockTouchMenu} data-idle={idle && !panel ? "1" : undefined} data-hidden={hidden ? "1" : undefined} style={{ "--accent": accent } as React.CSSProperties}>
       <canvas ref={canvasRef} className="cruise-canvas" aria-label={`Driving the ${vehicle.name} down an endless road`} />
       <div className="cruise-vignette" aria-hidden />
 
@@ -602,8 +625,10 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         </div>
         <div className="flex items-center gap-1.5 sm:gap-2">
           <IgnitionButton store={sim.store} onPress={press} pending={pending} subscribe={subscribe} compact />
+          <DriveMore>
           <button type="button" className={iconBtn} onClick={() => sceneRef.current?.resetToRoad()} aria-label="Back to the road (B)" title="Back to the road (B)">
             <RoadIcon />
+            <span className="drive-more-label">Back to the road</span>
           </button>
           <button
             type="button"
@@ -617,6 +642,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
             title="Time, weather and camera"
           >
             <SunIcon />
+            <span className="drive-more-label">Time, weather and camera</span>
           </button>
           <button
             type="button"
@@ -634,10 +660,13 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
           </button>
           <button type="button" className={iconBtn} onClick={toggleMute} aria-pressed={muted} aria-label={muted ? "Unmute (M)" : "Mute (M)"} title={muted ? "Unmute (M)" : "Mute (M)"}>
             <SpeakerIcon muted={muted} />
+            <span className="drive-more-label">{muted ? "Sound on" : "Sound off"}</span>
           </button>
           <button type="button" className={`drive-fs ${iconBtn}`} onClick={toggleFullscreen} aria-label="Fullscreen (F)" title="Fullscreen (F)">
             <FullscreenIcon />
+            <span className="drive-more-label">Full screen</span>
           </button>
+          </DriveMore>
         </div>
       </header>
 
@@ -804,10 +833,12 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
               aria-label={dir < 0 ? "Steer left" : "Steer right"}
               onPointerDown={(e) => {
                 e.currentTarget.setPointerCapture(e.pointerId);
-                touchSteer.current = dir;
+                steerHeld.current = steerHold(steerHeld.current, dir, true);
+                touchSteer.current = steerFrom(steerHeld.current);
               }}
-              onPointerUp={() => (touchSteer.current = 0)}
-              onPointerCancel={() => (touchSteer.current = 0)}
+              onPointerUp={() => releaseSteer(dir)}
+              onPointerCancel={() => releaseSteer(dir)}
+              onLostPointerCapture={() => releaseSteer(dir)}
             >
               <svg viewBox="0 0 16 16" className="h-7 w-7" aria-hidden>
                 <path d={dir < 0 ? "M10 3L5 8l5 5" : "M6 3l5 5-5 5"} fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
@@ -816,7 +847,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
           ))}
         </div>
         <div className="cruise-pedals">
-          <ShiftButtons onUp={rig.shiftUp} onDown={rig.shiftDown} onNeutral={rig.neutral} onReverse={() => rig.sim.reverse()} subscribe={subscribe} gear={rig.gear} />
+          <ShiftButtons onUp={rig.shiftUp} onDown={rig.shiftDown} onNeutral={rig.neutral} onReverse={() => rig.sim.reverse()} subscribe={subscribe} gear={rig.gear} phoneReverse={false} />
           <div className="cruise-pedal-row">
             <div className="drive-touch-brake">
               <BrakePad input={input} />
@@ -829,6 +860,11 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       </div>
     </main>
   );
+}
+
+/** Phones draw the road at up to 1.5 device pixels: past that their dense screens cost frames, not sharpness. */
+function maxPixelRatio(): number {
+  return window.matchMedia("(pointer: coarse)").matches ? 1.5 : 2;
 }
 
 function RoadIcon() {
