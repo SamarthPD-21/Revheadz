@@ -1,32 +1,73 @@
 import { describe, expect, it } from "vitest";
-import { tiltToSteer } from "../components/cruise/tiltSteer";
+import { landscapeAngle, normalAngle, tiltToSteer, upFromOrientation, type Up } from "../components/cruise/tiltSteer";
 
-const g = (deg: number) => 9.81 * Math.sin((deg * Math.PI) / 180);
+const RAD = Math.PI / 180;
 
-describe("cruise: tilt steering on a landscape phone", () => {
+/**
+ * Which way is up for a phone held at `screenAngle`, screen leaning back towards the face by
+ * `lean` degrees, then turned clockwise like a wheel (as the player sees it) by `turn` degrees.
+ */
+function held(screenAngle: number, turn: number, lean = 40): Up {
+  // in screen axes (right, up the screen): up is straight up the screen, rotated by the turn
+  const r = Math.sin(-turn * RAD) * Math.cos(lean * RAD);
+  const u = Math.cos(turn * RAD) * Math.cos(lean * RAD);
+  // screen axes to phone axes: screen right is (cos a, -sin a), screen up is (sin a, cos a)
+  const a = screenAngle * RAD;
+  return { x: r * Math.cos(a) + u * Math.sin(a), y: -r * Math.sin(a) + u * Math.cos(a) };
+}
+
+describe("cruise: tilt steering", () => {
   it("held level, the car goes straight, and a slight crooked hold is ignored", () => {
-    expect(tiltToSteer(0, 90)).toBe(0);
-    expect(tiltToSteer(g(2), 90)).toBe(0);
+    for (const angle of [0, 90, 180, 270]) {
+      expect(tiltToSteer(held(angle, 0), angle)).toBeCloseTo(0, 6);
+      expect(tiltToSteer(held(angle, 2, 0), angle)).toBeCloseTo(0, 6);
+    }
   });
 
-  it("turning the phone right like a wheel steers right, whichever way round it is held", () => {
-    expect(tiltToSteer(g(12), 90)).toBeGreaterThan(0.3);
-    expect(tiltToSteer(g(-12), 270)).toBeGreaterThan(0.3);
-    expect(tiltToSteer(g(-12), 90)).toBeLessThan(-0.3);
+  it.each([
+    ["portrait", 0],
+    ["landscape, top of the phone on the left", 90],
+    ["portrait upside down", 180],
+    ["landscape, top of the phone on the right", 270],
+  ])("turning right steers right and turning left steers left: %s", (_name, angle) => {
+    expect(tiltToSteer(held(angle, 12, 0), angle)).toBeGreaterThan(0.3);
+    expect(tiltToSteer(held(angle, -12, 0), angle)).toBeLessThan(-0.3);
   });
 
   it("reaches full lock and goes no further", () => {
-    expect(tiltToSteer(g(25), 90)).toBeCloseTo(1, 5);
-    expect(tiltToSteer(g(60), 90)).toBe(1);
-    expect(tiltToSteer(-9.81 * 2, 90)).toBe(-1);
-  });
-
-  it("does nothing with the phone upright", () => {
-    expect(tiltToSteer(g(20), 0)).toBe(0);
-    expect(tiltToSteer(g(20), 180)).toBe(0);
+    expect(tiltToSteer(held(90, 25, 0), 90)).toBeCloseTo(1, 5);
+    expect(tiltToSteer(held(90, 60, 0), 90)).toBe(1);
+    expect(tiltToSteer(held(270, -60, 0), 270)).toBe(-1);
   });
 
   it("takes -90 (older iOS) as 270", () => {
-    expect(tiltToSteer(g(-12), -90)).toBe(tiltToSteer(g(-12), 270));
+    expect(normalAngle(-90)).toBe(270);
+    expect(tiltToSteer(held(270, 12, 0), -90)).toBe(tiltToSteer(held(270, 12, 0), 270));
+  });
+
+  it("reads beta and gamma the way both iOS and Android report them", () => {
+    // flat on a table, face up
+    expect(upFromOrientation(0, 0).y).toBeCloseTo(0, 6);
+    // upright in portrait: up is the phone's top
+    expect(upFromOrientation(90, 0).y).toBeCloseTo(1, 6);
+    // landscape, top on the left, screen facing the player: the right edge points up
+    expect(upFromOrientation(0, -90).x).toBeCloseTo(1, 6);
+    // ...and turned right like a wheel, the top (on the left) rises, so beta goes positive
+    const up = upFromOrientation(12, -90);
+    expect(tiltToSteer(up, 90)).toBeGreaterThan(0.3);
+  });
+
+  it("goes by which side the phone's top is on when the reported landscape angle is the wrong one", () => {
+    const up = held(90, 20);
+    expect(landscapeAngle(up, 270)).toBe(90);
+    expect(tiltToSteer(up, landscapeAngle(up, 270))).toBeGreaterThan(0.3);
+    const flipped = held(270, 20);
+    expect(landscapeAngle(flipped, 90)).toBe(270);
+    expect(tiltToSteer(flipped, landscapeAngle(flipped, 90))).toBeGreaterThan(0.3);
+  });
+
+  it("keeps the reported angle when the phone lies too flat to tell, and in portrait", () => {
+    expect(landscapeAngle({ x: 0.1, y: 0 }, 270)).toBe(270);
+    expect(landscapeAngle(held(0, 12), 0)).toBe(0);
   });
 });
