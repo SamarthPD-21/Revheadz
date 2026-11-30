@@ -34,6 +34,8 @@ export class InputManager {
     target.addEventListener("keydown", this.onKeyDown);
     target.addEventListener("keyup", this.onKeyUp);
     target.addEventListener("blur", this.clear);
+    // iOS doesn't always blur on an app switch or screen lock; a pedal held then would stick on
+    target.document?.addEventListener("visibilitychange", this.onVisibility);
   }
 
   detach(target: Window = window): void {
@@ -42,6 +44,7 @@ export class InputManager {
     target.removeEventListener("keydown", this.onKeyDown);
     target.removeEventListener("keyup", this.onKeyUp);
     target.removeEventListener("blur", this.clear);
+    target.document?.removeEventListener("visibilitychange", this.onVisibility);
     this.clear();
   }
 
@@ -86,6 +89,10 @@ export class InputManager {
     out.brake = l.brake;
     out.handbrake = l.handbrake;
   }
+
+  private onVisibility = (e: Event) => {
+    if ((e.currentTarget as Document).visibilityState !== "visible") this.clear();
+  };
 
   private clear = () => {
     this.keys.clear();
