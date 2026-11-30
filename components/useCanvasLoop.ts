@@ -22,7 +22,8 @@ export function useCanvasLoop(draw: DrawFn) {
     let w = 0;
     let h = 0;
     const resize = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 3);
+      // past 2 device pixels a gauge looks no sharper, but costs more than twice the fill
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const rect = canvas.getBoundingClientRect();
       w = rect.width;
       h = rect.height;
@@ -40,8 +41,11 @@ export function useCanvasLoop(draw: DrawFn) {
       // clamped at 0: a frame's timestamp can be a little before the performance.now() it started from
       const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
       last = now;
-      ctx.clearRect(0, 0, w, h);
-      drawRef.current(ctx, w, h, dt);
+      // hidden (a phone shows its own dash instead of the dials): nothing to draw
+      if (w > 0 && h > 0) {
+        ctx.clearRect(0, 0, w, h);
+        drawRef.current(ctx, w, h, dt);
+      }
       raf = requestAnimationFrame(frame);
     };
     raf = requestAnimationFrame(frame);
