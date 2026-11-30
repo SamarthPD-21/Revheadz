@@ -42,7 +42,7 @@ export const MODELS: Record<string, ModelEntry> = {
   twin_turbo_i6: { file: "model.glb" },
   bmw_m3_e46: { file: "model.glb" },
   amg_c63: { file: "model.glb" },
-  flat6_sports: { file: "model.glb" },
+  flat6_sports: { file: "model.glb", repaint: true },
   v12_gt: { file: "model.glb" },
   hot_hatch: { file: "model.glb" },
   rotary_twin: { file: "model.glb" },
