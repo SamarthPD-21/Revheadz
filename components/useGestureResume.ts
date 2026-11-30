@@ -17,7 +17,9 @@ export function useGestureResume(resume: () => void): void {
     ref.current = resume;
   });
   useEffect(() => {
-    const on = () => ref.current();
+    const on = (e: Event) => {
+      if (!(e as KeyboardEvent).repeat) ref.current();
+    };
     const opts = { capture: true, passive: true } as const;
     document.addEventListener("touchend", on, opts);
     document.addEventListener("click", on, opts);

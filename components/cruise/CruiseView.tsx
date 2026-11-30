@@ -660,11 +660,11 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
           </button>
           <button type="button" className={iconBtn} onClick={toggleMute} aria-pressed={muted} aria-label={muted ? "Unmute (M)" : "Mute (M)"} title={muted ? "Unmute (M)" : "Mute (M)"}>
             <SpeakerIcon muted={muted} />
-            <span className="drive-more-label">{muted ? "Sound on" : "Sound off"}</span>
+            <span className="drive-more-label">{muted ? "Unmute" : "Mute"}</span>
           </button>
           <button type="button" className={`drive-fs ${iconBtn}`} onClick={toggleFullscreen} aria-label="Fullscreen (F)" title="Fullscreen (F)">
             <FullscreenIcon />
-            <span className="drive-more-label">Full screen</span>
+            <span className="drive-more-label">Fullscreen</span>
           </button>
           </DriveMore>
         </div>

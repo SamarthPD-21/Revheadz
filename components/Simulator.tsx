@@ -294,7 +294,7 @@ export default function Simulator({ vehicle, prev, next, maxKmh, garage }: Props
             title={timeOfDay === "night" ? "Dusk" : "Night"}
           >
             <TimeIcon time={timeOfDay} />
-            <span className="drive-more-label">{timeOfDay === "night" ? "Dusk on the strip" : "Night on the strip"}</span>
+            <span className="drive-more-label">{timeOfDay === "night" ? "Switch the strip to dusk" : "Switch the strip to night"}</span>
           </button>
           {canSwitch && <span className="drive-more-label drive-more-caption" aria-hidden>Engine sound</span>}
           {canSwitch && (
@@ -319,7 +319,7 @@ export default function Simulator({ vehicle, prev, next, maxKmh, garage }: Props
           <div className="volume flex items-center gap-1 rounded-full border border-white/10 bg-white/5 p-0.5 sm:pr-3">
             <button type="button" className="grid h-8 w-8 place-items-center rounded-full text-zinc-300 transition hover:text-white active:scale-90" onClick={toggleMute} aria-pressed={muted} aria-label={muted ? "Unmute (M)" : "Mute (M)"} title={muted ? "Unmute (M)" : "Mute (M)"}>
               <SpeakerIcon muted={muted || volume === 0} />
-              <span className="drive-more-label">{muted ? "Sound on" : "Sound off"}</span>
+              <span className="drive-more-label">{muted ? "Unmute" : "Mute"}</span>
             </button>
             <input
               type="range"
@@ -341,7 +341,7 @@ export default function Simulator({ vehicle, prev, next, maxKmh, garage }: Props
           {canFullscreen && (
           <button type="button" className={`drive-fs ${iconBtn}`} onClick={toggleFullscreen} aria-pressed={fullscreen} aria-label="Fullscreen (F)" title="Fullscreen (F)">
             <FullscreenIcon exit={fullscreen} />
-            <span className="drive-more-label">{fullscreen ? "Leave full screen" : "Full screen"}</span>
+            <span className="drive-more-label">Fullscreen</span>
           </button>
           )}
           </DriveMore>

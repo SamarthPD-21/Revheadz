@@ -6,6 +6,8 @@ import type { MouseEvent, PointerEvent } from "react";
  */
 export function blockTouchMenu(e: MouseEvent): void {
   const type = (e.nativeEvent as globalThis.PointerEvent).pointerType;
+  // links and text fields keep theirs: open in a new tab, paste
+  if ((e.target as HTMLElement).closest?.("a, input, textarea")) return;
   if (type === "touch" || type === "pen") e.preventDefault();
 }
 
