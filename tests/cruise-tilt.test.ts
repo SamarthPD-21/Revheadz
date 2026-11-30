@@ -40,6 +40,18 @@ describe("cruise: tilt steering", () => {
     expect(tiltToSteer(held(270, -60, 0), 270)).toBe(-1);
   });
 
+  it("steers as hard with the screen leaned back as with it upright", () => {
+    for (const angle of [90, 270]) {
+      expect(tiltToSteer(held(angle, 25, 40), angle)).toBeCloseTo(1, 5);
+      expect(tiltToSteer(held(angle, 12, 50), angle)).toBeCloseTo(tiltToSteer(held(angle, 12, 0), angle), 5);
+    }
+  });
+
+  it("lying flat on a table, the car goes straight", () => {
+    expect(tiltToSteer(upFromOrientation(0, 0), 90)).toBe(0);
+    expect(tiltToSteer(upFromOrientation(1, -1), 90)).toBe(0);
+  });
+
   it("takes -90 (older iOS) as 270", () => {
     expect(normalAngle(-90)).toBe(270);
     expect(tiltToSteer(held(270, 12, 0), -90)).toBe(tiltToSteer(held(270, 12, 0), 270));

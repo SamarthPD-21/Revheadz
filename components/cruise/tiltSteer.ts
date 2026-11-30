@@ -11,6 +11,8 @@ const SIDE_SURE = 0.5;
 /** Each reading moves the steering this share of the way, smoothing out hand shake. */
 const SMOOTHING = 0.35;
 const RAD = Math.PI / 180;
+/** Under this much of the up direction in the screen's plane, the phone is taken as lying flat. */
+const FLAT = 0.2;
 
 /** Which way is up, in the phone's own axes: x to its right edge and y to its top, held upright in portrait. */
 export type Up = { x: number; y: number };
@@ -51,7 +53,10 @@ export function tiltToSteer(up: Up, screenAngle: number): number {
   const a = normalAngle(screenAngle) * RAD;
   // the screen's right in phone axes is (cos a, -sin a); how far up it points, flipped
   const dip = Math.max(-1, Math.min(1, up.y * Math.sin(a) - up.x * Math.cos(a)));
-  const deg = Math.asin(dip) / RAD;
+  // the wheel angle in the screen's own plane, so leaning the screen back doesn't dull the steering;
+  // lying almost flat there's no plane to speak of, and the plain dip is steadier
+  const inPlane = Math.hypot(up.x, up.y);
+  const deg = (inPlane < FLAT ? Math.asin(dip) : Math.asin(Math.max(-1, Math.min(1, dip / inPlane)))) / RAD;
   const past = Math.max(0, Math.abs(deg) - DEAD_ZONE_DEG) * Math.sign(deg);
   return Math.max(-1, Math.min(1, past / (FULL_LOCK_DEG - DEAD_ZONE_DEG)));
 }
@@ -93,10 +98,10 @@ export function useTiltSteer(on: boolean, steerRef: RefObject<number>): void {
       steerRef.current += (target - steerRef.current) * SMOOTHING;
     };
     // after a reload iOS wants asking again, and only from a tap: pointerdown doesn't count, the lift does
+    // asked once, on the first lift of a finger: not again on every tap after a yes or a no
     const retry = () => {
-      void askTiltPermission().then((ok) => {
-        if (ok) window.removeEventListener("touchend", retry);
-      });
+      window.removeEventListener("touchend", retry);
+      void askTiltPermission();
     };
     window.addEventListener("deviceorientation", onTilt);
     window.addEventListener("touchend", retry);
