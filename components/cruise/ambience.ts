@@ -23,6 +23,11 @@ export class Ambience {
   private volume = 0.8;
   private noise: AudioBuffer | null = null;
 
+  /** True once a tap has started the sound. */
+  get unlocked(): boolean {
+    return this.ctx !== null;
+  }
+
   unlock(): void {
     if (this.ctx) {
       if (this.ctx.state !== "running") void this.ctx.resume();
