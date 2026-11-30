@@ -15,14 +15,13 @@ export interface ModelEntry {
 /**
  * Every vehicle with a 3D model: cars built in Blender from their real dimensions
  * (scripts/blender/build-cars.sh), and downloaded models for the rest, single-seaters and bikes
- * included (scripts/blender/import_model.py). They come in their own colours unless repaint is set (the
- * garage card paints a model's paint* materials in the accent colour, so those models set it to match).
+ * included (scripts/blender/import_model.py). They come in their own colours, so they aren't repainted.
  */
 export const MODELS: Record<string, ModelEntry> = {
   supra_mk4: { file: "model.glb" },
   skyline_r34: { file: "model.glb" },
   twin_turbo_v6: { file: "model.glb" },
-  rx7_fd: { file: "model.glb", repaint: true },
+  rx7_fd: { file: "model.glb" },
   honda_s2000: { file: "model.glb" },
   subaru_sti: { file: "model.glb" },
   jdm_i6_turbo: { file: "model.glb" },
