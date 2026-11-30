@@ -5,6 +5,7 @@ free to use and change, with credit to the author) or CC0. This list will move i
 
 | Vehicle | Model | Sketchfab UID | Author | Licence |
 |---|---|---|---|---|
+| **aventador_svj** (Lamborghini Aventador SVJ) | [Lamborghini Aventador SVJ SDC ( FREE )](https://sketchfab.com/3d-models/lamborghini-aventador-svj-sdc-free-784e4656aca649cca55d6b18740a19b2) | `784e4656aca649cca55d6b18740a19b2` | [SDC PERFORMANCE™️](https://sketchfab.com/Lambo_SC04) | CC BY 4.0 |
 | **ferrari_f2004** (Ferrari F2004) | [2004 Ferrari F2004](https://sketchfab.com/3d-models/2004-ferrari-f2004-827e64acecba4f008759ae30a5bfeecc) | `827e64acecba4f008759ae30a5bfeecc` | [Dave Love SketchFab](https://sketchfab.com/Tyler_Dave) | CC BY 4.0 |
 | **gp_racer** (Williams FW29) | [2006 Williams FW28](https://sketchfab.com/3d-models/2006-williams-fw28-9a92ae63616b41019b0059a428d8f6f5) | `9a92ae63616b41019b0059a428d8f6f5` | [Dave Love SketchFab](https://sketchfab.com/Tyler_Dave) | CC BY 4.0 |
 | **ninja_h2** (Kawasaki Ninja H2) | [Kawasaki Ninja H2 [free]](https://sketchfab.com/3d-models/kawasaki-ninja-h2-free-0ab38d6e39664b25bfaf9f5c3e0c767c) | `0ab38d6e39664b25bfaf9f5c3e0c767c` | [Anshuman dutta](https://sketchfab.com/Anshuman_Dutta) | CC BY 4.0 |
