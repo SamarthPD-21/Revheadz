@@ -20,9 +20,13 @@ SRC, OUT, LENGTH = args[0], args[1], float(args[2])
 FLIP = len(args) > 3 and args[3] == "1"
 PREVIEW = args[4] if len(args) > 4 else None
 BIKE = os.environ.get("BIKE") == "1"
-# heavy models can go lower to stay under the game's 1 MB per car: MAX_TRIS=60000 MAX_TEX=512
+# heavy models can go lower to stay under the game's 2.5 MB per car: MAX_TRIS=60000 MAX_TEX=512
 MAX_TRIS = int(os.environ.get("MAX_TRIS", 90000))
 MAX_TEX = int(os.environ.get("MAX_TEX", 1024))
+# all of a model's textures together, in pixels: a phone keeps every one of them in video memory
+TEX_BUDGET = int(os.environ.get("TEX_BUDGET", 8 * 1024 * 1024))
+# LAMPS=manual: the lamp lenses already carry the head_lamp / tail_lamp materials, so don't guess
+MANUAL_LAMPS = os.environ.get("LAMPS") == "manual"
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath=SRC)
@@ -47,6 +51,21 @@ def bounds(objs):
 
 
 # 1. one object in world space, then split into its loose parts
+# (each part keeps only its first UV map, the one glTF textures use: joined, every part's extra maps
+# would become maps of the whole car and roughly double the file)
+for o in meshes():
+    while len(o.data.uv_layers) > 1:
+        o.data.uv_layers.remove(o.data.uv_layers[-1])
+    if o.data.uv_layers:
+        o.data.uv_layers[0].name = "UVMap"
+# wheels a prep script has already gathered and named wheelsrc_FL ... are kept track of through the
+# join in a vertex group each, and used as they are instead of being looked for
+PRESET = {}
+for o in meshes():
+    m = re.match(r"wheelsrc_(FL|FR|RL|RR)", o.name)
+    if m:
+        PRESET[m.group(1)] = "wheelsrc_" + m.group(1)
+        o.vertex_groups.new(name=PRESET[m.group(1)]).add(range(len(o.data.vertices)), 1.0, "REPLACE")
 for o in scene.objects:
     o.select_set(o.type == "MESH")
 bpy.context.view_layer.objects.active = meshes()[0]
@@ -103,39 +122,53 @@ def box(o):
     return _boxes[o.name]
 
 
-cands = []
-for p in parts:
-    a, b, c, s = box(p)
-    round_xz = s.z > 0.25 * H and abs(s.x - s.z) < 0.25 * max(s.x, s.z)
-    near_ground = a.z < (0.16 if BIKE else 0.08) * H
-    lateral = abs(c.y) < 0.32 * W if BIKE else abs(c.y) > 0.22 * W
-    if round_xz and near_ground and lateral and s.z < 0.75 * H and s.y < 0.3 * W:
-        cands.append((s.z * s.x, p, c, s))
-hubs = {}
-for _, p, c, s in sorted(cands, key=lambda t: -t[0]):
-    if BIKE:
-        key = "FL" if c.x > 0 else "RL"
-    else:
-        key = ("F" if c.x > 0 else "R") + ("L" if c.y > 0 else "R")
-    if key not in hubs:
-        hubs[key] = (Vector((c.x, c.y, c.z)), max(s.x, s.z) / 2)
-print("HUBS", {k: (round(v[0].x, 2), round(v[0].y, 2), round(v[0].z, 2), round(v[1], 2)) for k, v in hubs.items()})
-if len(hubs) < 4:
-    print("WARN wheels found:", sorted(hubs))
+def preset_of(p):
+    names = {g.index: g.name for g in p.vertex_groups}
+    v = p.data.vertices[0] if p.data.vertices else None
+    return next((k for k, n in PRESET.items() if v and any(names.get(e.group) == n for e in v.groups)), None)
 
-wheel_parts = {k: [] for k in hubs}
-for p in parts:
-    a, b, c, s = box(p)
-    for k, (hub, r) in hubs.items():
-        # only what turns with the wheel: parts centred on the hub (tyre, rim, brake disc), or
-        # small ones close round it (wheel nuts); calipers and arch liners sit off-centre and
-        # stay with the body, or the wheel would wobble round the wrong centre
-        # (anything lying wholly inside the tyre's circle: spokes, nuts, discs; an arch liner or a
-        # mudflap reaches outside it, and grouped in it would set the wheel spinning off-centre)
-        off = (Vector((c.x, c.z)) - Vector((hub.x, hub.z))).length
-        if off + max(s.x, s.z) / 2 <= r * 1.03 and abs(c.y - hub.y) < 0.2:
-            wheel_parts[k].append(p)
-            break
+
+if PRESET:
+    wheel_parts = {k: [p for p in parts if preset_of(p) == k] for k in PRESET}
+    hubs = {}
+    for k, ps in wheel_parts.items():
+        a, b = bounds(ps)
+        hubs[k] = ((a + b) / 2, max(b.x - a.x, b.z - a.z) / 2)
+    print("HUBS (named)", {k: (round(v[0].x, 2), round(v[0].y, 2), round(v[0].z, 2), round(v[1], 2)) for k, v in hubs.items()})
+else:
+    cands = []
+    for p in parts:
+        a, b, c, s = box(p)
+        round_xz = s.z > 0.25 * H and abs(s.x - s.z) < 0.25 * max(s.x, s.z)
+        near_ground = a.z < (0.16 if BIKE else 0.08) * H
+        lateral = abs(c.y) < 0.32 * W if BIKE else abs(c.y) > 0.22 * W
+        if round_xz and near_ground and lateral and s.z < 0.75 * H and s.y < 0.3 * W:
+            cands.append((s.z * s.x, p, c, s))
+    hubs = {}
+    for _, p, c, s in sorted(cands, key=lambda t: -t[0]):
+        if BIKE:
+            key = "FL" if c.x > 0 else "RL"
+        else:
+            key = ("F" if c.x > 0 else "R") + ("L" if c.y > 0 else "R")
+        if key not in hubs:
+            hubs[key] = (Vector((c.x, c.y, c.z)), max(s.x, s.z) / 2)
+    print("HUBS", {k: (round(v[0].x, 2), round(v[0].y, 2), round(v[0].z, 2), round(v[1], 2)) for k, v in hubs.items()})
+    if len(hubs) < 4:
+        print("WARN wheels found:", sorted(hubs))
+
+    wheel_parts = {k: [] for k in hubs}
+    for p in parts:
+        a, b, c, s = box(p)
+        for k, (hub, r) in hubs.items():
+            # only what turns with the wheel: parts centred on the hub (tyre, rim, brake disc), or
+            # small ones close round it (wheel nuts); calipers and arch liners sit off-centre and
+            # stay with the body, or the wheel would wobble round the wrong centre
+            # (anything lying wholly inside the tyre's circle: spokes, nuts, discs; an arch liner or a
+            # mudflap reaches outside it, and grouped in it would set the wheel spinning off-centre)
+            off = (Vector((c.x, c.z)) - Vector((hub.x, hub.z))).length
+            if off + max(s.x, s.z) / 2 <= r * 1.03 and abs(c.y - hub.y) < 0.2:
+                wheel_parts[k].append(p)
+                break
 
 
 def join(objs, name):
@@ -171,8 +204,9 @@ for k, ps in wheel_parts.items():
 # back are where the flames come out
 def mat_info(p):
     names, red, white = [], False, False
-    for slot in p.material_slots:
-        m = slot.material
+    used = {f.material_index for f in p.data.polygons}  # (a split-off part keeps all its parent's slots)
+    for i, slot in enumerate(p.material_slots):
+        m = slot.material if i in used else None
         if not m:
             continue
         names.append(m.name.lower())
@@ -199,6 +233,8 @@ heads, exhausts, tails = [], [], []
 for p in rest:
     a, b, c, s = box(p)
     names, red, white = mat_info(p)
+    if MANUAL_LAMPS and "head_lamp" in names.split():
+        heads.append(c)  # (named by hand: only its position is wanted, for the beams)
     if "glass" in names and not LAMP.search(names.replace("glass", "")):
         continue
     if any((Vector((c.x, c.z)) - Vector((h.x, h.z))).length < r * 1.15 for h, r in hubs.values()):
@@ -210,9 +246,9 @@ for p in rest:
     # a badge set in the bonnet, or trim along the sides don't)
     fx = sum(f.normal.x * f.area for f in p.data.polygons) / max(1e-6, sum(f.area for f in p.data.polygons))
     # (no higher than the rear deck: a wing's red trim isn't a tail lamp)
-    if c.x < lo.x + 0.2 * L and 0.55 * H < c.z < 0.72 * H and small and fx < -0.25 and (BIKE or abs(c.y) > 0.15 * W) and (red or re.search(r"tail|brake|stop|rear.?light", names)):
+    if not MANUAL_LAMPS and c.x < lo.x + 0.2 * L and 0.55 * H < c.z < 0.72 * H and small and fx < -0.25 and (BIKE or abs(c.y) > 0.15 * W) and (red or re.search(r"tail|brake|stop|rear.?light", names)):
         tails.append((p, c.z, list(p.data.materials)))
-    elif c.x > hi.x - 0.2 * L and 0.42 * H < c.z < 0.8 * H and small and (BIKE or abs(c.y) > 0.22 * W) and fx > 0.2 and (re.search(r"head|drl|front.?light|white.?light|lamp", names) or (white and LAMP.search(names))):
+    elif not MANUAL_LAMPS and c.x > hi.x - 0.2 * L and 0.42 * H < c.z < 0.8 * H and small and (BIKE or abs(c.y) > 0.22 * W) and fx > 0.2 and (re.search(r"head|drl|front.?light|white.?light|lamp", names) or (white and LAMP.search(names))):
         p.data.materials.clear()
         p.data.materials.append(head_m)
         heads.append(c)
@@ -264,6 +300,14 @@ for img in bpy.data.images:
     if img.size[0] > MAX_TEX or img.size[1] > MAX_TEX:
         k = MAX_TEX / max(img.size)
         img.scale(max(1, int(img.size[0] * k)), max(1, int(img.size[1] * k)))
+# then halve the biggest until they fit the budget, data maps (normal, roughness) before colour ones
+used = [i for i in bpy.data.images if i.users and i.size[0] > 0]
+while sum(i.size[0] * i.size[1] for i in used) > TEX_BUDGET:
+    big = max(used, key=lambda i: (i.size[0] * i.size[1], i.colorspace_settings.name == "Non-Color"))
+    if max(big.size) <= 64:
+        break
+    big.scale(max(1, big.size[0] // 2), max(1, big.size[1] // 2))
+print("TEXTURES %d, %.1f Mpx" % (len(used), sum(i.size[0] * i.size[1] for i in used) / 1e6))
 
 # 5. only the lamp parts found above light up: a material whose name happens to start with
 # head or tail (the game's markers for lamps) is renamed, or every part using it would glow
@@ -281,7 +325,7 @@ for m in bpy.data.materials:
 tris = sum(sum(len(f.vertices) - 2 for f in o.data.polygons) for o in meshes())
 print("OUT %s %.2fx%.2fx%.2f m, %d tris, wheels %s" % (OUT, L, W, H, tris, sorted(k for k, v in wheel_parts.items() if v)))
 bpy.ops.export_scene.gltf(filepath=OUT, export_format="GLB", export_draco_mesh_compression_enable=True,
-                          export_draco_mesh_compression_level=6, export_image_format="WEBP", export_yup=True)
+                          export_draco_mesh_compression_level=10, export_image_format="WEBP", export_yup=True)
 
 if PREVIEW:
     scene.render.engine = "BLENDER_WORKBENCH"

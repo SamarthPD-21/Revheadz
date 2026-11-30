@@ -25,6 +25,8 @@ SRC, OUT = args[0], args[1]
 CAR = args[2] if len(args) > 2 else ""
 PREVIEW = args[3] if len(args) > 3 else None
 BIKE = os.environ.get("BIKE") == "1"
+# LAMPS=manual: the lenses were given head_lamp / tail_lamp by hand, so nothing is read by colour
+MANUAL_LAMPS = os.environ.get("LAMPS") == "manual"
 HINTS = json.load(open(os.path.join(os.path.dirname(__file__), "lamp_hints.json"))).get(CAR, {})
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -147,7 +149,7 @@ for e in wheels:
     if BIKE and (r < 0.1 or y1 - y0 < 0.1):
         print(f"WARN {e.name}: retaining imported bike wheel hub because its tire bounds are incomplete")
         continue
-    if y1 - y0 < 0.16:  # just a rim face (the tyre is on the body): nothing to trim by width
+    if y1 - y0 < 0.16 or BIKE:  # just a rim face (the tyre is on the body), or a bike's round-profiled tyre: nothing to trim by width
         y0, y1 = -1e9, 1e9
 
     # faces beside the tyre (hub carriers, suspension) or beyond it stay on the body
@@ -195,6 +197,29 @@ if loose_for_body:
     only([body] + loose_for_body, body)
     bpy.ops.object.join()
 bpy.context.view_layer.update()
+
+# level it: the front and rear tyres touch the same ground (a model sat on a stand, or tilted, would
+# leave one axle floating once the game puts its lowest point on the road)
+contacts = []
+for e in wheels:
+    vs = [v for c in e.children_recursive if c.type == "MESH" for v in world_verts(c)]
+    if vs:
+        contacts.append((e.name.lower().startswith("wheel_f"), e.matrix_world.translation.x, min(v.z for v in vs)))
+fr = [c for c in contacts if c[0]]
+rr = [c for c in contacts if not c[0]]
+if fr and rr:
+    fx, fz = sum(c[1] for c in fr) / len(fr), sum(c[2] for c in fr) / len(fr)
+    rx, rz = sum(c[1] for c in rr) / len(rr), sum(c[2] for c in rr) / len(rr)
+    pitch = math.atan2(fz - rz, fx - rx)
+    if abs(math.degrees(pitch)) > 0.05:
+        turn = Matrix.Translation((rx, 0, rz)) @ Matrix.Rotation(pitch, 4, "Y") @ Matrix.Translation((-rx, 0, -rz))
+        for o in [o for o in bpy.data.objects if o.parent is None]:
+            o.matrix_world = turn @ o.matrix_world
+        bpy.context.view_layer.update()
+    tyre_floor = min(min(v.z for c in e.children_recursive if c.type == "MESH" for v in world_verts(c)) for e in wheels
+                     if any(c.type == "MESH" for c in e.children_recursive))
+    body_floor = min(v.z for v in world_verts(body))
+    print(f"LEVEL pitched {math.degrees(pitch):+.2f} deg; body's lowest point {1000 * (body_floor - tyre_floor):+.0f} mm from the tyres' (negative: it would hold the tyres off the road)")
 
 # 2. lamps
 lamp_mat = {}
@@ -252,7 +277,7 @@ area = {}
 for p in me.polygons:
     area[p.material_index] = area.get(p.material_index, 0) + p.area
 paint = max(area, key=area.get)
-have = {k: any(s and s.name.lower().startswith(k) and area.get(i, 0) > 0.02 for i, s in enumerate(slots)) for k in lamp_mat}
+have = {k: MANUAL_LAMPS or any(s and s.name.lower().startswith(k) and area.get(i, 0) > 0.02 for i, s in enumerate(slots)) for k in lamp_mat}
 by_name = {k: {s.name for s in slots if s and s.name in HINTS.get(k, [])} for k in lamp_mat}
 
 
@@ -288,12 +313,12 @@ for p in me.polygons:
         p.material_index = idx["tail"]
         counts["tail"] += 1
         continue
-    if not have["head"] and not HINTS.get("head") and c.x > hi.x - 0.12 * L and n.x > 0.35 and 0.3 < z < 0.82 and side > 0.15:
+    if not have["head"] and not HINTS.get("head") and c.x > hi.x - 0.12 * L and n.x > 0.35 and 0.3 < z < 0.82 and (BIKE or side > 0.15):
         r, g, b = face_colour(p)
         if min(r, g, b) > HINTS.get("head_bright", 0.6) and max(r, g, b) - min(r, g, b) < 0.25:
             p.material_index = idx["head"]
             counts["head"] += 1
-    elif not have["tail"] and not HINTS.get("tail") and c.x < lo.x + 0.12 * L and n.x < -0.35 and 0.35 < z < 0.85 and side > 0.1:
+    elif not have["tail"] and not HINTS.get("tail") and c.x < lo.x + 0.12 * L and n.x < -0.35 and 0.35 < z < 0.85 and (BIKE or side > 0.1):
         r, g, b = face_colour(p)
         if r > 0.3 and r > HINTS.get("tail_red", 2.0) * max(g, b):
             p.material_index = idx["tail"]
@@ -302,7 +327,7 @@ print(f"LAMPS {CAR}: already named head {have['head']} tail {have['tail']}; now 
 
 bpy.ops.object.select_all(action="SELECT")
 bpy.ops.export_scene.gltf(filepath=OUT, export_format="GLB", export_draco_mesh_compression_enable=True,
-                          export_draco_mesh_compression_level=6, export_image_format="WEBP", export_yup=True)
+                          export_draco_mesh_compression_level=10, export_image_format="WEBP", export_yup=True)
 print(f"OUT {OUT} {os.path.getsize(OUT) / 1024:.0f} KB")
 
 if PREVIEW:
