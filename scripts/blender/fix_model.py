@@ -219,6 +219,16 @@ if fr and rr:
     tyre_floor = min(min(v.z for c in e.children_recursive if c.type == "MESH" for v in world_verts(c)) for e in wheels
                      if any(c.type == "MESH" for c in e.children_recursive))
     body_floor = min(v.z for v in world_verts(body))
+    if body_floor < tyre_floor - 0.04:
+        print(f"WARN the body reaches {1000 * (tyre_floor - body_floor):.0f} mm below the tyres: a stand or ground plane left in?")
+    elif body_floor < tyre_floor:
+        # a splitter or undertray modelled a little low would hold the tyres off the road once the game puts
+        # the lowest point on it: the body comes up that much (and 3 mm more), the wheels stay where they are
+        lift = tyre_floor - body_floor + 0.003
+        body.matrix_world = Matrix.Translation((0, 0, lift)) @ body.matrix_world
+        bpy.context.view_layer.update()
+        print(f"LEVEL body raised {1000 * lift:.0f} mm to clear the road")
+        body_floor += lift
     print(f"LEVEL pitched {math.degrees(pitch):+.2f} deg; body's lowest point {1000 * (body_floor - tyre_floor):+.0f} mm from the tyres' (negative: it would hold the tyres off the road)")
 
 # 2. lamps
