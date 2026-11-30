@@ -5,6 +5,7 @@ import { MODELS } from "../lib/cruise/models";
 import { vehicles } from "../lib/vehicles";
 
 const root = join(__dirname, "..");
+const MAX_MODEL_BYTES = 2_621_440;
 
 describe("cruise: the Blender-built car models", () => {
   it("every car (not the single-seaters or bikes) has a model, and every listed model is there", () => {
@@ -13,10 +14,10 @@ describe("cruise: the Blender-built car models", () => {
     for (const [id, m] of Object.entries(MODELS)) {
       const file = join(root, "public/vehicles", id, m.file);
       expect(existsSync(file), file).toBe(true);
-      // a binary glTF, under a megabyte (they're Draco-compressed)
+      // a binary glTF, at most 2.5 MB (they're Draco-compressed, with WebP textures)
       const head = readFileSync(file).subarray(0, 4).toString("latin1");
       expect(head, file).toBe("glTF");
-      expect(readFileSync(file).length, file).toBeLessThan(1024 * 1024);
+      expect(readFileSync(file).length, file).toBeLessThanOrEqual(MAX_MODEL_BYTES);
     }
   });
 
