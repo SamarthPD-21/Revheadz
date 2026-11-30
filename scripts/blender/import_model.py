@@ -12,6 +12,7 @@ Turns a downloaded car model (any glTF/GLB, any scale or orientation) into the g
   shrinks its textures, then writes a compressed .glb
 """
 import math, os, re, sys
+import bmesh
 import bpy
 from mathutils import Vector, Matrix
 
@@ -27,6 +28,9 @@ MAX_TEX = int(os.environ.get("MAX_TEX", 1024))
 TEX_BUDGET = int(os.environ.get("TEX_BUDGET", 8 * 1024 * 1024))
 # LAMPS=manual: the lamp lenses already carry the head_lamp / tail_lamp materials, so don't guess
 MANUAL_LAMPS = os.environ.get("LAMPS") == "manual"
+# a model in more loose pieces than this (a tyre modelled block by block) would take Blender hours to
+# split into objects: its wheels must be named by a prep script instead (wheelsrc_FL ...)
+MAX_PARTS = int(os.environ.get("MAX_PARTS", 6000))
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath=SRC)
@@ -66,6 +70,12 @@ for o in meshes():
     if m:
         PRESET[m.group(1)] = "wheelsrc_" + m.group(1)
         o.vertex_groups.new(name=PRESET[m.group(1)]).add(range(len(o.data.vertices)), 1.0, "REPLACE")
+# exhaust exits a prep script marked with small meshes named exhaustsrc_<n>
+PIPES = []
+for o in meshes():
+    if o.name.startswith("exhaustsrc_"):
+        PIPES.append(o.name)
+        o.vertex_groups.new(name=o.name).add(range(len(o.data.vertices)), 1.0, "REPLACE")
 for o in scene.objects:
     o.select_set(o.type == "MESH")
 bpy.context.view_layer.objects.active = meshes()[0]
@@ -97,13 +107,75 @@ car.data.transform(Matrix.Translation(Vector((-(lo.x + hi.x) / 2, -(lo.y + hi.y)
 lo, hi = bounds([car])
 L, W, H = hi - lo
 
-bpy.ops.object.select_all(action="DESELECT")
-car.select_set(True)
-bpy.context.view_layer.objects.active = car
-bpy.ops.object.mode_set(mode="EDIT")
-bpy.ops.mesh.separate(type="LOOSE")
-bpy.ops.object.mode_set(mode="OBJECT")
-parts = meshes()
+
+
+def in_group(obj, name):
+    """Indices of the vertices in a vertex group."""
+    gi = obj.vertex_groups[name].index
+    return {v.index for v in obj.data.vertices if any(e.group == gi for e in v.groups)}
+
+
+def split_faces(obj, keep, name):
+    """Moves the faces where keep[i] is true into a new object called name (returned)."""
+    c = obj.copy()
+    c.data = obj.data.copy()
+    scene.collection.objects.link(c)
+    for ob, k in ((c, True), (obj, False)):
+        bm = bmesh.new()
+        bm.from_mesh(ob.data)
+        bm.faces.ensure_lookup_table()
+        bmesh.ops.delete(bm, geom=[f for f in bm.faces if keep[f.index] != k], context="FACES")
+        bm.to_mesh(ob.data)
+        bm.free()
+    c.name = name
+    return c
+
+
+def islands(me):
+    """How many loose pieces the mesh is in, counted without making an object of each."""
+    root = list(range(len(me.vertices)))
+
+    def find(i):
+        while root[i] != i:
+            root[i] = root[root[i]]
+            i = root[i]
+        return i
+    for e in me.edges:
+        a, b = find(e.vertices[0]), find(e.vertices[1])
+        if a != b:
+            root[a] = b
+    return sum(1 for i in range(len(root)) if find(i) == i)
+
+
+PRESET_OBJ = {}
+pipe_tips = []
+if PRESET or PIPES:
+    # named wheels and exhausts come off by their vertex groups, and the rest stays one body
+    for k, g in list(PRESET.items()) + [(n, n) for n in PIPES]:
+        vs = in_group(car, g)
+        keep = [all(i in vs for i in f.vertices) for f in car.data.polygons]
+        if k in PRESET:
+            PRESET_OBJ[k] = split_faces(car, keep, "wheelpart_" + k)
+        else:
+            tip = split_faces(car, keep, g)
+            a, b = bounds([tip])
+            pipe_tips.append((a + b) / 2)
+            bpy.data.objects.remove(tip)
+if PRESET:
+    parts = [car] + list(PRESET_OBJ.values())
+else:
+    n = islands(car.data)
+    print("PARTS %d loose pieces" % n)
+    if n > MAX_PARTS:
+        print("ERROR %d loose pieces (over MAX_PARTS %d): name the wheels in a prep script (preplib wheel()) and build with LAMPS=manual" % (n, MAX_PARTS))
+        sys.exit(3)
+    bpy.ops.object.select_all(action="DESELECT")
+    car.select_set(True)
+    bpy.context.view_layer.objects.active = car
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.separate(type="LOOSE")
+    bpy.ops.object.mode_set(mode="OBJECT")
+    parts = meshes()
 for p in parts:
     bpy.context.view_layer.objects.active = p
     p.select_set(True)
@@ -122,18 +194,25 @@ def box(o):
     return _boxes[o.name]
 
 
-def preset_of(p):
-    names = {g.index: g.name for g in p.vertex_groups}
-    v = p.data.vertices[0] if p.data.vertices else None
-    return next((k for k, n in PRESET.items() if v and any(names.get(e.group) == n for e in v.groups)), None)
-
-
 if PRESET:
-    wheel_parts = {k: [p for p in parts if preset_of(p) == k] for k in PRESET}
-    hubs = {}
-    for k, ps in wheel_parts.items():
-        a, b = bounds(ps)
-        hubs[k] = ((a + b) / 2, max(b.x - a.x, b.z - a.z) / 2)
+    wheel_parts = {k: [PRESET_OBJ[k]] for k in PRESET}
+
+    def named_hubs():
+        out = {}
+        for k, ps in wheel_parts.items():
+            a, b = bounds(ps)
+            out[k] = ((a + b) / 2, max(b.x - a.x, b.z - a.z) / 2)
+        return out
+    hubs = named_hubs()
+    front = [h.x for k, (h, r) in hubs.items() if k[0] == "F"]
+    rear = [h.x for k, (h, r) in hubs.items() if k[0] == "R"]
+    if front and rear and sum(front) / len(front) < sum(rear) / len(rear):
+        # the named front wheels ended up at the back: turn it round (it's centred, so it stays put)
+        print("TURNED the nose was at -x")
+        for o in parts:
+            o.matrix_world = Matrix.Rotation(math.pi, 4, "Z") @ o.matrix_world
+        bpy.context.view_layer.update()
+        hubs = named_hubs()
     print("HUBS (named)", {k: (round(v[0].x, 2), round(v[0].y, 2), round(v[0].z, 2), round(v[1], 2)) for k, v in hubs.items()})
 else:
     cands = []
@@ -230,7 +309,15 @@ head_m = lamp_mat("head_lamp", (0.95, 0.94, 0.9, 1))
 tail_m = lamp_mat("tail_lamp", (0.45, 0.02, 0.02, 1))
 LAMP = re.compile(r"light|lamp|led|drl|brake|stop|tail|indicator")
 heads, exhausts, tails = [], [], []
-for p in rest:
+if PRESET and MANUAL_LAMPS:
+    # one body, not parts: the headlight beams start at the middle of each side's head_lamp faces
+    mw = car.matrix_world
+    hi_idx = {i for i, sl in enumerate(car.material_slots) if sl.material and sl.material.name == "head_lamp"}
+    for side in (1, -1):
+        cs = [mw @ f.center for f in car.data.polygons if f.material_index in hi_idx and (mw @ f.center).y * side > 0]
+        if cs:
+            heads.append(sum(cs, Vector()) / len(cs))
+for p in ([] if PRESET else rest):
     a, b, c, s = box(p)
     names, red, white = mat_info(p)
     if MANUAL_LAMPS and "head_lamp" in names.split():
@@ -272,6 +359,7 @@ for side in (1, -1):
         e = bpy.data.objects.new("headlight_" + ("L" if side > 0 else "R"), None)
         scene.collection.objects.link(e)
         e.location = sum(pts, Vector()) / len(pts)
+exhausts += pipe_tips
 # one flame per pipe (pieces of the same pipe sit within a few cm of each other)
 tips = []
 for t in sorted(exhausts, key=lambda v: v.y):
