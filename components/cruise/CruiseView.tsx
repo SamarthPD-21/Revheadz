@@ -834,6 +834,15 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
           <path d="M38 30a14 14 0 01-12 12m0 0l4-1m-4 1l1-4" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
         <p>Turn your phone sideways to drive</p>
+        {/* or get out of here without turning it */}
+        <div className="cruise-rotate-ways">
+          <Link href={`/drive/${vehicle.id}`} className="chip">
+            Drive it on the strip
+          </Link>
+          <Link href="/cruise" className="chip">
+            Pick another car
+          </Link>
+        </div>
       </div>
       <div className="track-cluster cruise-cluster">
         <div className="track-lights">

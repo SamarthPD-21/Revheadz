@@ -272,6 +272,9 @@ body {
 .chip:hover { border-color: #52525b; color: #fff; }
 .chip-on, .chip-on:hover { background: #fafafa; border-color: #fafafa; color: #0b0b0f; }
 .chip-count { font-family: var(--font-mono); font-size: 0.7rem; font-variant-numeric: tabular-nums; }
+/* every button answers a press with a small sink, so a tap never feels lost */
+.chip:active, .btn:active, .btn-quiet:active, .drag-cta:active { transform: scale(0.97); }
+button.menu-option:active { transform: scale(0.99); }
 
 .tag {
   display: inline-flex; align-items: center; gap: 0.3rem;
@@ -1127,6 +1130,7 @@ button.menu-option:hover { background: #17171d; }
   }
   .cruise-rotate svg { width: 4rem; height: 4rem; color: var(--accent); animation: cruise-turn 2.4s ease-in-out infinite; }
   .cruise-rotate p { font-size: 0.95rem; font-weight: 600; }
+  .cruise-rotate-ways { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem; margin-top: 0.5rem; }
 }
 @keyframes cruise-turn { 0%, 25% { transform: rotate(0); } 55%, 85% { transform: rotate(-90deg); } 100% { transform: rotate(0); } }
 @media (prefers-reduced-motion: reduce) { .cruise-rotate svg { animation: none; transform: rotate(-90deg); } }
