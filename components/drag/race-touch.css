@@ -1,0 +1,41 @@
+@media (pointer: coarse) {
+  .drag-race {
+    --pad-height: clamp(60px, 13dvh, 96px);
+    --pad-bottom: max(10px, env(safe-area-inset-bottom));
+    --hud-left: max(12px, env(safe-area-inset-left));
+    --hud-right: max(12px, env(safe-area-inset-right));
+  }
+
+  .drag-race .drag-pads {
+    left: var(--hud-left);
+    right: var(--hud-right);
+    bottom: var(--pad-bottom);
+    height: var(--pad-height);
+  }
+
+  .drag-race .drag-bottom {
+    left: var(--hud-left);
+    bottom: calc(var(--pad-bottom) + var(--pad-height) + 6px);
+    height: 44px;
+  }
+
+  .drag-race .drag-speed { font-size: 2rem; }
+  .drag-race .drag-gear-badge { width: 2.2rem; height: 2.2rem; font-size: 1.3rem; }
+
+  .drag-race .drag-canvas, .drag-race .drag-vignette {
+    height: calc(100% - var(--pad-bottom) - var(--pad-height) - 54px);
+  }
+
+  .drag-race .drag-top { top: max(10px, env(safe-area-inset-top)); }
+
+  .drag-race .drag-hud-tree {
+    right: var(--hud-right);
+    left: auto;
+    top: 44%;
+    padding: 6px;
+  }
+
+  .drag-race .tree-col { gap: 3px; }
+  .drag-race .bulb { width: 16px; height: 16px; }
+  .drag-race .bulb-stage { width: 15px; height: 5px; }
+}
