@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import exhaustCalibration from "../../lib/cruise/exhaust-outlets.json";
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
@@ -8,6 +9,17 @@ import type { VehicleConfig } from "../../lib/vehicles/types";
 import { finishBody } from "./carFinish";
 import type { CarModel } from "./carModel";
 
+interface OutletCalibration {
+  position: number[];
+  radius: number;
+  direction?: number[];
+  trim?: boolean;
+}
+
+// Calibrated in the source GLB's coordinates, before the scene fits it to the car.
+const outletCalibrations: Partial<Record<string, OutletCalibration[]>> =
+  exhaustCalibration;
+
 /**
  * Loads an authored car (a .glb) and turns it into the same CarModel the procedural builder
  * makes, so the scene, physics, lights and flames don't know the difference.
@@ -15,7 +27,7 @@ import type { CarModel } from "./carModel";
  * What the file needs (see INTEGRATION.md for the Blender side):
  *   wheel_FL, wheel_FR, wheel_RL, wheel_RR   one object (or empty) per wheel; origin at the hub
  *   headlight_*                              empties where the beams start (optional)
- *   exhaust_*                                empties at each pipe's exit (optional)
+ *   exhaust_*                                empties at each pipe's exit (local -X points out)
  *   materials named head*, tail*, paint*     lamps that light up, and paint to recolour
  *
  * It's oriented, scaled to the real car's length and sat on the ground automatically:
@@ -147,12 +159,22 @@ function fromScene(scene: THREE.Group, cfg: VehicleConfig, entry: ModelEntry): C
 
   const at = (o: THREE.Object3D) => o.getWorldPosition(new THREE.Vector3());
   const headlights = headNodes.map(at);
-  const exhausts = exhaustNodes.map(at);
+  const calibrated = outletCalibrations[cfg.id];
+  const exhausts = calibrated
+    ? calibrated.map(({ position, direction = [-1, 0, 0], radius }) => ({
+        position: scene.localToWorld(new THREE.Vector3().fromArray(position)),
+        direction: new THREE.Vector3().fromArray(direction).transformDirection(scene.matrixWorld),
+        radius: radius * scene.scale.x,
+      }))
+    : exhaustNodes.map((node) => ({
+        position: at(node),
+        direction: new THREE.Vector3(-1, 0, 0).transformDirection(node.matrixWorld),
+        radius: 0.045,
+      }));
   for (const o of [...headNodes, ...exhaustNodes]) o.removeFromParent();
   // everything else is bodywork
   for (const child of [...scene.children]) body.attach(child);
   if (!headlights.length) headlights.push(new THREE.Vector3(length - 0.15, 0.65, -0.55), new THREE.Vector3(length - 0.15, 0.65, 0.55));
-  if (!exhausts.length) exhausts.push(new THREE.Vector3(0.02, 0.28, -0.4), new THREE.Vector3(0.02, 0.28, 0.4));
 
   // 4. materials: lamps the scene can light up, paint in the car's colour, shadows on
   const head = new THREE.MeshStandardMaterial({ color: 0xf2efe6, emissive: 0xfff6e0, emissiveIntensity: 0.6, roughness: 0.2 });
@@ -181,6 +203,25 @@ function fromScene(scene: THREE.Group, cfg: VehicleConfig, entry: ModelEntry): C
     m.dispose();
   }
   finish.added.forEach((m) => own.add(m));
+
+  // Modelled finishers for donor meshes that omit the pipe openings entirely.
+  if (calibrated?.some((outlet) => outlet.trim)) {
+    const metal = new THREE.MeshStandardMaterial({ color: 0x7c828b, metalness: 0.82, roughness: 0.32 });
+    const soot = new THREE.MeshStandardMaterial({ color: 0x100c0b, roughness: 0.9 });
+    own.add(metal);
+    own.add(soot);
+    const normal = new THREE.Vector3(0, 0, 1);
+    exhausts.forEach(({ position, direction, radius }, i) => {
+      if (!calibrated[i]?.trim) return;
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(radius, radius * 0.14, 6, 18), metal);
+      rim.position.copy(position);
+      rim.quaternion.setFromUnitVectors(normal, direction);
+      const bore = new THREE.Mesh(new THREE.CircleGeometry(radius, 18), soot);
+      bore.position.copy(position).addScaledVector(direction, -0.006);
+      bore.quaternion.copy(rim.quaternion);
+      body.add(rim, bore);
+    });
+  }
 
   // 5. a soft patch of shadow under it
   const blobMat = contactShadowMaterial();
