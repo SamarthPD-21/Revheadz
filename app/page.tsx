@@ -47,7 +47,7 @@ export default function Home() {
       <section className="modes mt-16 sm:mt-24" aria-label="Modes">
         <Link href="/cruise" className="mode-card mode-cruise">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/home/cruise.webp" alt="" className="mode-cruise-shot" loading="lazy" />
+          <img src="/home/cruise.webp" alt="" className="mode-cruise-shot" decoding="async" />
           <div className="mode-cruise-text">
             <h2 className="display text-4xl text-white sm:text-5xl">Cruise</h2>
             <p className="mt-2 max-w-md text-zinc-200">
