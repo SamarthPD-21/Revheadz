@@ -304,7 +304,6 @@ export function RaceView({ me, opp, startAt, opponent, audio, oppAudio, sfx, onI
       });
     };
     let raf = 0;
-    let frameNo = 0;
     let lastKey = "";
     let last = performance.now();
     const loop = () => {
@@ -428,7 +427,7 @@ export function RaceView({ me, opp, startAt, opponent, audio, oppAudio, sfx, onI
       myLaneRef.current?.style.setProperty("transform", `translateX(${Math.min(100, (run.distM / QUARTER_MILE_M) * 100).toFixed(2)}%)`);
       oppLaneRef.current?.style.setProperty("transform", `translateX(${Math.min(100, (or.distM / QUARTER_MILE_M) * 100).toFixed(2)}%)`);
       const key = hudKey(race, now, startAt, myGreen, oppGreen, stagedT(me.offsetMs), stagedT(opp.offsetMs));
-      if (key !== lastKey && (frameNo = (frameNo + 1) % 2) === 0) {
+      if (key !== lastKey) {
         lastKey = key;
         setFrame((f) => (f + 1) % 1e6);
       }
@@ -526,7 +525,7 @@ export function RaceView({ me, opp, startAt, opponent, audio, oppAudio, sfx, onI
           <div className="drag-speedo">
             <span ref={speedRef} className="drag-speed" />
             <span className="drag-unit">km/h</span>
-            <span ref={gearRef} className="drag-gear-badge" aria-label="Gear" />
+            <span ref={gearRef} className="drag-gear-badge" title="Gear" />
           </div>
           {!touch && (
             <div className="drag-keys">
