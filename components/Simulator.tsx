@@ -269,7 +269,7 @@ export default function Simulator({ vehicle, prev, next, maxKmh, garage }: Props
           <VehiclePicker
             current={{ id: vehicle.id, name: vehicle.name, make: vehicle.ui.make, year: vehicle.ui.year, layout: vehicle.ui.layout, accent }}
             vehicles={garage}
-            eyebrow={[vehicle.ui.make ?? vehicle.ui.category, vehicle.ui.year, vehicle.ui.layout].filter(Boolean).join(" · ")}
+            eyebrow={[[vehicle.ui.year, vehicle.ui.make ?? vehicle.ui.category].filter(Boolean).join(" "), vehicle.ui.layout].filter(Boolean)}
           />
           <Link href={`/drive/${next.id}`} className={`${navLink} phone-hide`} aria-label={`Next vehicle: ${next.name}`} title={`${next.name} ( ] )`}>
             <Chevron dir="right" />

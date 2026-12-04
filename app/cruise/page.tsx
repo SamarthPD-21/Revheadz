@@ -21,7 +21,7 @@ export default function CruiseGarage() {
               <Logo size="md" />
             </Link>
             <Link href="/" className="chip shrink-0">
-              ← Modes
+              All modes
             </Link>
           </nav>
           <h1 className="display mt-8 text-4xl text-zinc-50 sm:text-5xl">Cruise</h1>

@@ -532,7 +532,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         const g = scene.gripInfo;
         const spin = (sim.state.wheelspin ?? 0) > 0.2;
         const slide = scene.surface.slide > 0.35;
-        const text = `${g.name} · grip ×${g.factor.toFixed(2)}`;
+        const text = `${g.name} grip ×${g.factor.toFixed(2)}`;
         if (gripEl.dataset.text !== text) {
           gripEl.dataset.text = text;
           gripEl.firstChild!.textContent = text;
@@ -678,7 +678,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
             base="/cruise"
             current={{ id: vehicle.id, name: vehicle.name, make: vehicle.ui.make, year: vehicle.ui.year, layout: vehicle.ui.layout, accent }}
             vehicles={garage}
-            eyebrow={["Cruise", vehicle.ui.make ?? vehicle.ui.category, vehicle.ui.year, vehicle.type === "bike" ? "Beta" : null].filter(Boolean).join(" · ")}
+            eyebrow={["Cruise", [vehicle.ui.year, vehicle.ui.make ?? vehicle.ui.category].filter(Boolean).join(" "), vehicle.type === "bike" ? "Beta" : ""].filter(Boolean)}
           />
         </div>
         <div className="flex items-center gap-1.5 sm:gap-2">
@@ -815,7 +815,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
 
       {settings.autopilot && ignition === "running" && (
         <p className="cruise-pilot cruise-fade" aria-live="polite">
-          Autopilot · {setKmh} km/h <span>W / S to change</span>
+          Autopilot at {setKmh} km/h <span>W / S to change</span>
         </p>
       )}
 
@@ -861,7 +861,10 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         </p>
         <Odometer km={odo} tripKm={trip.m / 1000} />
         <p className="cruise-trip" title="This trip: distance, time on the move and average speed">
-          {(trip.m / 1000).toFixed(1)} km · {duration(trip.s)} · avg {trip.s > 5 ? Math.round((trip.m / trip.s) * 3.6) : 0} km/h · {settings.gears === "auto" ? "Auto" : "Manual"}
+          <span>{(trip.m / 1000).toFixed(1)} km</span>
+          <span>{duration(trip.s)}</span>
+          <span>avg {trip.s > 5 ? Math.round((trip.m / trip.s) * 3.6) : 0} km/h</span>
+          <span>{settings.gears === "auto" ? "Auto" : "Manual"}</span>
         </p>
       </div>
 

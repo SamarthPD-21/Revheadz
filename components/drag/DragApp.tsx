@@ -444,7 +444,7 @@ export function DragApp() {
           </Link>
           {phase === "menu" ? (
             <Link href="/" className="chip shrink-0">
-              ← Modes
+              All modes
             </Link>
           ) : (
             <button type="button" className="chip shrink-0" onClick={() => leave()}>

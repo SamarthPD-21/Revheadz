@@ -20,7 +20,7 @@ interface Props {
 type Tab = "car" | "display" | "graphics" | "sound";
 const TABS: Tab[] = ["car", "display", "graphics", "sound"];
 
-const aidNames = (a: Aids) => [a.abs && "ABS", a.tc && "TC", a.esc && "ESC"].filter(Boolean).join(" · ") || "none";
+const aidNames = (a: Aids) => [a.abs && "ABS", a.tc && "TC", a.esc && "ESC"].filter(Boolean).join(", ") || "none";
 const AIDS: { id: keyof Aids; label: string; title: string }[] = [
   { id: "abs", label: "ABS", title: "Anti-lock brakes: the wheels keep turning under hard braking" },
   { id: "tc", label: "Traction control", title: "Trims the power when the driven wheels start to spin" },
