@@ -13,6 +13,7 @@ import type { SceneCar } from "./scene";
 import { FrameBudget } from "./frameBudget";
 import { DragScene25D, type FrameIn } from "./scene25d";
 import { loadTrackTime } from "../../lib/ui/trackTime";
+import "./race-touch.css";
 import type { Sfx } from "./sfx";
 
 export interface Lane {
@@ -204,41 +205,59 @@ export function RaceView({ me, opp, startAt, opponent, audio, oppAudio, sfx, onI
         }
       } else if (down) emit(at, action);
     };
+    const sources = new Map<string, Action>();
+    const press = (id: string, action: Action, at: number) => {
+      sources.set(id, action);
+      if (race.held.has(action)) return;
+      race.held.add(action);
+      act(action, true, at);
+    };
+    const release = (id: string, at: number, cancelled = false) => {
+      const action = sources.get(id);
+      if (!action) return;
+      sources.delete(id);
+      if ([...sources.values()].includes(action)) return;
+      race.held.delete(action);
+      if (cancelled && action === "brake") race.brakeHeld = false;
+      act(action, false, at);
+    };
+    const releaseAll = () => {
+      for (const id of sources.keys()) release(id, performance.now(), true);
+    };
+    const onVisibility = () => {
+      if (document.hidden) releaseAll();
+    };
     const onKey = (e: KeyboardEvent) => {
       if (race.outcome && e.type === "keydown" && (e.code === "Space" || e.code === "Enter")) race.skip = true;
       const a = keyAction(e.code);
       if (!a) return;
       e.preventDefault();
-      const down = e.type === "keydown";
-      if (down && e.repeat) return;
-      if (down) race.held.add(a);
-      else race.held.delete(a);
-      act(a, down, e.timeStamp);
+      if (e.type === "keyup") release(e.code, e.timeStamp);
+      else if (!e.repeat) press(e.code, a, e.timeStamp);
     };
-    const pads = new Map<number, Action>();
     const onPointerDown = (e: PointerEvent) => {
       if (race.outcome) race.skip = true;
-      const el = (e.target as HTMLElement).closest?.("[data-pad]") as HTMLElement | null;
+      const el = (e.target as HTMLElement).closest?.<HTMLElement>("[data-pad]");
       if (!el) return;
       e.preventDefault();
-      const a = el.dataset.pad as Action;
-      pads.set(e.pointerId, a);
-      race.held.add(a);
-      act(a, true, e.timeStamp);
+      el.setPointerCapture(e.pointerId);
+      press(String(e.pointerId), el.dataset.pad as Action, e.timeStamp);
     };
     const onPointerUp = (e: PointerEvent) => {
-      const a = pads.get(e.pointerId);
-      if (!a) return;
-      pads.delete(e.pointerId);
-      race.held.delete(a);
-      act(a, false, e.timeStamp);
+      release(String(e.pointerId), e.timeStamp, e.type !== "pointerup");
     };
+    window.addEventListener("lostpointercapture", onPointerUp);
+    window.addEventListener("blur", releaseAll);
+    document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("keydown", onKey);
     window.addEventListener("keyup", onKey);
     window.addEventListener("pointerdown", onPointerDown, { passive: false });
     window.addEventListener("pointerup", onPointerUp);
     window.addEventListener("pointercancel", onPointerUp);
     return () => {
+      window.removeEventListener("lostpointercapture", onPointerUp);
+      window.removeEventListener("blur", releaseAll);
+      document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("keyup", onKey);
       window.removeEventListener("pointerdown", onPointerDown);
@@ -496,9 +515,9 @@ export function RaceView({ me, opp, startAt, opponent, audio, oppAudio, sfx, onI
               <span className="drag-hint">{hint}</span>
             </div>
           )}
-          <div className="drag-mini-tach">
+          {!touch && <div className="drag-mini-tach">
             <Tachometer state={race.view} redlineRpm={me.cfg.engine.redlineRpm} limiterRpm={me.cfg.engine.limiterRpm} accent={me.cfg.ui.accent} subscribe={race.subscribeTach} />
-          </div>
+          </div>}
         </div>
 
         {touch && (
@@ -506,7 +525,7 @@ export function RaceView({ me, opp, startAt, opponent, audio, oppAudio, sfx, onI
             {me.assist ? (
               <button type="button" data-pad="up" className={`drag-pad ${cue ? "drag-pad-cue" : ""}`}>
                 <b>{run.launched ? (cue ? "SHIFT!" : "Shift") : "Launch"}</b>
-                <span>{hint}</span>
+                {!run.launched && <span>Tap on green</span>}
               </button>
             ) : (
               <>
