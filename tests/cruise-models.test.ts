@@ -3,21 +3,30 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MODELS } from "../lib/cruise/models";
 import { vehicles } from "../lib/vehicles";
+import { cardOf } from "../lib/vehicles/garage";
 
 const root = join(__dirname, "..");
 const MAX_MODEL_BYTES = 2_621_440;
 
-describe("cruise: the Blender-built car models", () => {
-  it("every car (not the single-seaters or bikes) has a model, and every listed model is there", () => {
-    const cars = vehicles.filter((v) => v.type === "car" && v.ui.silhouette !== "formula");
-    for (const v of cars) expect(MODELS[v.id], v.id).toBeDefined();
+describe("vehicle models and garage renders", () => {
+  it("every vehicle has a registered model and a garage render", () => {
+    for (const v of vehicles) {
+      expect(MODELS[v.id], v.id).toBeDefined();
+      const card = cardOf(v);
+      expect(card, v.id).toBe(`/vehicles/${v.id}/card.webp`);
+      expect(existsSync(join(root, "public", card!)), v.id).toBe(true);
+    }
+  });
+
+  it("every registered model is a GLB within the size limit", () => {
     for (const [id, m] of Object.entries(MODELS)) {
       const file = join(root, "public/vehicles", id, m.file);
       expect(existsSync(file), file).toBe(true);
       // a binary glTF, at most 2.5 MB (they're Draco-compressed, with WebP textures)
-      const head = readFileSync(file).subarray(0, 4).toString("latin1");
+      const model = readFileSync(file);
+      const head = model.subarray(0, 4).toString("latin1");
       expect(head, file).toBe("glTF");
-      expect(readFileSync(file).length, file).toBeLessThanOrEqual(MAX_MODEL_BYTES);
+      expect(model.length, file).toBeLessThanOrEqual(MAX_MODEL_BYTES);
     }
   });
 

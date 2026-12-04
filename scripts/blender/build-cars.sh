@@ -7,7 +7,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 BLENDER="${BLENDER:-blender}"
 # cars whose model.glb came from a downloaded model (scripts/blender/import_model.py), not this builder
-DOWNLOADED="v12_gt audi_r8_v10 twin_turbo_i6 bugatti_chiron gt_racer mustang_gt honda_s2000 aventador_svj rx7_fd twin_turbo_v6 skyline_r34 flat6_sports supra_mk4 muscle_v8 subaru_sti rotary_twin"
+DOWNLOADED="v12_gt audi_r8_v10 twin_turbo_i6 bugatti_chiron gt_racer mustang_gt honda_s2000 aventador_svj rx7_fd twin_turbo_v6 skyline_r34 flat6_sports supra_mk4 muscle_v8 subaru_sti rotary_twin ferrari_f40 amg_c63 jdm_i6_turbo synth_v6 lexus_lfa porsche_gt3rs v10_supercar pagani_zonda corvette_z06 hellcat bmw_m3_e46 hot_hatch boxer4_rally"
 ids=("$@")
 if [ ${#ids[@]} -eq 0 ]; then
   mapfile -t ids < <(node -e 'for (const c of require("./scripts/blender/cars.json")) console.log(c.id)')

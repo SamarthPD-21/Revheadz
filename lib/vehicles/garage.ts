@@ -4,7 +4,7 @@ import { vehicleBaseUrl, vehicles } from "./index";
 import type { VehicleConfig } from "./types";
 
 /** A studio render of the vehicle's 3D model, when it has one. */
-export const cardOf = (v: VehicleConfig): string | null => (MODELS[v.id] ? `/vehicles/${v.id}/card.webp` : null);
+export const cardOf = (v: Pick<VehicleConfig, "id">): string | null => (MODELS[v.id] ? `/vehicles/${v.id}/card.webp` : null);
 
 /** Idle loop plus the on-load loop nearest 75% of redline: enough for a quick rev on the card. */
 function previewSounds(v: VehicleConfig): GarageVehicle["preview"] {

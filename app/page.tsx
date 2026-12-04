@@ -93,7 +93,7 @@ export default function Home() {
 
       <footer className="mt-auto flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-[#1c1c22] pt-6 text-sm text-zinc-500 sm:mt-20">
         <Link href="/credits" className="hover:text-zinc-200">
-          Sound credits
+          Sound and model credits
         </Link>
         {FEEDBACK_URL && (
           <a href={FEEDBACK_URL} className="hover:text-zinc-200" target="_blank" rel="noreferrer">

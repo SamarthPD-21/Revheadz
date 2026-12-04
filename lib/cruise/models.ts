@@ -13,12 +13,11 @@ export interface ModelEntry {
 }
 
 /**
- * Every vehicle with a 3D model: cars built in Blender from their real dimensions
- * (scripts/blender/build-cars.sh), and downloaded models for the rest, single-seaters and bikes
- * included (scripts/blender/import_model.py). They come in their own colours, so they aren't repainted.
+ * Downloaded 3D models fitted in Blender for the full roster, including single-seaters and bikes.
+ * Adapted donor models are identified in the model credits. Repaint uses the garage accent.
  */
 export const MODELS: Record<string, ModelEntry> = {
-  supra_mk4: { file: "model.glb" },
+  supra_mk4: { file: "model.glb", repaint: true },
   skyline_r34: { file: "model.glb" },
   twin_turbo_v6: { file: "model.glb" },
   rx7_fd: { file: "model.glb" },
@@ -26,7 +25,7 @@ export const MODELS: Record<string, ModelEntry> = {
   subaru_sti: { file: "model.glb" },
   jdm_i6_turbo: { file: "model.glb" },
   synth_v6: { file: "model.glb" },
-  ferrari_f40: { file: "model.glb" },
+  ferrari_f40: { file: "model.glb", repaint: true },
   lexus_lfa: { file: "model.glb" },
   porsche_gt3rs: { file: "model.glb" },
   v10_supercar: { file: "model.glb" },
@@ -41,7 +40,7 @@ export const MODELS: Record<string, ModelEntry> = {
   muscle_v8: { file: "model.glb" },
   twin_turbo_i6: { file: "model.glb" },
   bmw_m3_e46: { file: "model.glb" },
-  amg_c63: { file: "model.glb" },
+  amg_c63: { file: "model.glb", repaint: true },
   flat6_sports: { file: "model.glb", repaint: true },
   v12_gt: { file: "model.glb" },
   hot_hatch: { file: "model.glb" },

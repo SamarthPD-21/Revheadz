@@ -43,34 +43,34 @@ PER_CAR = {
     "rx7_fd":        {"wing": "lip", "lamps": "popup", "tail": "single_round", "sig": ["bubble_roof"]},
     "honda_s2000":   {"wing": "none", "tail": "single_round", "lamps": "slim"},
     "subaru_sti":    {"wing": "tall", "tail": "bar", "doors": 4, "sig": ["hood_scoop_big"]},
-    "jdm_i6_turbo":  {"wing": "lip", "tail": "bar", "doors": 4, "exhaust": "twin"},
-    "synth_v6":      {"wing": "lip", "tail": "single_round", "exhaust": "twin"},
-    "ferrari_f40":   {"wing": "full_width", "tail": "quad_round", "lamps": "popup",
+    "jdm_i6_turbo": {"wing": "lip", "tail": "paired", "doors": 4, "exhaust": "left", "grille": "slat", "lamps": "chaser", "nose_round": 0.26, "roof_width": 0.75, "sig": ["chaser_grille"]},
+    "synth_v6": {"wing": "lip", "tail": "paired", "exhaust": "twin", "grille": "intake", "lamps": "boomerang", "nose_round": 0.86, "roof_width": 0.65, "sig": ["z_intake"]},
+    "ferrari_f40":   {"wing": "f40", "tail": "quad_round", "lamps": "f40",
+                      "noFrontPlate": True, "canards": False, "intakes": False, "exhaust": "inline_three",
                       "sig": ["louvres", "naca"]},
-    "lexus_lfa":     {"wing": "lip", "exhaust": "tri", "sig": ["tri_exhaust"]},
-    "porsche_gt3rs": {"wing": "swan", "tail": "bar", "lamps": "round", "sig": ["wing_vents"]},
-    "v10_supercar":  {"wing": "duck", "tail": "bar", "exhaust": "centre", "sig": ["deck_grille"]},
+    "lexus_lfa": {"wing": "lip", "tail": "paired", "exhaust": "tri", "lamps": "swept", "grille": "intake", "waist": 0.035, "sig": ["quarter_intakes"]},
+    "porsche_gt3rs": {"wing": "gt", "tail": "paired", "lamps": "oval_hood", "exhaust": "centre", "roof_width": 0.69, "waist": 0.04, "sig": ["wing_vents", "quarter_intakes"]},
+    "v10_supercar": {"wing": "duck", "tail": "paired", "exhaust": "high_twin", "lamps": "oval_hood", "roof_width": 0.66, "waist": 0.037, "sig": ["deck_grille", "quarter_intakes"]},
     "aventador_svj": {"wing": "gt", "tail": "y_shape", "lamps": "y_shape", "sig": ["hex"]},
-    "pagani_zonda":  {"wing": "duck", "tail": "quad_round", "exhaust": "quad_centre", "lamps": "round"},
+    "pagani_zonda": {"wing": "gt", "tail": "quad_round", "exhaust": "zonda", "lamps": "stacked_hood", "roof_width": 0.54, "waist": 0.065, "sig": ["quarter_intakes", "zonda_spine"]},
     "bugatti_chiron":{"wing": "duck", "tail": "bar", "grille": "none", "exhaust": "quad",
                       "noFrontPlate": True, "lamps": "quad", "sig": ["c_line", "horseshoe"]},
     "gt_racer":      {"wing": "lip", "tail": "single_round", "exhaust": "tri", "sig": ["race_livery"]},
     "audi_r8_v10":   {"wing": "lip", "tail": "bar", "exhaust": "quad", "intakes": False,
                       "sig": ["side_blade"]},
-    "corvette_z06":  {"wing": "duck", "tail": "quad_round", "exhaust": "quad_centre", "sig": ["hood_vent"]},
+    "corvette_z06": {"wing": "gt", "tail": "paired", "exhaust": "quad_centre", "lamps": "swept", "sig": ["quarter_intakes"]},
     "mustang_gt":    {"wing": "lip", "tail": "tri_bar", "grille": "mesh", "grille_w": 1.5, "sig": ["wide_grille"]},
-    "hellcat":       {"wing": "lip", "tail": "tri_bar", "grille": "mesh", "grille_w": 1.55,
-                      "bonnet": "scoop", "sig": ["wide_grille"]},
+    "hellcat": {"wing": "lip", "tail": "split_rings", "grille": "mesh", "grille_w": 1.55, "lamps": "twin_round", "bonnet": "scoop"},
     "muscle_v8":     {"wing": "duck", "tail": "bar", "lamps": "round", "bonnet": "scoop",
                       "sig": ["shaker_scoop"]},
     "twin_turbo_i6": {"wing": "lip", "tail": "bar", "grille": "kidney", "sig": ["power_dome"]},
-    "bmw_m3_e46":    {"wing": "lip", "tail": "bar", "grille": "kidney", "sig": ["power_dome", "side_gills"]},
-    "amg_c63":       {"wing": "lip", "tail": "bar", "doors": 4, "grille": "big", "grille_w": 1.4},
+    "bmw_m3_e46": {"wing": "lip", "tail": "paired", "grille": "kidney", "lamps": "scalloped", "exhaust": "quad", "sig": ["power_dome", "side_gills"]},
+    "amg_c63": {"wing": "lip", "tail": "paired", "doors": 4, "grille": "slat", "grille_w": 1.21, "lamps": "swept", "exhaust": "quad", "sig": ["amg_bonnet"]},
     "flat6_sports":  {"wing": "duck", "tail": "bar", "lamps": "round", "sig": ["whale_tail"]},
     "v12_gt":        {"wing": "lip", "tail": "bar", "grille": "slat"},
-    "hot_hatch":     {"wing": "tall", "tail": "bar", "doors": 4, "exhaust": "centre"},
+    "hot_hatch": {"wing": "roof", "tail": "paired", "doors": 4, "grille": "intake", "lamps": "swept", "exhaust": "twin"},
     "rotary_twin":   {"wing": "gt", "tail": "bar", "exhaust": "centre", "sig": ["race_livery"]},
-    "boxer4_rally":  {"wing": "tall", "tail": "bar", "doors": 4, "sig": ["hood_scoop_big"]},
+    "boxer4_rally": {"wing": "rally", "tail": "paired", "doors": 4, "lamps": "rally", "sig": ["hood_scoop_big", "rally_trim"]},
 }
 
 F = dict(CAR["features"])
@@ -90,6 +90,8 @@ STYLE = {
     "hatch": (0.15, 0.45, 0.74),
 }
 CLEARANCE, NOSE_ROUND, ROOF_W = STYLE.get(CAR["silhouette"], STYLE["coupe"])
+NOSE_ROUND = F.get("nose_round", NOSE_ROUND)
+ROOF_W = F.get("roof_width", ROOF_W)
 DARK_ROOF = CAR["silhouette"] in ("supercar", "rally", "sport")
 
 
@@ -201,6 +203,7 @@ BELT = CAR["belt"]
 WHEELS = CAR["wheels"]
 WZ = CAR["wheelZ"]
 HW_IN = WZ[0] - 0.06
+REAR_AXLE, FRONT_AXLE = sorted(w["x"] for w in WHEELS)
 
 
 def span_at(x):
@@ -228,7 +231,11 @@ def half_width(x):
     def f(e, lo):
         return 1.0 if e >= 1 else lo + (1 - lo) * math.sqrt(max(0.0, 1 - (1 - e) * (1 - e)))
 
-    return W / 2 * min(f(ef, 0.7 - 0.12 * NOSE_ROUND), f(er, 0.82))
+    # Draw the doors in between the arch shoulders. Leave stock width at the
+    # wheels so the body still clears them at full steering lock.
+    door_waist = smooth(REAR_AXLE + 0.4, REAR_AXLE + 1.0, x) * (
+        1 - smooth(FRONT_AXLE - 1.0, FRONT_AXLE - 0.4, x))
+    return W / 2 * min(f(ef, 0.7 - 0.12 * NOSE_ROUND), f(er, 0.82)) - F.get("waist", 0) * door_waist
 
 
 def floor_at(x):
@@ -701,6 +708,51 @@ if windows:
 
 # ---------------------------------------------------------------------------- lamps
 
+# Longitudinal footprint of each bonnet-mounted lamp, from its bumper end
+# to its windscreen end. Each row gives (distance from nose, lateral offset,
+# half-width) in metres. Sampling both edges keeps the housing on the body.
+HOOD_LAMPS = {
+    "swept": [(0.12, -0.08, 0.05), (0.25, -0.035, 0.13), (0.43, 0.055, 0.08), (0.58, 0.095, 0.008)],
+    "boomerang": [(0.12, -0.12, 0.023), (0.28, -0.055, 0.11), (0.43, 0.06, 0.085), (0.64, 0.12, 0.015)],
+    "oval_hood": [(0.21, -0.008, 0.038), (0.30, 0, 0.105), (0.44, 0.012, 0.115),
+                  (0.56, 0.012, 0.087), (0.63, 0.015, 0.024)],
+    "stacked_hood": [(0.16, 0, 0.055), (0.24, 0.025, 0.104), (0.43, 0.055, 0.10), (0.56, 0.08, 0.042)],
+    "rally": [(0.11, -0.06, 0.075), (0.22, -0.03, 0.144), (0.32, 0.025, 0.105), (0.44, 0.07, 0.042)],
+}
+
+
+def bonnet_lamp(rows, right, side):
+    bm = bmesh.new()
+    last = None
+    strip = []
+    for dx, offset, width in rows:
+        x = X1 - dx
+        centre = abs(right) + offset
+        hits = [on_top(x, side * (centre + width * edge), 0.011) for edge in (-1, 1)]
+        if not all(hits):
+            last = None
+            continue
+        verts = [bm.verts.new(h[0]) for h in hits]
+        if last:
+            face = bm.faces.new((*last, *reversed(verts)))
+            face.normal_update()
+            if face.normal.z < 0:
+                face.normal_flip()
+        last = verts
+        strip.append(hits[0][0] + hits[0][1] * 0.006)
+    if bm.faces:
+        new_object("head_inset", bm, ["rubber"], smooth_shade=False)
+        tube("head_signature", strip, 0.009, "head")
+        for dx, offset, width in rows[1:-1]:
+            seat = on_top(X1 - dx, side * (abs(right) + offset), 0.022)
+            if seat:
+                p, n = seat
+                lens = sphere("head_projector", width * 0.48, p, "head", scale=(1, 1.2, 0.21))
+                oriented(lens, p, n)
+    else:
+        bm.free()
+
+
 nose_y = min(top_at(X1 - 0.3) - 0.08, 0.66)
 heads = []
 for side in (1, -1):
@@ -709,7 +761,45 @@ for side in (1, -1):
     if not s:
         continue
     at, n = s
-    if F["lamps"] == "popup":
+    if F["lamps"] in HOOD_LAMPS:
+        bonnet_lamp(HOOD_LAMPS[F["lamps"]], z, side)
+    elif F["lamps"] == "chaser":
+        p = at + n * 0.012
+        surround = box("head_rectangular_surround", (0.166, 0.052, 0.012), p, "trim", bevel=0.01)
+        oriented(surround, p, n)
+        for offset, width, mat in [(-0.064, 0.079, "head"), (0.099, 0.039, "amber")]:
+            p = at + n * 0.025 + Vector((0, -side * offset, 0))
+            lens = box("head_rectangular_lens", (width, 0.035, 0.008), p, mat, bevel=0.006)
+            oriented(lens, p, n)
+    elif F["lamps"] in ("twin_round", "scalloped"):
+        for offset, radius in [(-0.078, 0.065), (0.066, 0.072)]:
+            seat = on_nose(nose_y, z + offset, 0.01)
+            if seat:
+                p, q = seat
+                bezel = cylinder("head_bezel", radius, 0.015, p, "trim", segs=28)
+                oriented(bezel, p, q)
+                ring = cylinder("head_halo", radius * 0.81, 0.010, p + q * 0.011, "head", segs=28, cap=False)
+                oriented(ring, p + q * 0.011, q)
+                core = sphere("head_projector", radius * 0.51, p + q * 0.007, "lens", scale=(1, 1, 0.38))
+                oriented(core, p + q * 0.007, q)
+    elif F["lamps"] == "f40":
+        # The upper pop-up covers sit flush. The driving lights sit in separate recesses ahead.
+        corners = [on_top(X1 - 0.54 + 0.27 * i, z + 0.15 * j, 0.004)
+                   for i, j in [(0, -1), (1, -1), (1, 1), (0, 1)]]
+        if all(corners):
+            tube("popup_seal", [v[0] for v in corners], 0.004, "trim", closed=True)
+        seat = on_top(X1 - 0.18, z, 0.008)
+        if seat:
+            pos, normal = seat
+            surround = box("driving_light_recess", (0.135, 0.076, 0.009), pos, "trim", bevel=0.008)
+            oriented(surround, pos, normal, up=(1, 0, 0))
+            across = Vector((0, side, 0))
+            for offset, mat in [(-0.083, "amber"), (0.037, "head")]:
+                lens_at = pos + normal * 0.012 + across * offset
+                lens = box("driving_light", (0.036 if mat == "amber" else 0.075, 0.058, 0.006),
+                           lens_at, mat, bevel=0.005)
+                oriented(lens, lens_at, normal, up=(1, 0, 0))
+    elif F["lamps"] == "popup":
         # a raised popup pod with a dark seam, its lamp slit on the front face
         t = on_top(at.x - 0.16, z, 0.003)
         if t:
@@ -854,6 +944,35 @@ elif tail_kind == "single_round":
         t = on_tail(tail_y, side * (thw - 0.32), 0.0)
         if t:
             round_tail("tail_round", t[0], t[1], 0.082)
+elif tail_kind == "split_rings":
+    for side in (-1, 1):
+        centre = side * thw * 0.58
+        points = []
+        for k in range(32):
+            angle = k / 32 * 2 * math.pi
+            z = centre + 0.21 * math.copysign(abs(math.cos(angle))**0.45, math.cos(angle))
+            up = tail_y - 0.01 + 0.059 * math.copysign(abs(math.sin(angle))**0.45, math.sin(angle))
+            seat = on_tail(up, z, 0.016)
+            if seat:
+                points.append(seat[0])
+        if len(points) == 32:
+            tube("tail_housing", points, 0.023, "trim", closed=True)
+            tube("tail_ring", [p + Vector((-0.018, 0, 0)) for p in points], 0.011, "tail", closed=True)
+elif tail_kind == "paired":
+    for side in (-1, 1):
+        centre = side * thw * 0.62
+        for row, width in enumerate((0.15, 0.11)):
+            points = []
+            for k in range(15):
+                t = k / 14
+                z = centre + side * (2 * t - 1) * width
+                up = tail_y - 0.048 * row + 0.027 * t**2
+                seat = on_tail(up, z, 0.014)
+                if seat:
+                    points.append(seat[0])
+            if len(points) > 3:
+                tube("tail_housing", points, 0.021, "trim")
+                tube("tail_signature", [p + Vector((-0.015, 0, 0)) for p in points], 0.009, "tail")
 elif tail_kind == "tri_bar":
     for side in (1, -1):
         base = on_tail(tail_y, side * (thw - 0.33), 0.0)
@@ -904,13 +1023,23 @@ if F.get("diffuser") == "fins":
     for i in range(6):
         z = -thw * 0.6 + thw * 1.2 * i / 5
         box("diffuser_fin", (0.09, 0.003, 0.03), V(X0 + 0.08, dy - 0.02, -z), aero_mat())
-ey = CLEARANCE + (0.2 if F["exhaust"] in ("centre", "tri", "quad_centre") else 0.1)
+ey = CLEARANCE + (0.2 if F["exhaust"] in ("centre", "tri", "quad_centre", "inline_three") else 0.1)
 hex_tip = "hex" in SIG
-if F["exhaust"] == "tri":
+if F["exhaust"] == "inline_three":
+    spots = [(-0.11, 0), (0, 0), (0.11, 0)]
+elif F["exhaust"] == "tri":
     # LFA-style triangular triple exit
     spots = [(-0.09, 0.03), (0.09, 0.03), (0.0, -0.065)]
 elif F["exhaust"] == "quad_centre":
-    spots = [(-0.12, 0.0), (-0.04, 0.0), (0.04, 0.0), (0.12, 0.0)]
+    spots = [(z, 0.0) for z in (-0.171, -0.057, 0.057, 0.171)]
+elif F["exhaust"] == "zonda":
+    ey = tail_y - 0.04
+    spots = [(z, y) for z in (-0.057, 0.057) for y in (-0.057, 0.057)]
+elif F["exhaust"] == "high_twin":
+    ey = tail_y - 0.05
+    spots = [(-0.62, 0.0), (0.62, 0.0)]
+elif F["exhaust"] == "left":
+    spots = [(-0.51, 0)]
 else:
     zs = {"centre": (-0.09, 0.09), "quad": (-0.55, -0.4, 0.4, 0.55)}.get(F["exhaust"], (-0.42, 0.42))
     spots = [(z, 0.0) for z in zs]
@@ -937,7 +1066,7 @@ for side in (1, -1):
             oriented(cap, s[0], s[1])
             tube("seam", [s[0] + Vector((math.cos(a) * 0.066, 0, math.sin(a) * 0.066)) * 1 for a in [i / 16 * 2 * math.pi for i in range(17)]], 0.002, "trim")
     rear = min(WHEELS, key=lambda w: w["x"])
-    if F.get("intakes"):
+    if F.get("intakes") and "quarter_intakes" not in SIG:
         s = on_side(rear["x"] + rear["r"] + 0.4, BELT - 0.12, side, -0.01)
         if s:
             at, n = s
@@ -1033,6 +1162,22 @@ if wing in ("lip", "duck"):
     ly = (under[0].z if under else top_at(lx)) + (0.03 if duck else 0.008)
     lp = box("wing_lip", (0.13 if duck else 0.06, span / 2, 0.02 if duck else 0.01), V(lx, ly, 0), "paint" if not F.get("carbon") else "carbon", bevel=0.008)
     lp.rotation_euler = (0, 0.22 if duck else 0.12, 0)
+elif wing == "roof":
+    wx = X0 + 0.24
+    wy = top_at(wx) + 0.055
+    spoiler = box("roof_spoiler", (0.19, span * 0.43, 0.026), V(wx, wy, 0), "paint", bevel=0.022)
+    spoiler.rotation_euler.y = 0.12
+    for side in (-1, 1):
+        box("roof_spoiler_mount", (0.10, 0.042, 0.05), V(wx + 0.055, wy - 0.048, side * span * 0.37),
+            "trim", bevel=0.016)
+elif wing == "rally":
+    wx = X0 + 0.29
+    wy = top_at(wx) + 0.29
+    box("rally_wing", (0.17, span * 0.48, 0.025), V(wx, wy, 0), "paint", bevel=0.015)
+    for side in (-1, 1):
+        upright = box("rally_wing_upright", (0.086, 0.015, 0.155), V(wx + 0.045, wy - 0.148, side * span * 0.43),
+                      "paint", bevel=0.012)
+        upright.rotation_euler.y = -0.22
 elif wing in ("gt", "tall"):
     tall = wing == "tall"
     lift = 0.22 if tall else 0.3
@@ -1070,18 +1215,85 @@ elif wing == "swan":
         hook = box("wing_upright", (0.1, 0.008, 0.012), V(wx - 0.02, top_y + 0.018, z), aero_mat(), bevel=0.004)
         hook.rotation_euler = (0, 0.12, 0)
         box("wing_endplate", (0.17, 0.005, 0.055), V(wx, top_y + 0.025, side * half), aero_mat(), bevel=0.003)
-elif wing == "full_width":
-    # F40-style full-width rear wing with deep endplates
-    wx = X0 + 0.22
-    top_y = top_at(wx) + 0.28
-    half = half_width(wx) * 0.98
-    plane = box("wing", (0.16, half, 0.018), V(wx, top_y, 0), aero_mat(), bevel=0.012, segments=3)
-    plane.rotation_euler = (0, 0.14, 0)
-    for side in (1, -1):
-        box("wing_upright", (0.05, 0.01, 0.14), V(wx + 0.02, top_y - 0.14, side * half * 0.42), aero_mat(), bevel=0.005)
-        box("wing_endplate", (0.18, 0.005, 0.09), V(wx, top_y + 0.045, side * half), aero_mat(), bevel=0.004)
+elif wing == "f40":
+    # The blade grows out of the rear quarters on two tapered, body-colour sails.
+    wx = X0 + 0.24
+    half = half_width(wx) * 0.83
+    top = top_at(wx) + 0.33
+    blade = box("wing_blade", (0.155, half, 0.022), V(wx, top, 0), "paint", bevel=0.018, segments=4)
+    blade.rotation_euler.y = 0.075
+    for side in (-1, 1):
+        bm = bmesh.new()
+        rails = []
+        for right in (half - 0.032, half + 0.008):
+            rail = []
+            for x, height in [(wx - 0.155, top + 0.026), (wx + 0.15, top + 0.005),
+                              (wx + 0.43, None), (wx - 0.14, None)]:
+                foot = on_top(x, side * right)
+                up = height if height is not None else foot[0].z - 0.025
+                rail.append(bm.verts.new(V(x, up, side * right)))
+            rails.append(rail)
+        bm.faces.new(rails[0])
+        bm.faces.new(rails[1])
+        for k in range(4):
+            j = (k + 1) % 4
+            bm.faces.new((rails[0][k], rails[0][j], rails[1][j], rails[1][k]))
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        bmesh.ops.bevel(bm, geom=bm.edges[:], offset=0.009, segments=3, affect="EDGES")
+        new_object("wing_sail", bm, ["paint"], smooth_shade=False)
 
 # ---------------------------------------------------------------------------- per-car signature details
+
+if "chaser_grille" in SIG:
+    seat = on_nose(nose_y - 0.025, 0, 0.01)
+    if seat:
+        p, n = seat
+        slot = box("upper_grille", (0.22, 0.036, 0.011), p, "rubber", bevel=0.01)
+        oriented(slot, p, n)
+        for height in (-0.025, 0.025):
+            lip = p + n * 0.014 + Vector((0, 0, height))
+            rail = box("upper_grille_frame", (0.20, 0.004, 0.004), lip, "chrome", bevel=0.003)
+            oriented(rail, lip, n)
+
+if "z_intake" in SIG:
+    for side in (-1, 1):
+        seat = on_nose(grille_y, side * 0.25, 0.02)
+        if seat:
+            p, n = seat
+            fang = box("intake_fang", (0.025, 0.078, 0.008), p, "paint", bevel=0.009)
+            oriented(fang, p, n, up=(0, side * 0.18, 1))
+
+if "quarter_intakes" in SIG:
+    rear = min(WHEELS, key=lambda w: w["x"])
+    x = rear["x"] + rear["r"] + 0.18
+    for side in (-1, 1):
+        seat = on_side(x, BELT - 0.15, side, 0.005)
+        if seat:
+            p, n = seat
+            throat = box("quarter_intake", (0.18, 0.095, 0.009), p, "rubber", bevel=0.008)
+            oriented(throat, p, n)
+            for y in (-0.045, 0.005, 0.055):
+                vane = box("quarter_intake_vane", (0.14, 0.004, 0.005), p + Vector((0, 0, y)) + n * 0.009,
+                           "carbon", bevel=0.003)
+                oriented(vane, vane.location, n)
+
+if "zonda_spine" in SIG or "amg_bonnet" in SIG:
+    offsets = (0.0,) if "zonda_spine" in SIG else (-0.23, 0.23)
+    positions = ([X0 + dx for dx in (0.25, 0.42, 0.6, 0.78, 0.96)] if "zonda_spine" in SIG
+                 else [X1 - dx for dx in (0.38, 0.53, 0.68, 0.83, 0.98)])
+    for right in offsets:
+        points = [seat[0] for x in positions if (seat := on_top(x, right, 0.009))]
+        if len(points) > 2:
+            tube("engine_deck_spine" if "zonda_spine" in SIG else "bonnet_power_rib",
+                 points, 0.014, "paint")
+
+if "rally_trim" in SIG:
+    for wheel in WHEELS:
+        for side in (-1, 1):
+            x = wheel["x"] - 0.35
+            box("rally_mud_flap", (0.013, 0.115, 0.14), V(x, 0.19, side * W * 0.435),
+                "rubber", bevel=0.005)
+
 
 if ("louvres" in SIG or "deck_grille" in SIG) and SCREENS:
     # louvred engine cover / rear deck
@@ -1096,13 +1308,29 @@ if ("louvres" in SIG or "deck_grille" in SIG) and SCREENS:
             oriented(sl, s[0], s[1])
 
 if "naca" in SIG:
-    # NACA ducts pressed into the doors
-    for side in (1, -1):
-        for k in range(2):
-            s = on_side(X0 + 0.82 + k * 0.24, BELT - 0.2, side, -0.004)
-            if s:
-                d = sphere("naca_duct", 0.065, s[0], "rubber", scale=(1.5, 0.65, 0.12), segs=18)
-                oriented(d, s[0], s[1])
+    # Widen each duct towards its mouth and conform both edges to the curved panel.
+    for side in (-1, 1):
+        for on_hood, throat, length, centre, width in [
+            (True, X1 - 1.10, 0.42, 0.33, 0.074),
+            (False, 1.28, 0.51, BELT - 0.17, 0.104),
+        ]:
+            bm = bmesh.new()
+            last = None
+            for along, flare in [(0, 1), (0.14, 1), (0.38, 0.70), (0.77, 0.32), (1, 0.12)]:
+                x = throat + along * length
+                edge = [centre + sign * width * flare for sign in (-1, 1)]
+                hits = [on_top(x, side * q, 0.005) if on_hood else on_side(x, q, side, 0.005)
+                        for q in edge]
+                if not all(hits):
+                    continue
+                row = [bm.verts.new(h[0]) for h in hits]
+                if last:
+                    face = bm.faces.new((*last, *reversed(row)))
+                    face.normal_update()
+                    if face.normal.dot(hits[0][1]) < 0:
+                        face.normal_flip()
+                last = row
+            new_object("naca_duct", bm, ["rubber"], smooth_shade=False)
 
 if "c_line" in SIG:
     # the Chiron's C-line: a broad polished band that sweeps back from the top of the door,
@@ -1457,6 +1685,27 @@ for side, sname in ((-1, "L"), (1, "R")):
     make_wheel("wheel_R" + sname, rear_w["x"], r, width * 1.05, side, spokes)
 
 # ---------------------------------------------------------------------------- export (and a picture to check it by)
+
+# A separate mesh for every spoke, wheel nut and grille slat costs a draw call
+# apiece on phones. Bake opaque pieces together within each moving assembly.
+# Glass and lenses stay separate for transparent sorting.
+assemblies = {}
+for part in scene.objects:
+    if part.type == "MESH" and all(m not in (MATS["glass"], MATS["lens"]) for m in part.data.materials):
+        assemblies.setdefault(part.parent, []).append(part)
+
+for parent, parts in assemblies.items():
+    name = parent.name + "_mesh" if parent else "bodywork"
+    batch = bpy.data.objects.new(name, bpy.data.meshes.new(name))
+    scene.collection.objects.link(batch)
+    batch.parent = parent
+    bpy.ops.object.select_all(action="DESELECT")
+    for part in parts:
+        part.select_set(True)
+    batch.select_set(True)
+    bpy.context.view_layer.objects.active = batch
+    bpy.ops.object.join()
+
 
 bpy.ops.export_scene.gltf(
     filepath=OUT,

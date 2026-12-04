@@ -16,7 +16,6 @@ import type { VehicleConfig } from "../../lib/vehicles/types";
 import { Logo } from "../Logo";
 import { CarArt } from "../CarArt";
 import { ClassBoard } from "./ClassBoard";
-import { Silhouette } from "../Silhouette";
 import { RaceView, type Opponent, type RaceOutcome } from "./RaceView";
 import { Sfx } from "./sfx";
 
@@ -789,7 +788,7 @@ function CarBay({
             return (
               <li key={id}>
                 <button type="button" aria-pressed={id === cfg.id} onClick={() => onChange(id)} title={v.name} style={{ "--accent": v.ui.accent } as React.CSSProperties}>
-                  <Silhouette kind={v.ui.silhouette} accent="#a1a1aa" className={`h-6 w-14 ${side === "left" ? "-scale-x-100" : ""}`} />
+                  <CarArt v={v} className="h-6 w-14" flip={side === "left"} />
                   <span>{v.name}</span>
                 </button>
               </li>
