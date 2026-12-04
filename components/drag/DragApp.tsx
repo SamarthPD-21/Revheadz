@@ -386,6 +386,13 @@ export function DragApp() {
     trackEvent("drag_race", { mode, outcome, reaction: Math.round(o.myResult.reactionMs ?? -1) });
   };
 
+  // back to the lobby mid-race (only against the CPU or a ghost: a live opponent is still racing)
+  const quitRace = () => {
+    setRace(null);
+    setMeReady(false);
+    setPhase("lobby");
+  };
+
   const opponentView: Opponent =
     mode === "cpu"
       ? { kind: "cpu", skill: CPU_LEVELS[cpuLevel] }
@@ -422,6 +429,7 @@ export function DragApp() {
         onInput={mode === "online" ? (ms, key) => send({ type: "input", race: race.id, ms, key }) : undefined}
         onFinish={mode === "online" ? (log) => send({ type: "log", race: race.id, log }) : undefined}
         onDone={onDone}
+        onQuit={mode === "online" ? undefined : quitRace}
       />
     );
   }

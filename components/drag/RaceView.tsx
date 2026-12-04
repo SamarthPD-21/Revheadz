@@ -51,6 +51,8 @@ interface Props {
   /** My run is over: send the log to the opponent. */
   onFinish?: (log: DriveLog) => void;
   onDone: (outcome: RaceOutcome) => void;
+  /** Leave the race before it's over (offered against the CPU and a ghost, not a live opponent). */
+  onQuit?: () => void;
 }
 
 type Action = "gas" | "brake" | "up" | "down";
@@ -87,9 +89,14 @@ const keyAction = (code: string): Action | null =>
           ? "down"
           : null;
 
-export function RaceView({ me, opp, startAt, opponent, audio, oppAudio, sfx, onInput, onFinish, onDone }: Props) {
+export function RaceView({ me, opp, startAt, opponent, audio, oppAudio, sfx, onInput, onFinish, onDone, onQuit }: Props) {
   const [, setFrame] = useState(0);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  // numbers that change every frame are written straight to the DOM, not through React
+  const speedRef = useRef<HTMLSpanElement>(null);
+  const gearRef = useRef<HTMLSpanElement>(null);
+  const myLaneRef = useRef<HTMLSpanElement>(null);
+  const oppLaneRef = useRef<HTMLSpanElement>(null);
   const [touch] = useState(() => typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches);
 
   const myGreen = startAt + STAGE_TOTAL(me.offsetMs);
@@ -160,9 +167,9 @@ export function RaceView({ me, opp, startAt, opponent, audio, oppAudio, sfx, onI
     return r;
   });
 
-  const latest = useRef({ onInput, onFinish, onDone, opponent, me, opp });
+  const latest = useRef({ onInput, onFinish, onDone, onQuit, opponent, me, opp });
   useEffect(() => {
-    latest.current = { onInput, onFinish, onDone, opponent, me, opp };
+    latest.current = { onInput, onFinish, onDone, onQuit, opponent, me, opp };
   });
 
   // the opponent's engine is only heard while racing,
@@ -228,6 +235,10 @@ export function RaceView({ me, opp, startAt, opponent, audio, oppAudio, sfx, onI
       if (document.hidden) releaseAll();
     };
     const onKey = (e: KeyboardEvent) => {
+      if (e.type === "keydown" && e.code === "Escape" && latest.current.onQuit) {
+        latest.current.onQuit();
+        return;
+      }
       if (race.outcome && e.type === "keydown" && (e.code === "Space" || e.code === "Enter")) race.skip = true;
       const a = keyAction(e.code);
       if (!a) return;
@@ -238,6 +249,7 @@ export function RaceView({ me, opp, startAt, opponent, audio, oppAudio, sfx, onI
     const onPointerDown = (e: PointerEvent) => {
       if (race.outcome) race.skip = true;
       const el = (e.target as HTMLElement).closest?.<HTMLElement>("[data-pad]");
+      if ((e.target as HTMLElement).closest?.("[data-quit]")) return;
       if (!el) return;
       e.preventDefault();
       el.setPointerCapture(e.pointerId);
@@ -293,6 +305,7 @@ export function RaceView({ me, opp, startAt, opponent, audio, oppAudio, sfx, onI
     };
     let raf = 0;
     let frameNo = 0;
+    let lastKey = "";
     let last = performance.now();
     const loop = () => {
       const { me, opp } = latest.current;
@@ -406,8 +419,19 @@ export function RaceView({ me, opp, startAt, opponent, audio, oppAudio, sfx, onI
           console.error(err);
         }
       }
-      // the HUD (numbers, lights) re-renders every other frame: React work off the critical path
-      if ((frameNo = (frameNo + 1) % 2) === 0) setFrame((f) => (f + 1) % 1e6);
+      // the fast numbers go straight to the DOM; React re-renders only when something it draws changes
+      const st = run.sim.state;
+      const speedText = String(Math.round(st.speedKmh));
+      if (speedRef.current && speedRef.current.textContent !== speedText) speedRef.current.textContent = speedText;
+      const gearText = String(st.gear || "N");
+      if (gearRef.current && gearRef.current.textContent !== gearText) gearRef.current.textContent = gearText;
+      myLaneRef.current?.style.setProperty("transform", `translateX(${Math.min(100, (run.distM / QUARTER_MILE_M) * 100).toFixed(2)}%)`);
+      oppLaneRef.current?.style.setProperty("transform", `translateX(${Math.min(100, (or.distM / QUARTER_MILE_M) * 100).toFixed(2)}%)`);
+      const key = hudKey(race, now, startAt, myGreen, oppGreen, stagedT(me.offsetMs), stagedT(opp.offsetMs));
+      if (key !== lastKey && (frameNo = (frameNo + 1) % 2) === 0) {
+        lastKey = key;
+        setFrame((f) => (f + 1) % 1e6);
+      }
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
@@ -421,10 +445,7 @@ export function RaceView({ me, opp, startAt, opponent, audio, oppAudio, sfx, onI
   const s = race.view;
   const intro = now < startAt;
   const cue = run.launched && run.waitingForCue && !run.finished;
-  const level = Math.min(1, Math.max(0, (s.rpm - run.cue * 0.55) / (run.cue * 0.45)));
-  const leds = 15;
-  const myP = Math.min(1, run.distM / QUARTER_MILE_M);
-  const oppP = Math.min(1, (or?.distM ?? 0) / QUARTER_MILE_M);
+  const lit = ledsLit(run, s.rpm, cue);
   const myLights = treeLights(now - myGreen, run.launchMs, stagedT(me.offsetMs), race.outcome?.tone === "win");
   const oppLights = treeLights(now - oppGreen, or?.launchMs ?? null, stagedT(opp.offsetMs), race.outcome?.tone === "lose");
   const hint = me.assist
@@ -432,7 +453,7 @@ export function RaceView({ me, opp, startAt, opponent, audio, oppAudio, sfx, onI
       ? "Tap on the green, then tap on every shift light"
       : "Space on the green, then Space on every shift light"
     : touch
-      ? "Hold BRAKE and GAS. Let go of the brake on the green."
+      ? "Hold Brake and Gas. Let go of the brake on the green."
       : "Hold S and W to stage on the two-step. Let go of S on the green. E to shift.";
   const key = (k: string, label: string, held: Action) => (
     <span className="drag-key" data-on={race.held.has(held) ? "1" : "0"}>
@@ -447,27 +468,39 @@ export function RaceView({ me, opp, startAt, opponent, audio, oppAudio, sfx, onI
       <div className="drag-vignette" aria-hidden />
 
       <div className="drag-hud">
+        {onQuit && (
+          <button type="button" className="drag-quit" data-quit onClick={onQuit} aria-label={touch ? "Leave the race" : "Leave the race (Esc)"} title={touch ? "Leave the race" : "Leave the race (Esc)"}>
+            <svg viewBox="0 0 16 16" aria-hidden>
+              <path d="M4 4l8 8M12 4l-8 8" />
+            </svg>
+          </button>
+        )}
         <div className="drag-top">
           <div className="drag-leds" aria-label="Shift light">
-            {Array.from({ length: leds }, (_, i) => {
-              const on = cue || level * leds > i;
+            {Array.from({ length: LEDS }, (_, i) => {
               const color = cue ? "cue" : i < 6 ? "g" : i < 11 ? "y" : "r";
-              return <span key={i} data-on={on ? "1" : "0"} data-c={color} />;
+              return <span key={i} data-on={i < lit ? "1" : "0"} data-c={color} />;
             })}
           </div>
           <div className="drag-progress" aria-label="Race progress">
-            <span className="drag-progress-car" style={{ left: `${oppP * 100}%`, background: opp.cfg.ui.accent }} title={opp.name} />
-            <span className="drag-progress-car drag-progress-me" style={{ left: `${myP * 100}%`, background: me.cfg.ui.accent }} title="You" />
+            <span ref={oppLaneRef} className="drag-progress-lane">
+              <span className="drag-progress-car" style={{ background: opp.cfg.ui.accent }} title={opp.name} />
+            </span>
+            <span ref={myLaneRef} className="drag-progress-lane">
+              <span className="drag-progress-car drag-progress-me" style={{ background: me.cfg.ui.accent }} title="You" />
+            </span>
           </div>
           <div className="drag-names">
             <span>
               <i style={{ background: opp.cfg.ui.accent }} />
-              {opp.name} · {opp.cfg.name}
+              <b>{opp.name}</b>
+              <small>{opp.cfg.name}</small>
               {opp.offsetMs > 0 && !run.launched && <em>+{(opp.offsetMs / 1000).toFixed(3)} s</em>}
             </span>
             <span>
               <i style={{ background: me.cfg.ui.accent }} />
-              You · {me.cfg.name}
+              <b>You</b>
+              <small>{me.cfg.name}</small>
               {me.offsetMs > 0 && !run.launched && <em>+{(me.offsetMs / 1000).toFixed(3)} s</em>}
             </span>
           </div>
@@ -480,7 +513,7 @@ export function RaceView({ me, opp, startAt, opponent, audio, oppAudio, sfx, onI
 
         <div className="drag-popups" aria-live="polite">
           {race.popups
-            .filter((p) => now - p.at < 1600)
+            .filter((p) => now - p.at < POPUP_MS)
             .map((p) => (
               <div key={p.id} className={`drag-popup drag-popup-${p.tone}`}>
                 <b>{p.title}</b>
@@ -491,9 +524,9 @@ export function RaceView({ me, opp, startAt, opponent, audio, oppAudio, sfx, onI
 
         <div className="drag-bottom">
           <div className="drag-speedo">
-            <span className="drag-speed">{Math.round(s.speedKmh)}</span>
+            <span ref={speedRef} className="drag-speed" />
             <span className="drag-unit">km/h</span>
-            <span className="drag-gear-badge">{s.gear || "N"}</span>
+            <span ref={gearRef} className="drag-gear-badge" aria-label="Gear" />
           </div>
           {!touch && (
             <div className="drag-keys">
@@ -524,8 +557,8 @@ export function RaceView({ me, opp, startAt, opponent, audio, oppAudio, sfx, onI
           <div className={`drag-pads ${me.assist ? "drag-pads-simple" : ""}`}>
             {me.assist ? (
               <button type="button" data-pad="up" className={`drag-pad ${cue ? "drag-pad-cue" : ""}`}>
-                <b>{run.launched ? (cue ? "SHIFT!" : "Shift") : "Launch"}</b>
-                {!run.launched && <span>Tap on green</span>}
+                <b>{run.launched ? (cue ? "Shift now" : "Shift") : "Launch"}</b>
+                <span>{hint}</span>
               </button>
             ) : (
               <>
@@ -534,7 +567,7 @@ export function RaceView({ me, opp, startAt, opponent, audio, oppAudio, sfx, onI
                   <span>hold to stage</span>
                 </button>
                 <button type="button" data-pad="up" className={`drag-pad drag-pad-shift ${cue ? "drag-pad-cue" : ""}`}>
-                  <b>{cue ? "SHIFT!" : "Shift"}</b>
+                  <b>{cue ? "Shift now" : "Shift"}</b>
                 </button>
                 <button type="button" data-pad="gas" className="drag-pad drag-pad-gas" data-on={race.held.has("gas") ? "1" : "0"}>
                   <b>Gas</b>
@@ -583,6 +616,47 @@ export function RaceView({ me, opp, startAt, opponent, audio, oppAudio, sfx, onI
       )}
     </div>
   );
+}
+
+const LEDS = 15;
+const POPUP_MS = 1600;
+
+/** How many shift lights are lit at this rpm (all of them on the cue). */
+function ledsLit(run: DragRun, rpm: number, cue: boolean): number {
+  if (cue) return LEDS;
+  const level = Math.min(1, Math.max(0, (rpm - run.cue * 0.55) / (run.cue * 0.45)));
+  return Math.ceil(level * LEDS);
+}
+
+const lightsKey = (l: ReturnType<typeof treeLights>) => `${+l.stage}${l.ambers.map(Number).join("")}${+l.green}${+l.red}${+l.win}`;
+
+/**
+ * Everything the HUD shows that React draws, as one string: the loop re-renders only when it
+ * changes (speed, gear and the progress dots are written to the DOM directly).
+ */
+function hudKey(
+  race: { myRun: DragRun; oppRun: DragRun | null; held: Set<Action>; popups: Popup[]; outcome: { tone: string } | null; view: SimState },
+  now: number,
+  startAt: number,
+  myGreen: number,
+  oppGreen: number,
+  myStaged: number,
+  oppStaged: number,
+): string {
+  const run = race.myRun;
+  const cue = run.launched && run.waitingForCue && !run.finished;
+  const tone = race.outcome?.tone;
+  return [
+    now < startAt ? "i" : "",
+    cue ? "c" : "",
+    run.launched ? "l" : "",
+    ledsLit(run, race.view.rpm, cue),
+    lightsKey(treeLights(now - myGreen, run.launchMs, myStaged, tone === "win")),
+    lightsKey(treeLights(now - oppGreen, race.oppRun?.launchMs ?? null, oppStaged, tone === "lose")),
+    [...race.held].join(""),
+    race.popups.filter((p) => now - p.at < POPUP_MS).map((p) => p.id).join(","),
+    tone ?? "",
+  ].join("|");
 }
 
 /** Confetti pieces: fixed pseudo-random layout so renders stay pure. */
