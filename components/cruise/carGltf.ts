@@ -50,12 +50,17 @@ function gltfLoader(): GLTFLoader {
 
 export const hasAuthoredModel = (cfg: VehicleConfig) => Boolean(MODELS[cfg.id]);
 
-/** The car's authored model, or null (none listed, failed to load, or no wheels found). */
-export async function loadCarModel(cfg: VehicleConfig): Promise<CarModel | null> {
+/**
+ * The car's authored model, or null (none listed, failed to load, or no wheels found).
+ * `onProgress` hears the download as a share from 0 to 1 (when the server says how big it is).
+ */
+export async function loadCarModel(cfg: VehicleConfig, onProgress?: (share: number) => void): Promise<CarModel | null> {
   const entry = MODELS[cfg.id];
   if (!entry) return null;
   try {
-    const gltf = await gltfLoader().loadAsync(`/vehicles/${cfg.id}/${entry.file}`);
+    const gltf = await gltfLoader().loadAsync(`/vehicles/${cfg.id}/${entry.file}`, (e) => {
+      if (e.lengthComputable && e.total > 0) onProgress?.(e.loaded / e.total);
+    });
     return fromScene(gltf.scene, cfg, entry);
   } catch (err) {
     console.warn(`[cruise] couldn't load the model for ${cfg.id}; using the built-in body`, err);

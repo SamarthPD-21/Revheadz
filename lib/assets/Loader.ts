@@ -28,9 +28,13 @@ function fetchBytes(url: string): Promise<ArrayBuffer> {
   return p;
 }
 
-export function prefetch(urls: readonly string[]): Promise<unknown> {
+/** Downloads the files' bytes; `onEach` hears how many of them have landed (failed ones count too). */
+export function prefetch(urls: readonly string[], onEach?: (done: number, total: number) => void): Promise<unknown> {
   const ext = preferredExt();
-  return Promise.all(urls.map((u) => fetchBytes(withExt(u, ext))));
+  const unique = [...new Set(urls)];
+  let done = 0;
+  const landed = () => onEach?.(++done, unique.length);
+  return Promise.all(unique.map((u) => fetchBytes(withExt(u, ext)).finally(landed)));
 }
 
 async function decodeOne(ctx: BaseAudioContext, url: string): Promise<AudioBuffer> {

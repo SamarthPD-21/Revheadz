@@ -623,8 +623,19 @@ export class World {
     this.update(camX, camZ, carS, Infinity);
   }
 
-  /** Grows the world around the camera, spending about `budgetMs` on new ground this frame. */
-  update(camX: number, camZ: number, carS: number, budgetMs = 5): void {
+  /**
+   * One slice of the warm-up: about `budgetMs` of building, so a loading screen can keep moving.
+   * Returns how many pieces are still to build (0 once the start is ready).
+   */
+  warmStep(camX: number, camZ: number, carS: number, budgetMs: number): number {
+    return this.update(camX, camZ, carS, budgetMs, true);
+  }
+
+  /**
+   * Grows the world around the camera, spending about `budgetMs` on new ground this frame.
+   * Returns how many tiles (and the far ground) are still to build.
+   */
+  update(camX: number, camZ: number, carS: number, budgetMs = 5, warming = budgetMs === Infinity): number {
     const road = this.land.road;
     const before = road.samples;
     // lay the road out a kilometre at a time, well ahead (not a sample every frame)
@@ -633,7 +644,7 @@ export class World {
     // the road came near it would have mountains where the road then runs. (A winding road
     // covers less ground than its length, and driving freely the car can head anywhere.)
     const clear = Math.SQRT2 * this.range.far * FAR_STEP + WILD_M + 300;
-    for (let k = 0; k < (budgetMs === Infinity ? 40 : 4); k++) {
+    for (let k = 0; k < (warming ? 40 : 4); k++) {
       const [ex, , ez] = road.sample(road.samples - 1);
       if (Math.hypot(ex - camX, ez - camZ) > clear) break;
       road.ensure(road.length + 1000);
@@ -668,8 +679,10 @@ export class World {
     }
     want.sort((a, b) => a[2] - b[2]);
     const t0 = performance.now();
+    let built = 0;
     for (const [ix, iz] of want) {
       this.buildTile(ix, iz);
+      built++;
       this.plantsDirty = true;
       if (performance.now() - t0 > budgetMs) break;
     }
@@ -678,7 +691,10 @@ export class World {
       this.farCentre = centre;
       this.buildFar(tx, tz);
     }
-    if (this.plantsDirty) this.fillPlants();
+    const left = want.length - built + (centre !== this.farCentre ? 1 : 0);
+    // while warming up in slices, the plants are placed once, when the last tile is in
+    if (this.plantsDirty && !(warming && left > 0)) this.fillPlants();
+    return left;
   }
 
   /**
