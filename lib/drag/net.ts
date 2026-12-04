@@ -1,6 +1,6 @@
 "use client";
 
-import type { DataConnection, Peer as PeerT } from "peerjs";
+import type { Peer as PeerT } from "peerjs";
 import type { DriveKey, DriveLog } from "./race";
 
 /**
@@ -11,8 +11,10 @@ import type { DriveKey, DriveLog } from "./race";
  * Getting two browsers to talk takes ICE servers. STUN (Google's and Cloudflare's, free and
  * always up) finds each player's public address, which is enough on most home networks. When
  * both sit behind strict routers (mobile data, offices, some ISPs) the traffic has to go via a
- * TURN relay. PeerJS's own free relays have been shut down, and there's no free relay left that
- * works without an account, so set yours (Metered and Cloudflare both have free tiers) with:
+ * TURN relay. PeerJS's own free relays have been shut down and no free TURN works without an
+ * account, so when the direct link doesn't open, messages go through a public MQTT broker
+ * instead (see BROKERS). A TURN relay of your own (Metered and Cloudflare have free tiers) keeps
+ * more races direct:
  *
  *   NEXT_PUBLIC_TURN_URLS        comma-separated, e.g. turn:global.relay.metered.ca:80,turns:global.relay.metered.ca:443?transport=tcp
  *   NEXT_PUBLIC_TURN_USERNAME
@@ -80,7 +82,17 @@ export interface RoomEvents {
 }
 
 /** How long to wait for the other browser before saying it isn't going to work, ms. */
-const CONNECT_TIMEOUT_MS = 15000;
+const CONNECT_TIMEOUT_MS = 20000;
+/** How long a direct connection gets before the guest also knocks through the relay, ms. */
+const RELAY_AFTER_MS = 4000;
+
+/**
+ * Public MQTT brokers, used as a relay when the browsers can't reach each other directly (no
+ * TURN set up, or strict networks on both sides). Each room talks on its own topics, and a race
+ * is a few small messages.
+ */
+const BROKERS = ["wss://broker.hivemq.com:8884/mqtt", "wss://test.mosquitto.org:8081/mqtt"];
+const TOPIC = "revheadz/drag/v2/";
 
 /** STUN that's always up, and a TURN relay if one is configured. */
 export function iceServers(env: Record<string, string | undefined> = PUBLIC_ENV): RTCIceServer[] {
@@ -117,133 +129,321 @@ async function makePeer(id?: string): Promise<PeerT> {
   return id ? new Peer(id, options) : new Peer(options);
 }
 
-const CANT_REACH = "Couldn't connect to the other player: one of your networks blocks direct connections. Try another network (or Wi-Fi instead of mobile data).";
+const CANT_REACH = "Couldn't connect to the other player. Check that you're both online and try again.";
+const NO_ROOM = "No room with that code. Check the code and that your friend's room is still open.";
 
 function friendly(err: unknown): string {
   const type = (err as { type?: string })?.type;
   if (type === "unavailable-id") return "That room code is taken. Try creating again.";
-  if (type === "peer-unavailable") return "No room with that code. Check the code and that your friend's room is still open.";
+  if (type === "peer-unavailable") return NO_ROOM;
   if (type === "network" || type === "server-error" || type === "socket-error") return "Couldn't reach the matchmaking server. Check your connection.";
   if (type === "browser-incompatible") return "This browser doesn't support peer-to-peer connections.";
   return (err as Error)?.message || "Connection failed.";
 }
 
+/** One way of getting messages to the other browser: a direct WebRTC channel, or the relay. */
+interface Link {
+  send: (m: Message) => void;
+  /** Closes this link quietly. */
+  drop: () => void;
+}
+
 /**
- * Wires up a connection. `onFail` is what happens if it never opens: the guest gives up and
- * says why; the host just frees the room for another try.
+ * The room both players see once a link is chosen: clock sync, leave and loss. `release` frees
+ * the network underneath (the PeerJS peer and the relay connection).
  */
-function wire(conn: DataConnection, peer: PeerT, code: string, isHost: boolean, ev: RoomEvents, onFail?: () => void) {
+function openRoom(code: string, isHost: boolean, link: Link, ev: RoomEvents, release: () => void) {
   let offset = 0;
   let bestRtt = Infinity;
   let closed = false;
-  let opened = false;
-  // no answer in time, or the browsers found no way through to each other: say so, rather than
-  // leaving both players looking at "connecting…" for ever
-  const fail = () => {
-    if (opened || closed) return;
-    closed = true;
-    if (onFail) return onFail();
-    ev.onError(CANT_REACH);
-    peer.destroy();
-  };
-  const timer = setTimeout(fail, CONNECT_TIMEOUT_MS);
-  conn.on("iceStateChanged", (state) => {
-    if (state === "failed") fail();
-  });
-  const send = (m: Message) => {
-    if (conn.open) conn.send(m);
-  };
   const room: Room = {
     code,
     isHost,
-    send,
+    send: (m) => {
+      if (!closed) link.send(m);
+    },
     offset: () => offset,
     close: () => {
       if (closed) return;
+      link.send({ type: "leave" });
       closed = true;
-      send({ type: "leave" });
-      setTimeout(() => peer.destroy(), 150);
+      setTimeout(() => {
+        link.drop();
+        release();
+      }, 150);
     },
   };
-
-  conn.on("open", () => {
-    opened = true;
-    clearTimeout(timer);
-    ev.onOpen(room);
-    // guest: estimate the host clock from the round trips with the smallest delay
-    if (!isHost) {
-      let n = 0;
-      const ping = () => {
-        if (closed || n++ >= 8) return;
-        send({ type: "ping", t0: performance.now() });
-        setTimeout(ping, 120);
-      };
-      ping();
-    }
-  });
-  conn.on("data", (raw) => {
-    const m = raw as Message;
-    if (m.type === "ping") send({ type: "pong", t0: m.t0, t1: performance.now() });
-    else if (m.type === "pong") {
-      const now = performance.now();
-      const rtt = now - m.t0;
-      if (rtt < bestRtt) {
-        bestRtt = rtt;
-        offset = m.t1 - (m.t0 + rtt / 2);
-      }
-    } else if (m.type === "leave") {
+  ev.onOpen(room);
+  // guest: estimate the host clock from the round trips with the smallest delay
+  if (!isHost) {
+    let n = 0;
+    const ping = () => {
+      if (closed || n++ >= 8) return;
+      link.send({ type: "ping", t0: performance.now() });
+      setTimeout(ping, 120);
+    };
+    ping();
+  }
+  return {
+    receive: (m: Message) => {
+      if (closed) return;
+      if (m.type === "ping") link.send({ type: "pong", t0: m.t0, t1: performance.now() });
+      else if (m.type === "pong") {
+        const rtt = performance.now() - m.t0;
+        if (rtt < bestRtt) {
+          bestRtt = rtt;
+          offset = m.t1 - (m.t0 + rtt / 2);
+        }
+      } else if (m.type === "leave") {
+        closed = true;
+        release();
+        ev.onClose("Your opponent left.");
+      } else ev.onMessage(m);
+    },
+    lost: () => {
+      if (closed) return;
       closed = true;
-      ev.onClose("Your opponent left.");
-    } else ev.onMessage(m);
-  });
-  conn.on("close", () => {
-    if (!closed) {
-      closed = true;
+      release();
       ev.onClose("Connection lost.");
-    }
-  });
-  conn.on("error", (e) => ev.onError(friendly(e)));
+    },
+  };
 }
 
-/** Opens a room and waits for one guest. Returns a cancel function. */
+type Session = ReturnType<typeof openRoom>;
+type Relay = Awaited<ReturnType<typeof relay>>;
+
+/** Relay envelope: `sid` is the guest the message is for or from ("*": any guest). */
+interface Envelope {
+  sid: string;
+  knock?: true;
+  welcome?: true;
+  full?: true;
+  m?: Message;
+}
+
+const parse = (payload: string): Envelope | null => {
+  try {
+    const e = JSON.parse(payload) as Envelope;
+    return typeof e?.sid === "string" ? e : null;
+  } catch {
+    return null;
+  }
+};
+
+/** Connects to the first broker that answers, or null. */
+async function relay(clientId: string, will: { topic: string; payload: string }) {
+  const { connectMqtt } = await import("./mqtt");
+  for (const url of BROKERS) {
+    try {
+      return await connectMqtt(url, clientId, will, 6000);
+    } catch {
+      /* try the next broker */
+    }
+  }
+  return null;
+}
+
+const newId = () => Math.random().toString(36).slice(2, 10);
+
+/**
+ * Opens a room and waits for one guest, both directly (PeerJS) and through the relay. The guest
+ * picks the link: the first one its messages arrive on is the room's. Returns a cancel function.
+ */
 export async function hostRoom(code: string, ev: RoomEvents): Promise<() => void> {
-  const peer = await makePeer(ID_PREFIX + code);
-  let taken = false;
-  peer.on("connection", (conn) => {
-    if (taken) {
+  const toHost = `${TOPIC}${code}/h`;
+  const toGuest = `${TOPIC}${code}/g`;
+  let session: Session | null = null;
+  let chosen: unknown = null;
+  let cancelled = false;
+  let mq: Relay = null;
+  let peer: PeerT | null = null;
+  const release = () => {
+    cancelled = true;
+    peer?.destroy();
+    mq?.close();
+  };
+
+  // the first message from the guest on a link makes it the room's
+  const bind = (key: unknown, link: Link) => (m: Message) => {
+    if (chosen === null) {
+      chosen = key;
+      session = openRoom(code, true, link, ev, release);
+    }
+    if (chosen === key) session?.receive(m);
+    else link.drop();
+  };
+
+  // listen directly straight away (a guest can arrive before the relay is up), then add the relay
+  const will = { topic: toGuest, payload: JSON.stringify({ sid: "*", m: { type: "leave" } }) };
+  const relayUp = relay(`rh-${code}-${newId()}`, will);
+  let relayDone = false;
+  let directError: string | null = null;
+  try {
+    peer = await makePeer(ID_PREFIX + code);
+  } catch {
+    peer = null;
+  }
+  peer?.on("connection", (conn) => {
+    if (chosen !== null) {
       conn.on("open", () => conn.close()); // room is full
       return;
     }
-    taken = true;
-    wire(conn, peer, code, true, ev, () => {
-      // that guest couldn't get through: let the next attempt in
-      taken = false;
-      conn.close();
-    });
+    const onData = bind(conn, { send: (m) => conn.open && conn.send(m), drop: () => conn.close() });
+    conn.on("data", (raw) => onData(raw as Message));
+    conn.on("close", () => chosen === conn && session?.lost());
   });
-  peer.on("error", (e) => ev.onError(friendly(e)));
-  return () => peer.destroy();
+  peer?.on("error", (e) => {
+    // the room still works through the relay, unless the code itself is taken
+    if ((e as { type?: string }).type === "unavailable-id" || (!mq && relayDone)) ev.onError(friendly(e));
+    else directError = friendly(e);
+  });
+  mq = await relayUp;
+  relayDone = true;
+  if (cancelled) {
+    release();
+    return release;
+  }
+  if (!mq && (!peer || directError)) {
+    release();
+    ev.onError(directError ?? "Couldn't reach the matchmaking server. Check your connection.");
+    return release;
+  }
+
+  if (mq) {
+    const client = mq;
+    const sendTo = (sid: string, e: Omit<Envelope, "sid">) => client.publish(toGuest, JSON.stringify({ sid, ...e }));
+    const guests = new Map<string, (m: Message) => void>();
+    client.subscribe(toHost);
+    client.onMessage((_, payload) => {
+      const e = parse(payload);
+      if (!e) return;
+      if (e.knock) {
+        if (chosen !== null && chosen !== `relay:${e.sid}`) return sendTo(e.sid, { full: true });
+        sendTo(e.sid, { welcome: true });
+        const sid = e.sid;
+        if (!guests.has(sid)) guests.set(sid, bind(`relay:${sid}`, { send: (m) => sendTo(sid, { m }), drop: () => {} }));
+      } else if (e.m) guests.get(e.sid)?.(e.m);
+    });
+    client.onClose(() => typeof chosen === "string" && session?.lost());
+  }
+  return release;
 }
 
-/** Joins a host's room by code. Returns a cancel function. */
+/**
+ * Joins a host's room by code: directly first, then also through the relay if that hasn't
+ * connected after a few seconds. Whichever opens first is used. Returns a cancel function.
+ */
 export async function joinRoom(code: string, ev: RoomEvents): Promise<() => void> {
-  const peer = await makePeer();
-  // the matchmaking server itself not answering
-  const noBroker = setTimeout(() => {
-    ev.onError("Couldn't reach the matchmaking server. Check your connection.");
-    peer.destroy();
-  }, CONNECT_TIMEOUT_MS);
-  peer.on("open", () => {
-    clearTimeout(noBroker);
-    const conn = peer.connect(ID_PREFIX + code, { reliable: true });
-    wire(conn, peer, code, false, ev);
-  });
-  peer.on("error", (e) => {
-    clearTimeout(noBroker);
-    ev.onError(friendly(e));
-  });
-  return () => {
-    clearTimeout(noBroker);
-    peer.destroy();
+  const toHost = `${TOPIC}${code}/h`;
+  const toGuest = `${TOPIC}${code}/g`;
+  const sid = newId();
+  let session: Session | null = null;
+  let finished = false;
+  let peer: PeerT | null = null;
+  let mq: Relay = null;
+  // what the direct attempt learned when it failed ("" when it failed without a reason)
+  let directError: string | null = null;
+  let relayTried = false;
+  let relayDone = false;
+  const timers: ReturnType<typeof setTimeout>[] = [];
+
+  const release = () => {
+    finished = true;
+    timers.forEach(clearTimeout);
+    peer?.destroy();
+    mq?.close();
   };
+  const giveUp = (msg: string) => {
+    if (finished || session) return;
+    release();
+    ev.onError(msg);
+  };
+  const maybeGiveUp = () => {
+    if (directError !== null && relayDone) giveUp(directError || CANT_REACH);
+  };
+  const open = (link: Link, dropOther: () => void) => {
+    if (finished || session) return false;
+    dropOther();
+    timers.forEach(clearTimeout);
+    session = openRoom(code, false, link, ev, release);
+    return true;
+  };
+
+  const tryRelay = async () => {
+    if (relayTried || finished || session) return;
+    relayTried = true;
+    const client = await relay(`rg-${code}-${sid}`, { topic: toHost, payload: JSON.stringify({ sid, m: { type: "leave" } }) });
+    if (!client || finished || session) {
+      client?.close();
+      relayDone = true;
+      return maybeGiveUp();
+    }
+    mq = client;
+    let joined = false;
+    client.subscribe(toGuest);
+    client.onMessage((_, payload) => {
+      const e = parse(payload);
+      if (!e || (e.sid !== sid && e.sid !== "*")) return;
+      if (e.full) return giveUp("That room is full.");
+      if (e.welcome && !joined) {
+        joined = open({ send: (m) => client.publish(toHost, JSON.stringify({ sid, m })), drop: () => {} }, () => peer?.destroy());
+        if (!joined) client.close();
+      } else if (e.m && joined) session?.receive(e.m);
+    });
+    client.onClose(() => (joined ? session?.lost() : undefined));
+    // knock until the host answers (the first can land before the subscription is live)
+    let knocks = 0;
+    const knock = () => {
+      if (joined || finished || session) return;
+      if (knocks++ >= 5) {
+        relayDone = true;
+        if (!directError) directError = NO_ROOM;
+        return maybeGiveUp();
+      }
+      client.publish(toHost, JSON.stringify({ sid, knock: true }));
+      timers.push(setTimeout(knock, 1000));
+    };
+    knock();
+  };
+
+  timers.push(setTimeout(() => void tryRelay(), RELAY_AFTER_MS));
+  timers.push(setTimeout(() => giveUp(CANT_REACH), CONNECT_TIMEOUT_MS));
+
+  try {
+    peer = await makePeer();
+  } catch {
+    directError = "";
+    void tryRelay();
+    return release;
+  }
+  if (finished) {
+    peer.destroy();
+    return release;
+  }
+  const direct = peer;
+  direct.on("open", () => {
+    const conn = direct.connect(ID_PREFIX + code, { reliable: true });
+    let mine = false;
+    conn.on("open", () => {
+      mine = open({ send: (m) => conn.open && conn.send(m), drop: () => conn.close() }, () => mq?.close());
+      if (!mine) conn.close();
+    });
+    conn.on("data", (raw) => {
+      if (mine) session?.receive(raw as Message);
+    });
+    conn.on("close", () => (mine ? session?.lost() : undefined));
+    conn.on("iceStateChanged", (state) => {
+      if (state !== "failed" || mine) return;
+      directError ??= "";
+      void tryRelay();
+      maybeGiveUp();
+    });
+  });
+  direct.on("error", (e) => {
+    if (session) return;
+    directError = friendly(e);
+    void tryRelay();
+    maybeGiveUp();
+  });
+  return release;
 }
