@@ -38,7 +38,7 @@ export default function Playground() {
 
         <footer className="mt-auto flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-white/5 pt-8 text-sm text-zinc-500 sm:mt-16">
           <Link href="/credits" className="underline-offset-4 hover:text-zinc-200 hover:underline">
-            Sound credits
+            Sound and model credits
           </Link>
           <span className="text-xs text-zinc-600">Engine sounds are recordings of each machine; see credits for sources. Not affiliated with any manufacturer.</span>
         </footer>
