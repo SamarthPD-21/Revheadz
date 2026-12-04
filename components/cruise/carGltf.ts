@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import exhaustCalibration from "../../lib/cruise/exhaust-outlets.json";
+import lampSurfaces from "../../lib/cruise/lamp-surfaces.json";
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
@@ -7,7 +8,7 @@ import { MODELS, type ModelEntry } from "../../lib/cruise/models";
 import { specOf } from "../../lib/cruise/specs";
 import type { VehicleConfig } from "../../lib/vehicles/types";
 import { finishBody } from "./carFinish";
-import type { CarModel } from "./carModel";
+import { mountWheel, type CarModel } from "./carModel";
 
 interface OutletCalibration {
   position: number[];
@@ -19,6 +20,8 @@ interface OutletCalibration {
 // Calibrated in the source GLB's coordinates, before the scene fits it to the car.
 const outletCalibrations: Partial<Record<string, OutletCalibration[]>> =
   exhaustCalibration;
+// Centre and two concentric rings sampled from lenses baked into body textures.
+const lampCalibrations: Partial<Record<string, { head?: number[][]; tail?: number[][] }>> = lampSurfaces;
 
 /**
  * Loads an authored car (a .glb) and turns it into the same CarModel the procedural builder
@@ -26,6 +29,7 @@ const outletCalibrations: Partial<Record<string, OutletCalibration[]>> =
  *
  * What the file needs (see INTEGRATION.md for the Blender side):
  *   wheel_FL, wheel_FR, wheel_RL, wheel_RR   one object (or empty) per wheel; origin at the hub
+ *   brake_FL, brake_FR, brake_RL, brake_RR   optional calipers that follow the hub without spinning
  *   headlight_*                              empties where the beams start (optional)
  *   exhaust_*                                empties at each pipe's exit (local -X points out)
  *   materials named head*, tail*, paint*     lamps that light up, and paint to recolour
@@ -129,7 +133,9 @@ function fromScene(scene: THREE.Group, cfg: VehicleConfig, entry: ModelEntry): C
   const width = box.max.z - box.min.z;
 
   // 2. find the named parts before anything moves
-  const wheelNodes = topmost(scene, /^wheel_?(fl|fr|rl|rr)/i);
+  const wheelName = /^wheel_?(fl|fr|rl|rr)/i;
+  const wheelNodes = topmost(scene, wheelName);
+  const calipers = new Map(topmost(scene, /^brake_(fl|fr|rl|rr)$/i).map((part) => [part.name.slice(-2).toLowerCase(), part]));
   if (wheelNodes.length < 2) {
     console.warn(`[cruise] ${cfg.id}: no wheel_FL / wheel_RL... nodes found; using the built-in body`);
     return null;
@@ -138,8 +144,7 @@ function fromScene(scene: THREE.Group, cfg: VehicleConfig, entry: ModelEntry): C
   const headNodes = topmost(scene, /^headlight/i).filter(isEmpty);
   const exhaustNodes = topmost(scene, /^exhaust/i).filter(isEmpty);
 
-  // 3. rebuild as the scene expects: a root holding the body (which pitches and rolls) and
-  //    one pivot per wheel at its hub, at rest with no rotation (the scene sets spin and steer)
+  // 3. Mount the sprung body and give each wheel distinct steering and spin pivots.
   const root = new THREE.Group();
   const body = new THREE.Group();
   root.add(body);
@@ -153,13 +158,19 @@ function fromScene(scene: THREE.Group, cfg: VehicleConfig, entry: ModelEntry): C
     wb.setFromObject(w);
     wb.getCenter(centre);
     wb.getSize(extent);
-    const pivot = new THREE.Group();
-    pivot.name = w.name;
-    pivot.position.copy(centre);
-    root.add(pivot);
-    pivot.updateMatrixWorld(true);
-    pivot.attach(w); // keeps it exactly where it was
-    wheels.push({ node: pivot, r: extent.y / 2, front: /^wheel_?f/i.test(w.name) });
+    const r = extent.y / 2;
+    const rotor = new THREE.Group();
+    rotor.name = w.name;
+    // The authored hub is more stable than asymmetric rim, tread and cap bounds.
+    w.getWorldPosition(rotor.position);
+    if (rotor.position.distanceTo(centre) > r * 0.12) rotor.position.copy(centre);
+    const wheel = mountWheel(root, rotor, r, /^wheel_?f/i.test(w.name));
+    rotor.attach(w);
+    const brake = calipers.get(wheelName.exec(w.name)?.[1].toLowerCase() ?? "");
+    if (brake) wheel.node.attach(brake);
+    wheel.node.position.y -= wb.min.y;
+    wheel.restY = wheel.node.position.y;
+    wheels.push(wheel);
   }
 
   const at = (o: THREE.Object3D) => o.getWorldPosition(new THREE.Vector3());
@@ -179,7 +190,6 @@ function fromScene(scene: THREE.Group, cfg: VehicleConfig, entry: ModelEntry): C
   for (const o of [...headNodes, ...exhaustNodes]) o.removeFromParent();
   // everything else is bodywork
   for (const child of [...scene.children]) body.attach(child);
-  if (!headlights.length) headlights.push(new THREE.Vector3(length - 0.15, 0.65, -0.55), new THREE.Vector3(length - 0.15, 0.65, 0.55));
 
   // 4. materials: lamps the scene can light up, paint in the car's colour, shadows on
   const head = new THREE.MeshStandardMaterial({ color: 0xf2efe6, emissive: 0xfff6e0, emissiveIntensity: 0.6, roughness: 0.2 });
@@ -187,6 +197,9 @@ function fromScene(scene: THREE.Group, cfg: VehicleConfig, entry: ModelEntry): C
   const paint = new THREE.MeshPhysicalMaterial({ color: new THREE.Color(cfg.ui.accent), metalness: 0.35, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.06 });
   const own = new Set<THREE.Material>([head, tail, paint]);
   const replaced = new Set<THREE.Material>();
+  const lensCentres: THREE.Vector3[] = [];
+  const lensBounds = Array.from({ length: 2 }, () => new THREE.Box3());
+  const lensVertex = new THREE.Vector3();
   const swap = (m: THREE.Material): THREE.Material => {
     const n = m.name.toLowerCase();
     const next = n.startsWith("tail") ? tail : n.startsWith("head") ? head : entry.repaint && n.startsWith("paint") ? paint : m;
@@ -197,6 +210,14 @@ function fromScene(scene: THREE.Group, cfg: VehicleConfig, entry: ModelEntry): C
   root.traverse((o) => {
     if (!(o instanceof THREE.Mesh)) return;
     o.material = Array.isArray(o.material) ? o.material.map(swap) : swap(o.material);
+    if (!headlights.length && o.material === head) {
+      o.updateWorldMatrix(true, false);
+      const vertices = o.geometry.getAttribute("position");
+      for (let i = 0; i < vertices.count; i++) {
+        lensVertex.fromBufferAttribute(vertices, i).applyMatrix4(o.matrixWorld);
+        lensBounds[lensVertex.z < 0 ? 0 : 1].expandByPoint(lensVertex);
+      }
+    }
     o.castShadow = true;
     o.receiveShadow = true;
   });
@@ -208,6 +229,39 @@ function fromScene(scene: THREE.Group, cfg: VehicleConfig, entry: ModelEntry): C
     m.dispose();
   }
   finish.added.forEach((m) => own.add(m));
+
+  for (const lens of lensBounds) {
+    if (!lens.isEmpty()) lensCentres.push(lens.getCenter(new THREE.Vector3()));
+  }
+
+  const lamps = lampCalibrations[cfg.id];
+  for (const [kind, material] of [["head", head], ["tail", tail]] as const) {
+    for (const polygon of lamps?.[kind] ?? []) {
+      const geometry = new THREE.BufferGeometry();
+      const positions: number[] = [];
+      const indices: number[] = [];
+      const vertex = new THREE.Vector3();
+      for (let i = 0; i < polygon.length; i += 3) {
+        scene.localToWorld(vertex.fromArray(polygon, i));
+        positions.push(vertex.x, vertex.y, vertex.z);
+      }
+      const segments = (polygon.length / 3 - 1) / 2;
+      for (let i = 0; i < segments; i++) {
+        const inner = 1 + i;
+        const next = 1 + (i + 1) % segments;
+        const outer = inner + segments;
+        const outerNext = next + segments;
+        indices.push(0, inner, next, inner, outer, outerNext, inner, outerNext, next);
+      }
+      geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+      geometry.setIndex(indices);
+      geometry.computeVertexNormals();
+      material.side = THREE.DoubleSide;
+      body.add(new THREE.Mesh(geometry, material));
+      if (kind === "head") lensCentres.push(new THREE.Vector3().fromArray(positions));
+    }
+  }
+  if (!headlights.length) headlights.push(...lensCentres);
 
   // Modelled finishers for donor meshes that omit the pipe openings entirely.
   if (calibrated?.some((outlet) => outlet.trim)) {

@@ -46,6 +46,8 @@ export interface Drive {
   wheelspin: number;
   /** The brakes have locked the wheels (no ABS): they slide, and barely steer. */
   locked: boolean;
+  /** The parking brake locks the rear axle. */
+  handbrake?: boolean;
   /** -1 full left .. 1 full right; 0 lets the lane assist take it back to the lane. */
   steer: number;
   ignition: boolean;
@@ -102,7 +104,8 @@ export class CruiseScene {
   private carEnv: THREE.Texture | null = null;
   private readonly carRoot = new THREE.Group();
   // (a dipped beam: a narrow cone with a soft edge, so the road a few metres ahead isn't floodlit)
-  private readonly beam = new THREE.SpotLight(0xfff1dc, 0, 140, 0.34, 0.75, 1.3);
+  private readonly beams = Array.from({ length: 2 }, () => new THREE.SpotLight(0xfff1dc, 0, 140, 0.31, 0.75, 1.3));
+  private beamOrigins: THREE.Vector3[] = [];
   private readonly rain: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>;
   private readonly rainSeeds: Float32Array;
   private readonly pt: RoadPoint = { x: 0, y: 0, z: 0, heading: 0, curvature: 0, grade: 0 };
@@ -141,6 +144,7 @@ export class CruiseScene {
   /** Driver aids in use; null: the car's own. */
   aids: Aids | null = null;
   private chassis: Chassis;
+  private formula: boolean;
   /** How hard the tyres are sliding, 0-1. */
   private slide = 0;
   /** How hard the driven wheels are spinning, 0-1 (from the simulation). */
@@ -211,6 +215,7 @@ export class CruiseScene {
     this.s = 1500; // the road is laid from 0: start well along it, so it runs out of sight behind too
     this.car = buildCar(cfg);
     this.chassis = chassisOf(cfg, this.car.length);
+    this.formula = cfg.ui.silhouette === "formula";
     this.mountCar();
     void loadCarEnvironment(this.renderer).then((env) => {
       this.carEnv = env;
@@ -221,8 +226,7 @@ export class CruiseScene {
     this.progress = new Progress(this.land.road, this.s);
     this.world.progress = this.progress;
     this.scene.add(this.carRoot);
-    this.beam.castShadow = false;
-    this.scene.add(this.beam, this.beam.target);
+    for (const beam of this.beams) this.scene.add(beam, beam.target);
 
     const n = 2400;
     this.rainSeeds = new Float32Array(n * 3);
@@ -348,6 +352,7 @@ export class CruiseScene {
     this.car.dispose();
     this.car = buildCar(cfg);
     this.chassis = chassisOf(cfg, this.car.length);
+    this.formula = cfg.ui.silhouette === "formula";
     this.mountCar();
   }
 
@@ -367,6 +372,11 @@ export class CruiseScene {
     this.flames?.dispose();
     this.flames = new ExhaustFlames(this.car.exhausts);
     this.car.body.add(this.flames.group);
+    const lamps = this.car.headlights;
+    const mean = (points: THREE.Vector3[]) => points.reduce((sum, p) => sum.add(p), new THREE.Vector3()).divideScalar(points.length);
+    const left = lamps.filter((p) => p.z < -0.19);
+    const right = lamps.filter((p) => p.z > 0.19);
+    this.beamOrigins = left.length && right.length ? [mean(left), mean(right)] : lamps.length ? [mean(lamps)] : [];
   }
 
   /** Fire from the exhaust: a backfire's bang, an overrun pop, a hard upshift's crack. */
@@ -503,12 +513,12 @@ export class CruiseScene {
     this.prevV = v;
     // the body on its springs: squats under power, dives on the brakes
     // (about a degree and a half nose-down under hard braking: a real car's dive)
-    const pitchTarget = THREE.MathUtils.clamp(accel * 0.0028, -0.026, 0.018);
+    const pitchTarget = THREE.MathUtils.clamp(accel * (drive.reverse ? -0.0028 : 0.0028), -0.026, 0.018);
     this.pitchVel += ((pitchTarget - this.pitch) * 140 - this.pitchVel * 14) * dt;
     this.pitch += this.pitchVel * dt;
 
     this.applyLook(look, false);
-    this.place(dt);
+    this.place(dt, drive);
     const heading = this.yaw;
     this.world.update(this.camera.position.x, this.camera.position.z, this.s);
     this.updateLights(drive);
@@ -764,7 +774,7 @@ export class CruiseScene {
   }
 
   /** Stands the car on whatever is under its four corners, tilting with the slope, and rolls the body. */
-  private place(dt: number) {
+  private place(dt: number, drive?: Drive) {
     const bike = this.chassis.bike;
     const c = Math.cos(this.yaw);
     const sn = Math.sin(this.yaw);
@@ -775,7 +785,7 @@ export class CruiseScene {
     const spots = this.car.wheels.map((w) => {
       const x = w.node.position.x - this.car.length / 2;
       const z = w.node.position.z;
-      return { x, z, h: this.probe.at(this.fx + c * x - sn * z, this.fz + sn * x + c * z).y };
+      return { x, z, front: w.front, h: this.probe.at(this.fx + c * x - sn * z, this.fz + sn * x + c * z).y };
     });
     const avg = (pick: (p: (typeof spots)[number]) => boolean) => {
       const ps = spots.filter(pick);
@@ -783,8 +793,8 @@ export class CruiseScene {
       const mean = (get: (p: (typeof spots)[number]) => number) => ps.reduce((a, p) => a + get(p), 0) / ps.length;
       return { h: mean((p) => p.h), at: mean((p) => p.x), z: mean((p) => p.z) };
     };
-    const front = avg((p) => p.x > 0);
-    const rear = avg((p) => p.x <= 0);
+    const front = avg((p) => p.front);
+    const rear = avg((p) => !p.front);
     const left = avg((p) => p.z < -0.01);
     const right = avg((p) => p.z > 0.01);
     const pitch = front && rear ? Math.atan2(front.h - rear.h, front.at - rear.at) : 0;
@@ -854,7 +864,25 @@ export class CruiseScene {
     this.car.body.position.x = pivot.x - turned.x;
     this.car.body.position.y += pivot.y - turned.y;
     this.car.body.position.z = pivot.z - turned.z;
-    for (const w of this.car.wheels) w.node.rotation.set(0, w.front ? -this.motion.delta : 0, -this.distance / w.r, "YZX");
+    const steering = Math.tan(this.motion.delta);
+    const wheelbase = front && rear ? front.at - rear.at : this.chassis.wheelbase;
+    const travel = bike || this.formula ? 0.05 : 0.095;
+    for (let i = 0; i < this.car.wheels.length; i++) {
+      const { node, rotor, r, restY, front: steers } = this.car.wheels[i];
+      const spot = spots[i];
+      const groundGap = this.carY + spot.x * sP - spot.z * sR - spot.h;
+      const drop = this.airborne ? -travel * 0.65 : THREE.MathUtils.clamp(-groundGap, -travel, 0);
+      const targetY = restY + drop;
+      node.position.y = dt ? Math.max(targetY, damp(node.position.y, targetY, 24, dt)) : targetY;
+      // The inside front tyre follows the tighter arc. Bikes use one steered front wheel.
+      const turn = steers ? Math.atan2(steering, 1 - spot.z * steering / wheelbase) : 0;
+      const driven = steers ? this.chassis.rearDrive < 1 : this.chassis.rearDrive > 0;
+      const slip = driven ? (drive?.wheelspin ?? 0) * 12 : 0;
+      const locked = drive?.locked && (!drive.handbrake || !steers || drive.brake > 0);
+      const travelM = locked ? 0 : (Math.abs(v) + slip) * dt * (drive?.reverse ? -1 : 1);
+      node.rotation.y = -turn;
+      rotor.rotation.z = (rotor.rotation.z - travelM / r) % (Math.PI * 2);
+    }
   }
 
   /**
@@ -901,7 +929,8 @@ export class CruiseScene {
     const fwd = this.rubberFwd.set(Math.cos(this.yaw), 0, Math.sin(this.yaw));
     this.car.wheels.forEach((w, i) => {
       const driven = w.front ? this.chassis.rearDrive < 1 : true;
-      let amount = Math.max(drive.locked ? 0.9 : 0, w.front ? rearSlide * 0.35 : rearSlide, driven ? Math.max(0, this.spin - 0.15) * 1.4 : 0);
+      const locked = drive.locked && (!drive.handbrake || !w.front || drive.brake > 0);
+      let amount = Math.max(locked ? 0.9 : 0, w.front ? rearSlide * 0.35 : rearSlide, driven ? Math.max(0, this.spin - 0.15) * 1.4 : 0);
       if (v < 0.5 && this.spin < 0.2) amount = 0;
       if (f && f.depth > 0.05) amount = 0; // nothing to mark under water
       w.node.getWorldPosition(at);
@@ -958,19 +987,22 @@ export class CruiseScene {
   private updateLights(drive: Drive) {
     const night = this.atmo.light.night;
     const dim = Math.max(night, this.atmo.light.wet * 0.6);
-    this.car.tail.emissiveIntensity = drive.ignition ? 0.35 + dim * 1.4 + drive.brake * 3.2 : 0.05;
+    this.car.tail.emissiveIntensity = this.formula
+      ? (drive.ignition ? 0.05 + this.atmo.light.wet * 2.5 : 0.05)
+      : (drive.ignition ? 0.35 + dim * 1.4 : 0.05) + drive.brake * 3.2;
     this.car.head.emissiveIntensity = drive.ignition ? 0.6 + dim * 4 : 0.05;
     // the headlights' beam on the road ahead
     const on = drive.ignition ? dim : 0;
     // (dipped beams: enough to read the road well ahead without whiting out the tarmac at the bumper)
-    this.beam.intensity = on * 380;
-    this.beam.visible = on > 0.02;
-    if (this.beam.visible) {
-      const lamp = this.car.headlights[0] ?? new THREE.Vector3(this.car.length, 0.6, 0);
-      this.carRoot.updateMatrixWorld();
-      this.beam.position.copy(this.car.root.localToWorld(tmpV.set(lamp.x, lamp.y + 0.1, 0)));
-      this.beam.target.position.copy(this.car.root.localToWorld(tmpV.set(lamp.x + 45, -1.1, 0)));
-      this.beam.target.updateMatrixWorld();
+    for (let i = 0; i < this.beams.length; i++) {
+      const beam = this.beams[i];
+      const lamp = this.beamOrigins[i];
+      beam.visible = Boolean(lamp) && on > 0.02;
+      if (!beam.visible) continue;
+      beam.intensity = on * 380 / this.beamOrigins.length;
+      beam.position.copy(this.car.body.localToWorld(tmpV.set(lamp.x + 0.03, lamp.y, lamp.z)));
+      beam.target.position.copy(this.car.body.localToWorld(tmpV.set(lamp.x + 45, lamp.y - 1.6, lamp.z)));
+      beam.target.updateMatrixWorld();
     }
   }
 

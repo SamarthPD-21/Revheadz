@@ -54,18 +54,33 @@ function rbox(w: number, h: number, d: number, radius = 0.012): THREE.BufferGeom
   return r > 0 ? new RoundedBoxGeometry(w, h, d, 2, r) : new THREE.BoxGeometry(w, h, d);
 }
 
-/**
- * The garage's cars in real 3D, built from the same shapes the drag strip draws: a car's side
- * profile extruded across its width (with the cabin leaning in above the beltline and the
- * corners rounded off in plan), or for single-seaters and bikes, the strip's part-by-part
- * models. Car space: x from the rear (0) to the nose, y up, z to the right.
- */
+export interface CarWheel {
+  /** Moves with suspension and steering. */
+  node: THREE.Group;
+  /** Carries the tyre and rim. Brake calipers stay on the hub. */
+  rotor: THREE.Group;
+  r: number;
+  restY: number;
+  front: boolean;
+}
+
+export function mountWheel(root: THREE.Group, rotor: THREE.Group, r: number, front: boolean): CarWheel {
+  const node = new THREE.Group();
+  node.position.copy(rotor.position);
+  node.name = rotor.name;
+  rotor.position.set(0, 0, 0);
+  node.add(rotor);
+  root.add(node);
+  return { node, rotor, r, restY: node.position.y, front };
+}
+
+/** Car space runs from the rear to the nose along +X, with +Y up and +Z to the right. */
 export interface CarModel {
   root: THREE.Group;
-  /** Pitches and rolls on the springs; the wheels stay put. */
+  /** Pitches and rolls independently of the wheel hubs. */
   body: THREE.Group;
   /** Each turns about its own z axis; radius for working out its spin from the distance. */
-  wheels: { node: THREE.Object3D; r: number; front: boolean }[];
+  wheels: CarWheel[];
   tail: THREE.MeshStandardMaterial;
   head: THREE.MeshStandardMaterial;
   /** Where the headlights sit, for the beams (car space). */
@@ -365,15 +380,13 @@ export function buildCar(cfg: VehicleConfig): CarModel {
       for (const side of [1, -1] as const) {
         const wh = makeWheel(w.r, w.z[1] - w.z[0], acc, side, 6);
         wh.position.set(w.x, w.r, ((w.z[0] + w.z[1]) / 2) * side);
-        root.add(wh);
-        wheels.push({ node: wh, r: w.r, front: w.x > 2 });
+        wheels.push(mountWheel(root, wh, w.r, w.x > 2));
       }
     }
     // rain light on the crash structure
     const rain = new THREE.Mesh(rbox(0.04, 0.08, 0.12), tail);
     rain.position.set(0.04, 0.42, 0);
     body.add(rain);
-    headlights.push(new THREE.Vector3(4.6, 0.3, 0));
     length = 4.9;
     width = 2.0;
   } else if (cfg.type === "bike") {
@@ -385,8 +398,7 @@ export function buildCar(cfg: VehicleConfig): CarModel {
     for (const [x, front] of [[RX, false], [FX, true]] as const) {
       const wh = makeWheel(R, front ? 0.12 : 0.14, acc, 1, 5);
       wh.position.set(x, R, 0);
-      root.add(wh);
-      wheels.push({ node: wh, r: R, front });
+      wheels.push(mountWheel(root, wh, R, front));
     }
     const lampX = sport ? 1.96 : FX - 0.2;
     const lampY = sport ? 0.8 : 0.94;
@@ -695,12 +707,13 @@ export function buildCar(cfg: VehicleConfig): CarModel {
         const z1 = shape.wheelZ[1] - 0.04;
         const wh = makeWheel(w.r, z1 - z0, acc, s, kind === "muscle" ? 5 : kind === "rally" ? 6 : 10);
         wh.position.set(w.x, w.r, s * (z0 + z1) / 2);
-        root.add(wh);
-        wheels.push({ node: wh, r: w.r, front: w.x > shape.len / 2 });
+        const assembly = mountWheel(root, wh, w.r, w.x > shape.len / 2);
+        wheels.push(assembly);
         // the brake caliper, holding still while the wheel turns past it
         const caliper = new THREE.Mesh(rbox(0.16, 0.1, 0.07), std(`caliper${acc}`, () => new THREE.MeshStandardMaterial({ color: toColor(kind === "muscle" || kind === "coupe" ? [200, 30, 30] : acc), roughness: 0.4, metalness: 0.3 })));
         caliper.position.set(w.x - w.r * 0.42 * (w.x > shape.len / 2 ? -1 : 1), w.r + w.r * 0.3, s * ((z0 + z1) / 2 - s * 0.0 + (z1 - z0) * 0.12));
         root.add(caliper);
+        assembly.node.attach(caliper);
       }
     }
   }
