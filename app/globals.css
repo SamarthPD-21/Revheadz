@@ -964,7 +964,7 @@ button.menu-option:hover { background: #17171d; }
   position: absolute; inset: 0; z-index: 30; display: flex; flex-direction: column; align-items: center; justify-content: center;
   background: radial-gradient(ellipse at 50% 60%, #141824, #05060a 70%); text-align: center; padding: 1rem;
 }
-.cruise-loading { font-size: 0.9rem; color: #a1a1aa; }
+.cruise-loading { width: min(18rem, 70vw); font-size: 0.9rem; color: #a1a1aa; }
 /* the parts of the line above a car name sit a little apart, the later ones quieter */
 .picker-eyebrow > span + span { margin-left: 0.7em; color: #a1a1aa; }
 /* the drive screen while the code downloads, with placeholders where the buttons will be */
