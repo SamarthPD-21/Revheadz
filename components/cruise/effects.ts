@@ -73,113 +73,107 @@ export class SkidMarks {
   }
 }
 
-/**
- * Flames out of the exhaust: a backfire's bang, the crackle and pops on the overrun, the
- * limiter and a hard upshift. Each pipe has a flame, shaped to leave it at its width, whose
- * shader draws a hot blue root, an orange body and a ragged, flickering tip; it bursts and dies
- * in a tenth of a second or so, and one light flashes orange off the road and the car with it.
- */
+/** The centre, outward axis and inner radius of a pipe in car space. */
+export interface ExhaustOutlet {
+  position: THREE.Vector3;
+  direction: THREE.Vector3;
+  radius: number;
+}
+
+/** A short hot core and a turbulent flame envelope, with light cast from each outlet. */
 export class ExhaustFlames {
   readonly group = new THREE.Group();
-  readonly light = new THREE.PointLight(0xff7a2a, 0, 6, 2);
-  private readonly flames: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>[] = [];
+  private readonly flames: { jet: THREE.Mesh; light: THREE.PointLight; radius: number }[] = [];
+  private readonly geometry: THREE.LatheGeometry;
   private readonly material: THREE.ShaderMaterial;
-  /** 0-1 how hard it's burning right now, and how fast that dies away. */
   private heat = 0;
   private decay = 10;
   private size = 1;
 
-  constructor(tips: THREE.Vector3[]) {
+  constructor(outlets: readonly ExhaustOutlet[]) {
+    const profile = Array.from({ length: 17 }, (_, i) => {
+      const t = i / 16;
+      return new THREE.Vector2(Math.max(0.002, (1 + 1.05 * Math.sin(Math.PI * t)) * (1 - t)), t);
+    });
+    this.geometry = new THREE.LatheGeometry(profile, 16);
     this.material = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
+      side: THREE.FrontSide,
       uniforms: { uHeat: { value: 0 }, uTime: { value: 0 } },
       vertexShader: `
         varying vec2 vUv;
-        varying float vAlong;
         varying float vFacing;
+        uniform float uTime;
         void main() {
           vUv = uv;
-          vAlong = uv.y;
-          vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          // how squarely the surface faces the eye: the flame is thick in the middle, wispy at its edges
-          vec3 n = normalize(normalMatrix * normal);
-          vFacing = abs(dot(n, normalize(-mv.xyz)));
+          vec3 p = position;
+          float bend = uv.y * uv.y;
+          p.x += sin(uv.y * 8.0 - uTime * 48.0) * bend * 0.28;
+          p.z += cos(uv.y * 10.0 - uTime * 39.0) * bend * 0.22;
+          vec4 mv = modelViewMatrix * vec4(p, 1.0);
+          vFacing = max(0.0, dot(normalize(normalMatrix * normal), normalize(-mv.xyz)));
           gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: `
         varying vec2 vUv;
-        varying float vAlong;
         varying float vFacing;
         uniform float uHeat;
         uniform float uTime;
-        float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
         void main() {
-          // along the flame: 1 at the pipe, 0 at the tip (the lathe's uv runs 0 at the pipe to 1 at the tip)
-          float t = 1.0 - vAlong;
-          float flick = 0.75 + 0.25 * hash(vec2(floor(uTime * 40.0), floor(vUv.x * 12.0)));
-          float body = smoothstep(0.0, 0.55, t) * flick;
-          vec3 blue = vec3(0.35, 0.55, 1.0);
-          vec3 orange = vec3(1.0, 0.45, 0.08);
-          vec3 yellow = vec3(1.0, 0.85, 0.4);
-          vec3 c = mix(orange, yellow, smoothstep(0.35, 0.8, t));
-          c = mix(c, blue, smoothstep(0.88, 1.0, t));
-          float a = body * uHeat * pow(vFacing, 0.9);
-          gl_FragColor = vec4(c * a * 2.6, a);
+          float flow = sin(vUv.y * 26.0 - uTime * 61.0 + sin(vUv.x * 6.283) * 2.3);
+          float edge = smoothstep(0.0, 0.06, vUv.y) * (1.0 - smoothstep(0.36, 1.0, vUv.y));
+          float core = 1.0 - smoothstep(0.0, 0.28, vUv.y);
+          vec3 warm = mix(vec3(1.0, 0.20, 0.022), vec3(1.0, 0.74, 0.31), 1.0 - smoothstep(0.2, 0.68, vUv.y));
+          vec3 color = mix(warm, vec3(0.36, 0.64, 1.0), core);
+          float alpha = edge * (0.8 + 0.2 * flow) * (0.30 + 0.70 * vFacing) * uHeat;
+          gl_FragColor = vec4(color * (2.1 + 1.3 * core), alpha);
         }`,
     });
-    for (const tip of tips) {
-      // a tongue of flame turned round its own axis: it leaves the pipe at the pipe's width,
-      // swells a little as it meets the air, then tapers away to nothing (pointing out of the back)
-      const profile: THREE.Vector2[] = [];
-      for (let i = 0; i <= 16; i++) {
-        const t = i / 16;
-        const r = 0.04 * Math.sqrt(1 - t) + 0.035 * Math.sin(Math.PI * Math.min(1, t * 1.6)) * (1 - t);
-        profile.push(new THREE.Vector2(Math.max(0.001, r), -0.75 * t));
-      }
-      const geo = new THREE.LatheGeometry(profile, 18);
-      geo.rotateZ(-Math.PI / 2); // its axis (y) along the car, the flame running out to -x
-      const m = new THREE.Mesh(geo, this.material);
-      // starting a few centimetres inside the pipe, so it comes out of it
-      m.position.copy(tip).add(new THREE.Vector3(0.05, 0, 0));
-      m.visible = false;
-      m.frustumCulled = false;
-      this.flames.push(m);
-      this.group.add(m);
+    const axis = new THREE.Vector3(0, 1, 0);
+    for (const outlet of outlets) {
+      const jet = new THREE.Mesh(this.geometry, this.material);
+      jet.position.copy(outlet.position);
+      jet.quaternion.setFromUnitVectors(axis, outlet.direction);
+      jet.visible = false;
+      jet.frustumCulled = false;
+      const light = new THREE.PointLight(0xff8a43, 0, 3.4, 2);
+      light.position.copy(outlet.position).addScaledVector(outlet.direction, 0.24);
+      this.flames.push({ jet, light, radius: outlet.radius });
+      this.group.add(jet, light);
     }
-    const mid = tips.reduce((acc, t) => acc.add(t), new THREE.Vector3()).multiplyScalar(1 / Math.max(1, tips.length));
-    this.light.position.copy(mid).add(new THREE.Vector3(-0.5, 0.1, 0));
-    this.group.add(this.light);
   }
 
-  /** A burst: "bang" (a backfire), "pop" (overrun crackle, limiter), "crack" (a hard upshift). */
   burst(kind: "bang" | "pop" | "crack"): void {
-    const [heat, decay, size] = kind === "bang" ? [1, 7, 1.5] : kind === "crack" ? [0.8, 12, 1.1] : [0.55, 16, 0.75];
+    const [heat, decay, size] = kind === "bang" ? [1, 10, 0.84] : kind === "crack" ? [0.82, 15, 0.59] : [0.58, 20, 0.40];
     if (heat >= this.heat) {
-      this.size = size * (0.85 + Math.random() * 0.3);
+      this.size = size;
       this.decay = decay;
     }
     this.heat = Math.max(this.heat, heat);
   }
 
   update(dt: number, time: number): void {
-    this.heat = Math.max(0, this.heat - this.heat * this.decay * dt - dt * 0.5);
-    const on = this.heat > 0.02;
+    this.heat *= Math.exp(-this.decay * dt);
+    const burning = this.heat > 0.025;
     this.material.uniforms.uHeat.value = this.heat;
     this.material.uniforms.uTime.value = time;
-    for (const f of this.flames) {
-      f.visible = on;
-      // a long tongue as it bursts, shrinking back into the pipe as it dies
-      const len = this.size * (0.35 + 0.65 * this.heat) * (0.85 + 0.3 * Math.random());
-      f.scale.set(len, 0.7 + 0.5 * this.heat, 0.7 + 0.5 * this.heat);
-    }
-    this.light.intensity = on ? 6 * this.heat * (0.8 + 0.4 * Math.random()) : 0;
+    this.flames.forEach(({ jet, light, radius }, i) => {
+      jet.visible = burning;
+      light.intensity = 0;
+      if (!burning) return;
+      const flicker = 0.93 + 0.07 * Math.sin(time * 67 + i * 2.4);
+      const width = radius * (0.72 + 0.28 * this.heat);
+      const length = this.size * (0.21 + 0.79 * this.heat) * flicker;
+      jet.scale.set(width, length, width);
+      light.intensity = 11 * this.heat ** 1.65 * flicker / Math.sqrt(this.flames.length);
+    });
   }
 
   dispose(): void {
-    for (const f of this.flames) f.geometry.dispose();
+    this.geometry.dispose();
     this.material.dispose();
+    this.group.removeFromParent();
   }
 }

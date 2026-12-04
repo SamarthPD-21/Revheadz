@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import type { ExhaustOutlet } from "./effects";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import type { VehicleConfig } from "../../lib/vehicles/types";
 import { loftBody, type BodyOptions, type Part } from "./carBody";
@@ -69,7 +70,7 @@ export interface CarModel {
   head: THREE.MeshStandardMaterial;
   /** Where the headlights sit, for the beams (car space). */
   headlights: THREE.Vector3[];
-  exhausts: THREE.Vector3[];
+  exhausts: ExhaustOutlet[];
   length: number;
   width: number;
   /** Height of the axles' centre off the road. */
@@ -723,7 +724,7 @@ export function buildCar(cfg: VehicleConfig): CarModel {
     tail,
     head,
     headlights,
-    exhausts,
+    exhausts: exhausts.map((position) => ({ position, direction: new THREE.Vector3(-1, 0, 0), radius: 0.045 })),
     length,
     width,
     wheelbaseMid,

@@ -189,6 +189,7 @@ export interface CarShape {
   height: number;
   /** Body prisms (closed profiles, counter-clockwise). */
   bodies: XY[][];
+  main: XY[];
   /** Near-side window glass, if any. */
   windows: XY[];
   /** Wings and spoilers, extruded thinner. */
@@ -238,7 +239,7 @@ export function carShape(cfg: VehicleConfig): CarShape {
   const wheels = b.wheels.map(([wx]) => ({ x: (maxX - wx) * k, r: b.r * k }));
   const width = WIDTH[kind] ?? 1.85;
   const wheelZ: [number, number] = bike ? [-0.06, 0.06] : formula ? [0.62, 0.98] : [width / 2 - 0.26, width / 2 + 0.03];
-  const shape = { len, width, height, bodies, windows, wings, wheels, wheelZ, belt, bike };
+  const shape = { len, width, height, bodies, main, windows, wings, wheels, wheelZ, belt, bike };
   shapeCache.set(kind, shape);
   return shape;
 }
@@ -370,12 +371,35 @@ interface Puff {
   tex: number;
 }
 
+// [height, lateral offset] on the projected tail. The renderer uses these
+// same outlets for the chrome rings, smoke and flame.
+const EXHAUST_LAYOUTS: Partial<Record<string, readonly (readonly [number, number])[]>> = {
+  supra_mk4: [[0.22, 0.48]],
+  skyline_r34: [[0.22, 0.48]],
+  rx7_fd: [[0.22, -0.48]],
+  subaru_sti: [[0.22, 0.44]],
+  jdm_i6_turbo: [[0.22, 0.44]],
+  boxer4_rally: [[0.22, 0.44]],
+  flat6_sports: [[0.22, 0.44]],
+  ferrari_f40: [[0.26, -0.11], [0.26, 0], [0.26, 0.11]],
+  lexus_lfa: [[0.27, -0.10], [0.27, 0.10], [0.37, 0]],
+  porsche_gt3rs: [[0.23, -0.085], [0.23, 0.085]],
+  aventador_svj: [[0.43, -0.18], [0.43, 0.18]],
+  pagani_zonda: [[0.52, -0.07], [0.52, 0.07], [0.39, -0.07], [0.39, 0.07]],
+  gt_racer: [[0.26, -0.13], [0.26, 0], [0.26, 0.13]],
+  corvette_z06: [[0.22, -0.18], [0.22, -0.06], [0.22, 0.06], [0.22, 0.18]],
+  mustang_gt: [[0.22, -0.56], [0.22, -0.44], [0.22, 0.44], [0.22, 0.56]],
+  twin_turbo_i6: [[0.22, -0.48], [0.22, -0.36], [0.22, 0.36], [0.22, 0.48]],
+  twin_turbo_v6: [[0.26, -0.56], [0.26, -0.44], [0.26, 0.44], [0.26, 0.56]],
+};
+const FORMULA_OUTLETS: V[] = [[1.43, 0.39, -0.34], [1.43, 0.39, 0.34]];
+
 /** Where the exhaust tips are, in car space (x from the rear). */
-export function exhaustTips(cfg: VehicleConfig): V[] {
-  const kind = cfg.ui.silhouette;
-  if (kind === "formula") return [[0.25, 0.58, 0]];
-  if (cfg.type === "bike") return [[0.42, kind === "cruiser" ? 0.36 : 0.64, 0.22]];
-  return [[-0.02, 0.22, -0.42], [-0.02, 0.22, 0.42]];
+export function exhaustTips(cfg: VehicleConfig, tail?: XY[]): V[] {
+  if (cfg.ui.silhouette === "formula") return FORMULA_OUTLETS;
+  if (cfg.type === "bike") return [[0.5, cfg.ui.silhouette === "cruiser" ? 0.34 : 0.62, 0.22]];
+  return (EXHAUST_LAYOUTS[cfg.id] ?? [[0.22, -0.42], [0.22, 0.42]])
+    .map(([y, z]) => [(tail ? rearXAt(tail, y) ?? 0 : 0) - 0.038, y, z]);
 }
 interface Item {
   depth: number;
@@ -598,18 +622,18 @@ export class DragScene25D {
    * A flame jetting back out of an exhaust tip: an orange outer flame, a yellow body and a
    * blue-white core, each a flickering teardrop, drawn additively, with a warm glow around it.
    */
-  private flameJet(tip: V, flame: number, scale = 1) {
+  private flameJet(tip: V, flame: number, scale = 1, direction: V = [-1, 0.06, 0]) {
     const ctx = this.ctx;
-    const flicker = 0.75 + Math.random() * 0.45;
-    const len = (0.3 + 1.0 * flame) * scale * flicker;
+    const flicker = 0.9 + Math.random() * 0.16;
+    const len = (0.16 + 0.92 * flame) * scale * flicker;
     const [bx, by] = this.p(tip);
-    const [ex, ey] = this.p([tip[0] - len, tip[1] + 0.06 * len, tip[2] + (Math.random() - 0.5) * 0.08]);
+    const [ex, ey] = this.p([tip[0] + direction[0] * len, tip[1] + direction[1] * len, tip[2] + direction[2] * len]);
     const dx = ex - bx;
     const dy = ey - by;
     const dl = Math.hypot(dx, dy) || 1;
     const nx = -dy / dl;
     const ny = dx / dl;
-    const w0 = 0.09 * this.k * scale * (0.6 + 0.6 * flame);
+    const w0 = 0.055 * this.k * scale * (0.68 + 0.45 * flame);
     const layer = (reach: number, width: number, inner: string, outer: string) => {
       const tx = bx + dx * reach;
       const ty = by + dy * reach;
@@ -618,6 +642,7 @@ export class DragScene25D {
       const w = w0 * width;
       const g = ctx.createLinearGradient(bx, by, tx, ty);
       g.addColorStop(0, inner);
+      g.addColorStop(0.34, inner);
       g.addColorStop(1, outer);
       ctx.fillStyle = g;
       ctx.beginPath();
@@ -632,7 +657,8 @@ export class DragScene25D {
     layer(0.7, 0.75, "rgba(255,214,110,0.95)", "rgba(255,140,40,0)");
     layer(0.32, 0.45, "rgba(190,215,255,1)", "rgba(120,160,255,0)");
     ctx.globalCompositeOperation = "source-over";
-    this.sprite(this.glow("rgba(255,150,60,1)"), [tip[0] - len * 0.3, tip[1], tip[2]], (0.8 + 1.6 * flame) * scale, 0.5 * Math.min(1, flame * 1.3), true);
+    const glow: V = [tip[0] + direction[0] * len * 0.3, tip[1] + direction[1] * len * 0.3, tip[2] + direction[2] * len * 0.3];
+    this.sprite(this.glow("rgba(255,150,60,1)"), glow, (0.6 + 1.2 * flame) * scale, 0.5 * Math.min(1, flame * 1.3), true);
   }
 
   /**
@@ -691,10 +717,18 @@ export class DragScene25D {
     this.assembly(parts, body);
     this.assembly(wheels.filter((s) => s.center[2] > 0), flat);
     for (const w of [FW, RW]) this.rim(flat, w.x, w.r, w.z[1] + 0.004, w.r, spin * (0.33 / w.r), acc, 6);
-    // rain light blinking on the crash structure, flames from the single exhaust
+    // Rain light on the crash structure and upward-facing exits over the sidepods.
     const blink = Math.sin(time * 18) > 0 ? 1 : 0.35;
     this.sprite(this.glow("rgba(255,40,30,1)"), body([0.05, 0.42, 0]), 0.9, 0.5 + 0.4 * blink * (0.5 + this.braking[lane]), true);
-    if (c.flame > 0.02) this.flameJet(body([0.2, 0.58, 0]), c.flame, 0.8);
+    for (const [x, y, z] of FORMULA_OUTLETS) {
+      const ring = (r: number) => Array.from({ length: 10 }, (_, i) => {
+        const a = (i / 10) * Math.PI * 2;
+        return body([x + Math.cos(a) * r, y, z + Math.sin(a) * r]);
+      });
+      this.poly(ring(0.055), "rgb(111,112,122)");
+      this.poly(ring(0.034), "rgb(8,7,8)");
+      if (c.flame > 0.02) this.flameJet(body([x, y, z]), c.flame, 0.6, [-0.27, 0.96, 0]);
+    }
   }
 
   /**
@@ -714,7 +748,7 @@ export class DragScene25D {
     const brake = this.braking[lane];
     this.sprite(this.glow("rgba(255,40,30,1)"), body([0.22, 0.98, 0]), 0.6 + 0.8 * brake, 0.55 + 0.45 * brake, true);
     this.sprite(this.glow("rgba(255,250,235,1)"), body([sport ? 1.96 : FX - 0.2, sport ? 0.8 : 0.94, 0]), 0.9, 0.75, true);
-    if (c.flame > 0.02) this.flameJet(body([0.4, sport ? 0.64 : 0.36, 0.22]), c.flame, 0.7);
+    if (c.flame > 0.02) for (const tip of exhaustTips(c.cfg)) this.flameJet(body(tip), c.flame, 0.7, [-0.9, sport ? 0.43 : 0.12, 0]);
   }
 
   /** A sponsor board for the far wall: dark, one accent bar, plain lettering. */
@@ -1158,7 +1192,8 @@ export class DragScene25D {
       this.pitch[lane] = p;
       this.pitchVel[lane] = v;
       const nose = c.distM - c.rollBackM;
-      const len = carShape(c.cfg).len;
+      const shape = carShape(c.cfg);
+      const { len } = shape;
       const rear = nose - len;
       const z = LANE_Z[lane];
       const spawn = (kind: Puff["kind"], x: number, y: number, pz: number, r: number, max: number, vx: number, vz: number) =>
@@ -1174,7 +1209,7 @@ export class DragScene25D {
       }
       // a dark wisp after every pop or flame
       if (c.flame > 0.3 && Math.random() < c.flame * 0.6) {
-        for (const [tx, ty, tz] of exhaustTips(c.cfg)) spawn("exhaust", rear + tx - 0.2, ty, z + tz, 0.14, 0.7 + Math.random() * 0.5, -1 - Math.random(), (Math.random() - 0.5) * 0.5);
+        for (const [tx, ty, tz] of exhaustTips(c.cfg, shape.main)) spawn("exhaust", rear + tx - 0.2, ty, z + tz, 0.14, 0.7 + Math.random() * 0.5, -1 - Math.random(), (Math.random() - 0.5) * 0.5);
       }
       add([rear + len / 2, 0.6, z], () => (c.ghost ? this.ghostCar(c, lane, rear, f.time) : this.car(c, lane, rear, f.time)));
     }
@@ -1540,8 +1575,9 @@ export class DragScene25D {
         this.poly(arch, "rgb(7,7,10)");
       }
     }
+    const { main } = shape;
+    const outlets = exhaustTips(c.cfg, main);
     if (shaped) {
-      const main = shape.bodies.reduce((a, b) => (Math.abs(area(b)) > Math.abs(area(a)) ? b : a));
       // the tail, which faces the camera: dark diffuser, taillights, exhaust tips
       const onRear = (y: number, z: number, out = 0.006): V | null => {
         const x = rearXAt(main, y);
@@ -1559,14 +1595,13 @@ export class DragScene25D {
       rearQuad(ly - 0.06, ly + 0.05, th - 0.48, th - 0.04, red);
       rearQuad(ly - 0.06, ly + 0.05, -th + 0.04, -th + 0.48, red);
       if (livery.darkRoof) rearQuad(ly - 0.015, ly + 0.01, -th + 0.48, th - 0.48, red);
-      for (const ez of [-0.42, 0.42]) {
-        const x = (rearXAt(main, 0.22) ?? 0) - 0.03;
+      for (const [x, y, ez] of outlets) {
         const ring = (r: number) => Array.from({ length: 10 }, (_, i): V => {
           const a = (i / 10) * Math.PI * 2;
-          return body([x, 0.22 + Math.sin(a) * r, ez + Math.cos(a) * r]);
+          return body([x, y + Math.sin(a) * r, ez + Math.cos(a) * r]);
         });
-        this.poly(ring(0.06), "rgb(120,120,130)");
-        this.poly(ring(0.04), "rgb(6,6,8)");
+        this.poly(ring(0.051), "rgb(147,150,158)");
+        this.poly(ring(0.036), "rgb(9,7,8)");
       }
       // door mirror at the base of the screen
       if (shape.windows.length) {
@@ -1630,6 +1665,6 @@ export class DragScene25D {
       this.sprite(this.glow("rgba(255,40,30,1)"), body([0, lampY, sz]), 0.7 + 1.1 * brake, 0.55 + 0.45 * brake, true);
       this.sprite(this.glow("rgba(255,250,235,1)"), body([shape.len, lampY * 0.85, sz]), 0.9, 0.7, true);
     }
-    if (c.flame > 0.02) for (const tip of exhaustTips(c.cfg)) this.flameJet(body(tip), c.flame);
+    if (c.flame > 0.02) for (const tip of outlets) this.flameJet(body(tip), c.flame);
   }
 }
