@@ -85,6 +85,19 @@ export class AudioEngine {
     document.addEventListener("visibilitychange", this.onVisibility);
   }
 
+  /**
+   * Downloads this engine's sounds (decoding waits for a tap), reporting files landed of the
+   * total. Shares the downloads `attach` starts, so nothing is fetched twice.
+   */
+  download(onProgress?: (done: number, total: number) => void): Promise<void> {
+    const urls = this.soundUrls();
+    if (urls.length === 0) onProgress?.(0, 0);
+    return prefetch(urls, onProgress).then(
+      () => undefined,
+      () => undefined,
+    );
+  }
+
   /** True once a user gesture has created the AudioContext. */
   get unlocked(): boolean {
     return this.ctx !== null;

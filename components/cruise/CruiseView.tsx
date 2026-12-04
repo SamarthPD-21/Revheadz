@@ -28,7 +28,8 @@ import { VehiclePicker, type PickerVehicle } from "../VehiclePicker";
 import { Ambience } from "./ambience";
 import { FrameGate } from "../../lib/cruise/frameGate";
 import { forgetRoad, loadTiles, saveTiles } from "../../lib/cruise/tileCache";
-import { loadCarModel } from "./carGltf";
+import { hasAuthoredModel, loadCarModel } from "./carGltf";
+import { loadView, type LoadView } from "./loadProgress";
 import { CAMERA_MODES, CruiseScene, type CameraMode, type Place, type Weather } from "./scene";
 import { SettingsPanel } from "./SettingsPanel";
 import { drawMinimap } from "./minimap";
@@ -70,6 +71,12 @@ const MOMENTS = [
 ];
 /** Game hours per real second when the day is going by (a day in 24 minutes). */
 const HOURS_PER_S = 1 / 60;
+/** Building the road at the start: this long a frame, so the loading screen never freezes. */
+const WARM_SLICE_MS = 12;
+/** The loading screen waits this long at most for the model and sounds (they swap in when they land). */
+const LOAD_WAIT_MS = 12000;
+/** Matches the fade on .cruise-load[data-out]. */
+const OVERLAY_FADE_MS = 240;
 const STEER_LEFT = ["KeyA", "ArrowLeft"];
 const clampUnit = (v: number) => Math.max(-1, Math.min(1, v));
 const STEER_RIGHT = ["KeyD", "ArrowRight"];
@@ -191,6 +198,9 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   // the road you were on last time, or a new one
   const [seed, setSeed] = useState(() => loadWorld()?.seed ?? 1 + Math.floor(Math.random() * 9999));
   const [loading, setLoading] = useState(true);
+  const [load, setLoad] = useState<LoadView>(() => loadView({ road: 0, model: 0, sound: 0 }));
+  /** The loading screen stays a moment after loading, fading out over the first frame. */
+  const [overlayOn, setOverlayOn] = useState(true);
   const [failed, setFailed] = useState(false);
   const [pending, setPending] = useState(false);
   const [panel, setPanel] = useState(false);
@@ -339,13 +349,21 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       return () => clearTimeout(t);
     }
     sceneRef.current = scene;
-    // an authored model, if this car has one: the built-in body shows until it arrives
+    // what the loading screen waits for: the road, the car's own model and its engine sounds
+    const parts = { road: 0, model: hasAuthoredModel(vehicle) ? 0 : 1, sound: 0 };
     let modelWanted = true;
-    void loadCarModel(vehicle).then((m) => {
+    const onModelBytes = (share: number) => {
+      if (parts.model < 1) parts.model = Math.min(0.99, share);
+    };
+    void loadCarModel(vehicle, onModelBytes).then((m) => {
+      parts.model = 1;
       if (!m) return;
       if (!modelWanted) return m.dispose();
+      // (after the loading screen, it swaps in for the built-in body the moment it lands)
       scene.setCarModel(m);
+      if (ready) void scene.precompile();
     });
+    void rig.audio.download((done, total) => (parts.sound = total ? done / total : 1)).then(() => (parts.sound = 1));
     scene.setGraphics(graphicsOf(settingsRef.current));
     // in development, or with ?debug in the address: lets a test drive measure the renderer
     if (process.env.NODE_ENV !== "production" || new URLSearchParams(location.search).has("debug")) (window as unknown as { __cruise?: CruiseScene }).__cruise = scene;
@@ -375,22 +393,55 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       saveWorld({ seed, place: scene.placeNow, tripM: scene.trip, tripS });
       void saveTiles(seed, scene.takeFreshTiles());
     };
-    // load the map kept from earlier visits, then build the rest (behind the loading screen)
+    // load the map kept from earlier visits, then build the rest a slice a frame (behind the
+    // loading screen, which keeps moving), wait for the model and sounds, and compile the shaders
     let cancelled = false;
     let ready = false;
     let warm = 0;
+    let fade = 0;
     const start = scene.placeNow;
+    const loadStart = performance.now();
+    let shown = -1;
+    const publish = () => {
+      const view = loadView(parts);
+      const pct = Math.floor(view.share * 100);
+      if (pct !== shown) {
+        shown = pct;
+        setLoad(view);
+      }
+    };
+    const reveal = async () => {
+      await scene.precompile();
+      if (cancelled) return;
+      ready = true;
+      setLoading(false);
+      fade = window.setTimeout(() => setOverlayOn(false), OVERLAY_FADE_MS);
+      last = performance.now();
+      raf = requestAnimationFrame(tick);
+    };
     void loadTiles<TileData>(seed, World.keysAround(start.x, start.z, RANGES[settingsRef.current.distance].ring)).then((tiles) => {
       if (cancelled) return;
       scene.primeTiles(tiles);
-      warm = window.setTimeout(() => {
-        const s = settingsRef.current;
-        scene.warmUp({ hour: hourRef.current, weather: s.weather, camera: s.camera });
-        ready = true;
-        setLoading(false);
-        last = performance.now();
-        raf = requestAnimationFrame(tick);
-      }, 30);
+      let left = -1;
+      let total = 1;
+      const step = () => {
+        if (cancelled) return;
+        if (left !== 0) {
+          const s = settingsRef.current;
+          const first = left < 0;
+          left = scene.warmStep({ hour: hourRef.current, weather: s.weather, camera: s.camera }, WARM_SLICE_MS, first);
+          if (first) total = left + 1;
+          parts.road = 1 - left / total;
+        }
+        publish();
+        const waited = performance.now() - loadStart > LOAD_WAIT_MS;
+        if (left === 0 && ((parts.model === 1 && parts.sound === 1) || waited)) {
+          void reveal();
+          return;
+        }
+        warm = requestAnimationFrame(step);
+      };
+      warm = requestAnimationFrame(step);
     });
     let lastSave = performance.now();
     const gate = new FrameGate();
@@ -536,7 +587,8 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     return () => {
       modelWanted = false;
       cancelled = true;
-      clearTimeout(warm);
+      cancelAnimationFrame(warm);
+      clearTimeout(fade);
       document.removeEventListener("visibilitychange", onHide);
       window.removeEventListener("pagehide", save);
       if (ready) save(); // (not before the world was even built: that would save the start)
@@ -605,9 +657,15 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
           </Link>
         </div>
       )}
-      {loading && !failed && (
-        <div className="cruise-overlay" aria-live="polite">
-          <p className="cruise-loading">Laying the road…</p>
+      {overlayOn && !failed && (
+        <div className="cruise-overlay cruise-load" data-out={loading ? undefined : "1"} aria-busy={loading}>
+          <p className="cruise-load-car">{vehicle.name}</p>
+          <div className="cruise-load-bar" role="progressbar" aria-label="Loading the road, the car and its sounds" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(load.share * 100)}>
+            <span style={{ transform: `scaleX(${load.share})` }} />
+          </div>
+          <p className="cruise-loading" aria-live="polite">
+            {load.stage}
+          </p>
         </div>
       )}
 
@@ -726,6 +784,8 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
               className="chip"
               onClick={() => {
                 setLoading(true);
+                setOverlayOn(true);
+                setLoad(loadView({ road: 0, model: 1, sound: 1 }));
                 void forgetRoad(seed);
                 saveWorld(null);
                 setSeed(1 + Math.floor(Math.random() * 9999));

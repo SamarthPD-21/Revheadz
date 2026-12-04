@@ -246,6 +246,37 @@ export class CruiseScene {
   warmUp(look: Look): void {
     this.applyLook(look, true);
     this.world.warmUp(this.fx, this.fz, this.s);
+    this.settle(look);
+  }
+
+  /**
+   * The warm-up a slice at a time (about `budgetMs` each), so the loading screen keeps moving.
+   * Returns how much is left to build; at 0 the car and camera are in place for the first frame.
+   */
+  warmStep(look: Look, budgetMs: number, first: boolean): number {
+    if (first) this.applyLook(look, true);
+    const left = this.world.warmStep(this.fx, this.fz, this.s, budgetMs);
+    if (left === 0) this.settle(look);
+    return left;
+  }
+
+  /**
+   * Compiles every shader the first frame needs without blocking (where the browser can), so
+   * driving off doesn't start with a frozen second while the GPU programs are linked.
+   */
+  async precompile(): Promise<void> {
+    try {
+      await this.renderer.compileAsync(this.scene, this.camera);
+      // without parallel compiling the programs only link when first drawn: draw once now, while
+      // the loading screen still covers it, rather than on the first frame you can drive
+      if (this.bloomOn) this.composer.render(0);
+      else this.renderer.render(this.scene, this.camera);
+    } catch {
+      /* the first frame compiles them instead */
+    }
+  }
+
+  private settle(look: Look) {
     this.place(0);
     this.camYaw = this.yaw;
     this.placeCamera(0, look.camera, 0, true);
