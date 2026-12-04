@@ -58,9 +58,9 @@ export function IgnitionButton({ store, onPress, pending, subscribe, compact = f
       } active:scale-95`}
     >
       <span className="flex flex-col items-center leading-none">
-        <span className={`text-[10px] font-semibold tracking-[0.2em] ${running ? "text-red-100" : "text-zinc-400"}`}>ENGINE</span>
-        <span className={`mt-1 text-sm font-black tracking-wider ${running ? "text-white" : busy ? "text-orange-300" : "text-orange-400"}`}>
-          {running ? "STOP" : busy ? "…" : "START"}
+        <span className={`text-[11px] font-medium ${running ? "text-red-100" : "text-zinc-400"}`}>Engine</span>
+        <span className={`mt-0.5 text-base font-black ${running ? "text-white" : busy ? "text-orange-300" : "text-orange-400"}`}>
+          {running ? "Stop" : busy ? "…" : "Start"}
         </span>
       </span>
     </button>

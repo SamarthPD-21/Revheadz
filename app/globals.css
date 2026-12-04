@@ -277,7 +277,7 @@ body {
   display: inline-flex; align-items: center; gap: 0.3rem;
   border-radius: 4px; padding: 0.05rem 0.4rem;
   border: 1px solid #2a2a31;
-  font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: #a1a1aa;
+  font-size: 11px; font-weight: 600; color: #a1a1aa;
 }
 
 .vehicle-card {
@@ -785,7 +785,7 @@ button.menu-option:hover { background: #17171d; }
 .bay { position: relative; min-width: 0; display: flex; flex-direction: column; border-radius: 10px; padding: 1.1rem 1.25rem 1.25rem; background: #121217; border: 1px solid #222228; }
 .bay[data-ready="1"] { border-color: #3f6212; }
 .bay-empty { place-items: center; justify-content: center; min-height: 18rem; color: #71717a; font-size: 0.9rem; text-align: center; }
-.bay-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; font-family: var(--font-display); font-size: 0.85rem; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: #a1a1aa; }
+.bay-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; font-family: var(--font-display); font-size: 0.95rem; font-weight: 600; color: #a1a1aa; }
 .bay-score { font-family: var(--font-mono); font-size: 1.4rem; font-weight: 500; letter-spacing: 0; color: #fafafa; }
 .bay-stage { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 0.5rem; margin: 0.75rem 0 0.5rem; }
 .bay-art { width: 100%; height: 6.5rem; }
@@ -794,10 +794,10 @@ button.menu-option:hover { background: #17171d; }
 .bay-arrow svg { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .bay-name { font-family: var(--font-display); font-size: 1.9rem; font-weight: 700; text-transform: uppercase; line-height: 1; color: #fafafa; }
 .bay-sub { margin-top: 0.25rem; display: flex; align-items: center; gap: 0.6rem; font-size: 0.85rem; color: #a1a1aa; }
-.bay-ready { font-family: var(--font-display); font-size: 0.8rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: #a3e635; }
+.bay-ready { font-family: var(--font-display); font-size: 0.95rem; font-weight: 700; color: #a3e635; }
 .bay-specs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 1rem; border-top: 1px solid #222228; }
 .bay-specs > div { padding-top: 0.6rem; }
-.bay-specs dt { font-size: 0.7rem; letter-spacing: 0.08em; text-transform: uppercase; color: #71717a; }
+.bay-specs dt { font-size: 0.75rem; color: #71717a; }
 .bay-specs dd { margin-top: 0.15rem; font-family: var(--font-mono); font-size: 0.85rem; color: #e4e4e7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bay-rail { display: grid; grid-template-columns: repeat(auto-fill, minmax(5.25rem, 1fr)); gap: 0.4rem; margin-top: 1rem; }
 .bay-rail button { display: grid; justify-items: center; gap: 0.2rem; width: 100%; padding: 0.4rem 0.3rem; border-radius: 6px; border: 1px solid #222228; color: #a1a1aa; transition: border-color 120ms, color 120ms; }
@@ -854,7 +854,7 @@ button.menu-option:hover { background: #17171d; }
   background: linear-gradient(to bottom, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.02)); border: 1px solid rgba(255, 255, 255, 0.08);
   animation: card-enter 500ms 800ms both;
 }
-.breakdown-title { font-size: 0.75rem; font-weight: 800; letter-spacing: 0.18em; text-transform: uppercase; color: #a1a1aa; }
+.breakdown-title { font-size: 0.85rem; font-weight: 700; color: #a1a1aa; }
 .breakdown ul { margin-top: 0.8rem; display: grid; gap: 0.8rem; }
 .breakdown li { animation: card-enter 400ms both; }
 .breakdown-row { display: flex; justify-content: space-between; gap: 1rem; font-size: 0.9rem; color: #e4e4e7; }
@@ -902,11 +902,11 @@ button.menu-option:hover { background: #17171d; }
   background: rgba(10, 10, 14, 0.62); border: 1px solid rgba(255, 255, 255, 0.06); font-size: 0.72rem; color: #d4d4d8;
 }
 .track-panel { right: var(--edge, 0.75rem); padding: 0.45rem 0.6rem; }
-.track-status { margin-bottom: 0.25rem; font-size: 0.66rem; letter-spacing: 0.06em; text-transform: uppercase; color: #71717a; }
+.track-status { margin-bottom: 0.25rem; font-size: 0.72rem; color: #71717a; }
 .track-status[data-on="1"] { color: #a3e635; }
 .track-panel table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .track-panel th, .track-panel td { padding: 0.06rem 0.4rem; text-align: right; white-space: nowrap; }
-.track-panel thead th { font-size: 0.6rem; font-weight: 500; text-transform: uppercase; letter-spacing: 0.08em; color: #52525b; }
+.track-panel thead th { font-size: 0.66rem; font-weight: 500; color: #52525b; }
 .track-panel tbody th { text-align: left; font-weight: 400; color: #a1a1aa; }
 .track-panel td { font-family: var(--font-mono); }
 .track-panel td small { font-size: 0.62rem; color: #71717a; }
@@ -962,6 +962,8 @@ button.menu-option:hover { background: #17171d; }
   background: radial-gradient(ellipse at 50% 60%, #141824, #05060a 70%); text-align: center; padding: 1rem;
 }
 .cruise-loading { font-size: 0.9rem; color: #a1a1aa; }
+/* the parts of the line above a car name sit a little apart, the later ones quieter */
+.picker-eyebrow > span + span { margin-left: 0.7em; color: #a1a1aa; }
 /* the drive screen while the code downloads, with placeholders where the buttons will be */
 .stage-loading-dot { width: 2.25rem; height: 2.25rem; flex: none; border-radius: 9999px; border: 1px solid rgba(255, 255, 255, 0.08); background: rgba(255, 255, 255, 0.04); }
 .stage-loading-ignition {
@@ -992,7 +994,7 @@ button.menu-option:hover { background: #17171d; }
 .cruise[data-hidden="1"] .cruise-fade, .cruise[data-hidden="1"] .cruise-cluster, .cruise[data-hidden="1"] .cruise-panel { opacity: 0; pointer-events: none; }
 .cruise .drive-header { background: linear-gradient(to bottom, rgba(5, 6, 10, 0.55), rgba(5, 6, 10, 0)); }
 .cruise .track-cluster::before { background: radial-gradient(ellipse at 70% 70%, rgba(5, 6, 10, 0.6), rgba(5, 6, 10, 0) 70%); }
-.cruise-trip { align-self: flex-end; margin-right: 0.4rem; font-family: var(--font-mono); font-size: 0.68rem; color: #a1a1aa; text-shadow: 0 1px 4px #000; }
+.cruise-trip { align-self: flex-end; display: flex; gap: 0.9em; margin-right: 0.4rem; font-family: var(--font-mono); font-size: 0.68rem; color: #a1a1aa; text-shadow: 0 1px 4px #000; }
 .cruise-start { top: 40%; }
 .cruise-start p { text-shadow: 0 1px 6px #000; }
 .cruise-pilot {
@@ -1030,7 +1032,7 @@ button.menu-option:hover { background: #17171d; }
 @media (max-width: 640px) { .cruise-map { width: 7.5rem; height: 7.5rem; bottom: auto; top: 6.5rem; } }
 /* the odometer: rolling number drums, the tenths in red */
 .cruise-odo { align-self: flex-end; margin-right: 0.4rem; display: flex; align-items: center; gap: 0.4rem; font-family: var(--font-mono); }
-.cruise-odo-label { font-size: 0.55rem; letter-spacing: 0.1em; color: #71717a; text-transform: uppercase; }
+.cruise-odo-label { font-size: 0.62rem; color: #71717a; }
 .cruise-odo-drums { display: inline-flex; padding: 2px; gap: 1px; border-radius: 4px; background: #050507; border: 1px solid rgba(255, 255, 255, 0.12); box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.8); }
 .cruise-odo-drum { position: relative; display: block; width: 0.72rem; height: 1rem; overflow: hidden; border-radius: 2px; background: linear-gradient(#18181b, #2a2a30 50%, #18181b); }
 .cruise-odo-drum > span { display: flex; flex-direction: column; transition: transform 380ms linear; }
@@ -1135,7 +1137,7 @@ button.menu-option:hover { background: #17171d; }
 }
 /* cruise: what's under the tyres and how grippy it is, with a warning when they let go */
 .cruise-grip { align-self: flex-end; margin-right: 0.4rem; display: flex; gap: 0.5rem; align-items: center; font-family: var(--font-mono); font-size: 0.66rem; color: #a1a1aa; text-shadow: 0 1px 4px #000; }
-.cruise-grip b { font-family: var(--font-sans, inherit); font-size: 0.62rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #fbbf24; }
+.cruise-grip b { font-family: var(--font-sans, inherit); font-size: 0.68rem; font-weight: 700; color: #fbbf24; }
 .cruise-grip b:empty { display: none; }
 /* dash warning lights: dark until their aid steps in */
 .cruise-lights { display: inline-flex; gap: 0.25rem; }

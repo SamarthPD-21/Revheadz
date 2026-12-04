@@ -306,7 +306,7 @@ export function GarageGrid({ vehicles, base = "/drive", betaBikes = false }: { v
                       <dt>Engine</dt>
                       <dd className="truncate">
                         {v.layout}
-                        {!v.layout.includes(v.displacement) && <> · {v.displacement}</>}
+                        {!v.layout.includes(v.displacement) && <span className="text-zinc-500"> {v.displacement}</span>}
                       </dd>
                     </div>
                     <div>
