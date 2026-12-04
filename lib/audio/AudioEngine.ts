@@ -16,6 +16,9 @@ import { shuffleLoop } from "./loopShuffle";
 import { SynthEngine } from "./SynthEngine";
 import { dbToGain, ramp } from "./util";
 
+/** Lets the browser draw a frame (and handle input) between pieces of long work. */
+const yieldToMain = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
 const FALLBACK_TONE = { exhaustHz: 600, cutoffHz: 4500, roughness: 0.25, unevenness: 0.1 };
 
 type Status = "idle" | "loading" | "ready" | "error";
@@ -266,6 +269,9 @@ export class AudioEngine {
           for (const ref of [...a.onLoad!, ...a.offLoad!, a.idle!]) {
             const buf = buffers.get(keyOf(ref));
             if (buf) buffers.set(keyOf(ref), shuffleLoop(ctx, buf, { rpm: ref.rpm, seed: Math.round(ref.rpm) }));
+            // one loop per task: splicing them all at once froze the screen for half a second at start-up
+            await yieldToMain();
+            if (this.disposed) return;
           }
         }
         // One shared start time keeps every loop on the same crank angle (phase-locked).
