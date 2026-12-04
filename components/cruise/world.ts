@@ -687,11 +687,13 @@ export class World {
       if (performance.now() - t0 > budgetMs) break;
     }
     const centre = `${tx},${tz}`;
-    if (centre !== this.farCentre && performance.now() - t0 < budgetMs * 3) {
+    let farPending = centre !== this.farCentre;
+    if (farPending && performance.now() - t0 < budgetMs * 3) {
       this.farCentre = centre;
       this.buildFar(tx, tz);
+      farPending = false;
     }
-    const left = want.length - built + (centre !== this.farCentre ? 1 : 0);
+    const left = want.length - built + (farPending ? 1 : 0);
     // while warming up in slices, the plants are placed once, when the last tile is in
     if (this.plantsDirty && !(warming && left > 0)) this.fillPlants();
     return left;

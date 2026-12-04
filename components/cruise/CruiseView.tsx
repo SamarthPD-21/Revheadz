@@ -77,6 +77,8 @@ const WARM_SLICE_MS = 12;
 const LOAD_WAIT_MS = 12000;
 /** Matches the fade on .cruise-load[data-out]. */
 const OVERLAY_FADE_MS = 240;
+/** Longest the loading screen waits on shader compiling before it lets you drive anyway. */
+const PRECOMPILE_WAIT_MS = 4000;
 const STEER_LEFT = ["KeyA", "ArrowLeft"];
 const clampUnit = (v: number) => Math.max(-1, Math.min(1, v));
 const STEER_RIGHT = ["KeyD", "ArrowRight"];
@@ -361,7 +363,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       if (!modelWanted) return m.dispose();
       // (after the loading screen, it swaps in for the built-in body the moment it lands)
       scene.setCarModel(m);
-      if (ready) void scene.precompile();
+      if (ready) void scene.precompile(false);
     });
     void rig.audio.download((done, total) => (parts.sound = total ? done / total : 1)).then(() => (parts.sound = 1));
     scene.setGraphics(graphicsOf(settingsRef.current));
@@ -411,7 +413,8 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       }
     };
     const reveal = async () => {
-      await scene.precompile();
+      // (never wait on the GPU forever: a lost context must not leave the loading screen up)
+      await Promise.race([scene.precompile(), new Promise((resolve) => setTimeout(resolve, PRECOMPILE_WAIT_MS))]);
       if (cancelled) return;
       ready = true;
       setLoading(false);
@@ -785,7 +788,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
               onClick={() => {
                 setLoading(true);
                 setOverlayOn(true);
-                setLoad(loadView({ road: 0, model: 1, sound: 1 }));
+                setLoad(loadView({ road: 0, model: 0, sound: 0 }));
                 void forgetRoad(seed);
                 saveWorld(null);
                 setSeed(1 + Math.floor(Math.random() * 9999));

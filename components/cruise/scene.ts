@@ -264,9 +264,10 @@ export class CruiseScene {
    * Compiles every shader the first frame needs without blocking (where the browser can), so
    * driving off doesn't start with a frozen second while the GPU programs are linked.
    */
-  async precompile(): Promise<void> {
+  async precompile(draw = true): Promise<void> {
     try {
       await this.renderer.compileAsync(this.scene, this.camera);
+      if (!draw) return;
       // without parallel compiling the programs only link when first drawn: draw once now, while
       // the loading screen still covers it, rather than on the first frame you can drive
       if (this.bloomOn) this.composer.render(0);
