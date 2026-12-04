@@ -585,12 +585,24 @@ button.menu-option:hover { background: #17171d; }
 @keyframes cue-flash { from { background: #e0f2fe; box-shadow: 0 0 16px 2px rgba(147, 197, 253, 1); } to { background: #3b82f6; box-shadow: 0 0 8px rgba(59, 130, 246, 0.7); } }
 .drag-progress { position: relative; height: 6px; border-radius: 9999px; background: rgba(255, 255, 255, 0.1); }
 .drag-progress::after { content: ""; position: absolute; right: -2px; top: -4px; width: 4px; height: 14px; background: repeating-linear-gradient(0deg, #fff 0 3px, #000 3px 6px); }
-.drag-progress-car { position: absolute; top: 50%; width: 12px; height: 12px; margin-left: -6px; border-radius: 9999px; transform: translateY(-50%); box-shadow: 0 0 0 2px #05050a, 0 0 12px currentColor; }
+.drag-progress-lane { position: absolute; inset: 0; pointer-events: none; will-change: transform; }
+.drag-progress-car { position: absolute; left: 0; top: 50%; width: 12px; height: 12px; margin-left: -6px; border-radius: 9999px; transform: translateY(-50%); box-shadow: 0 0 0 2px #05050a, 0 0 12px currentColor; pointer-events: auto; }
 .drag-progress-me { width: 14px; height: 14px; margin-left: -7px; box-shadow: 0 0 0 2px #05050a, 0 0 0 4px rgba(255, 255, 255, 0.7); }
 .drag-names { display: flex; justify-content: space-between; gap: 12px; font-size: 11px; color: #d4d4d8; text-shadow: 0 1px 4px #000; }
 .drag-names span { display: inline-flex; min-width: 0; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .drag-names i { width: 8px; height: 8px; flex-shrink: 0; border-radius: 9999px; }
 .drag-names em { font-style: normal; font-weight: 700; color: #a3e635; }
+.drag-names b { font-weight: 600; color: #fafafa; }
+.drag-names small { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: inherit; color: #a1a1aa; }
+.drag-quit {
+  position: absolute; top: 12px; left: 14px; z-index: 2; display: grid; place-items: center; width: 2.5rem; height: 2.5rem;
+  border-radius: 9999px; border: 1px solid rgba(255, 255, 255, 0.12); background: rgba(5, 5, 10, 0.78); color: #d4d4d8;
+  transition: transform 120ms, border-color 120ms, color 120ms;
+}
+.drag-quit svg { width: 0.9rem; height: 0.9rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.drag-quit:hover { color: #fff; border-color: rgba(255, 255, 255, 0.3); }
+.drag-quit:active { transform: scale(0.92); }
+.drag-quit:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .drag-hud-tree {
   position: absolute; left: 16px; top: 50%; display: flex; gap: 0.6rem; padding: 0.75rem;
@@ -600,7 +612,7 @@ button.menu-option:hover { background: #17171d; }
 }
 .drag-hud-tree-hidden { opacity: 0; transform: translate(-30px, -50%); }
 .tree-col { display: flex; flex-direction: column; align-items: center; gap: 0.45rem; }
-.tree-label { max-width: 4.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; }
+.tree-label { max-width: 4.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: 700; }
 .bulb { width: 2rem; height: 2rem; border-radius: 9999px; border: 2px solid rgba(255, 255, 255, 0.07); background: #1a1a1f; transition: background-color 40ms, box-shadow 40ms; }
 .bulb-stage { width: 1.3rem; height: 0.65rem; border-radius: 0.3rem; }
 .bulb-stage[data-on="1"] { background: #fde68a; box-shadow: 0 0 10px rgba(253, 230, 138, 0.6); }
@@ -658,7 +670,7 @@ button.menu-option:hover { background: #17171d; }
   border: 1px solid rgba(255, 255, 255, 0.12);
   transition: background-color 60ms, border-color 60ms, transform 80ms, box-shadow 80ms;
 }
-.drag-pad b { font-size: 1.4rem; font-weight: 900; font-style: italic; text-transform: uppercase; }
+.drag-pad b { font-size: 1.4rem; font-weight: 900; font-style: italic; }
 .drag-pad span { font-size: 11px; color: #a1a1aa; text-align: center; padding: 0 8px; }
 .drag-pad:active, .drag-pad[data-on="1"] { transform: scale(0.98); }
 .drag-pad-brake { background: linear-gradient(to bottom, rgba(127, 29, 29, 0.75), rgba(69, 10, 10, 0.85)); border-color: rgba(248, 113, 113, 0.3); }
@@ -666,11 +678,34 @@ button.menu-option:hover { background: #17171d; }
 .drag-pad-gas[data-on="1"] { box-shadow: 0 0 40px -6px var(--accent); border-color: var(--accent); }
 .drag-pad-cue { background: #16a34a; border-color: #4ade80; box-shadow: 0 0 60px -10px rgba(74, 222, 128, 0.9); }
 @media (pointer: coarse) {
-  /* phones: the strip ends above a speedo/tach band, with the pads under it */
-  .drag-canvas, .drag-vignette { height: calc(100% - 24dvh - 24px - 6.5rem); }
-  .drag-bottom { bottom: calc(24dvh + 22px); height: 6rem; align-items: center; }
-  .drag-mini-tach { --tach: 6rem; }
+  /* phones: the strip ends above one slim speed and gear band, with the pads under it. The shift
+     lights already say when to change gear, so the tach stays on bigger screens */
+  .drag-canvas, .drag-vignette { height: calc(100% - 24dvh - 24px - 4rem); }
+  .drag-bottom { bottom: calc(24dvh + 20px); height: 4rem; grid-template-columns: 1fr; align-items: center; }
+  .drag-mini-tach { display: none; }
+  .drag-speed { font-size: 2.6rem; }
+  .drag-gear-badge { width: 2.6rem; height: 2.6rem; font-size: 1.4rem; }
   .drag-popups { top: 16%; }
+  .drag-top { top: 12px; left: 66px; right: 14px; width: auto; transform: none; }
+  .drag-race .drag-intro { bottom: calc(24dvh + 24px); }
+}
+@media (pointer: coarse) and (orientation: landscape) {
+  /* sideways: the pads get a third of the height, the speed sits on the strip, the tree shrinks */
+  .drag-pads { height: 34dvh; bottom: max(10px, env(safe-area-inset-bottom)); left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right)); }
+  .drag-canvas, .drag-vignette { height: calc(100% - 34dvh - 20px); }
+  .drag-bottom { bottom: calc(34dvh + 22px); height: auto; }
+  .drag-speed { font-size: 2rem; }
+  .drag-gear-badge { width: 2.2rem; height: 2.2rem; font-size: 1.2rem; }
+  /* the names were on the VS screen and the tree labels say who is who: the strip gets the room */
+  .drag-names { display: none; }
+  .drag-race .drag-hud-tree { top: calc(50px + (100% - 34dvh - 70px) / 2); padding: 0.4rem 0.5rem; gap: 0.4rem; }
+  .drag-race .tree-col { gap: 0.25rem; }
+  .drag-race .bulb { width: 1.05rem; height: 1.05rem; }
+  .drag-race .bulb-stage { width: 0.9rem; height: 0.4rem; }
+  .drag-race .drag-intro { bottom: calc(34dvh + 24px); gap: 0.25rem 1.5rem; }
+  .drag-intro-side > :first-child { height: 3rem; width: 9rem; }
+  .drag-intro-side b { font-size: 1.2rem; }
+  .drag-intro-vs { font-size: 2rem; }
 }
 
 .drag-intro {
