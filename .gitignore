@@ -44,9 +44,4 @@ next-env.d.ts
 /.sound-cache/
 
 # local notes, not part of the app
-AGENTS.md
-CLAUDE.md
 *.pdf
-
-# exported chat sessions
-session-*.md
