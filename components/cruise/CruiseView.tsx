@@ -860,7 +860,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
           </div>
         </div>
         <p ref={gripRef} className="cruise-grip" aria-live="off">
-          <span>Tarmac · grip ×1.00</span>
+          <span>Tarmac grip ×1.00</span>
           <b />
           <span className="cruise-lights" aria-hidden>
             <i>ABS</i>
@@ -882,7 +882,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
           ["W / S", "Gas / brake"],
           ["A / D", "Steer"],
           ["B", "Back to road"],
-          ["E / Q", "Shift · Q from N = reverse"],
+          ["E / Q", "Shift, and Q from N for reverse"],
           ["C", "Camera"],
           ["T", "Autopilot"],
           ["H", "Hide HUD"],

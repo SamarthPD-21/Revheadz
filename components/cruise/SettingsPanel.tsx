@@ -140,7 +140,7 @@ export function SettingsPanel({ settings: s, update, fps, renderScale, accent, c
         <>
           <Row label="Resolution" hint={`drawing at ${Math.round(renderScale * 100)}%`} />
           <Segmented label="Resolution" options={SCALES} value={s.scale} onPick={(scale) => update({ scale })} />
-          <Row label="Frame rate" hint={`${fps.now} fps · screen ${fps.screen} Hz`} />
+          <Row label="Frame rate" hint={`${fps.now} fps on a ${fps.screen} Hz screen`} />
           <Segmented
             label="Frame rate"
             options={FRAME_RATES.map((f) => ({ ...f, title: f.id === "max" ? "As fast as your screen refreshes" : `Aim for ${f.label} frames a second` }))}

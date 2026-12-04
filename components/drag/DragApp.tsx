@@ -772,7 +772,7 @@ function CarBay({
       </div>
       <h3 className="bay-name">{cfg.name}</h3>
       <p className="bay-sub">
-        {cfg.ui.make} {cfg.ui.year ? `· ${cfg.ui.year}` : ""}
+        {[cfg.ui.year, cfg.ui.make].filter(Boolean).join(" ")}
         {ready && <span className="bay-ready">Ready</span>}
       </p>
       <dl className="bay-specs">
@@ -858,7 +858,7 @@ function HeadsUpLine({ me, opp, oppName }: { me: VehicleConfig; opp: VehicleConf
   const gap = Math.abs(dialIn(me) - dialIn(opp));
   return (
     <p className="text-sm text-zinc-400">
-      Heads-up · <b className="text-zinc-200">{c.name}</b> class
+      Heads-up in the <b className="text-zinc-200">{c.name}</b> class
       <br />
       Perfect runs within {Math.max(1, Math.round(gap))} ms of each other. First to the line beats {oppName}: reactions decide it.
     </p>
