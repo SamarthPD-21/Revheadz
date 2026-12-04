@@ -14,8 +14,8 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // the Draco decoder three.js ships, served as is
     "public/draco/**",
-    // git worktrees of this repo, which lint themselves
-    ".claude/**",
+    // hidden folders: local tooling and spare checkouts
+    ".*/**",
   ]),
 ]);
 
