@@ -1,7 +1,10 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { Group, Vector3 } from "three";
+import { mountWheel } from "../components/cruise/carModel";
 import { MODELS } from "../lib/cruise/models";
+import lampSurfaces from "../lib/cruise/lamp-surfaces.json";
 import { vehicles } from "../lib/vehicles";
 import { cardOf } from "../lib/vehicles/garage";
 
@@ -9,6 +12,25 @@ const root = join(__dirname, "..");
 const MAX_MODEL_BYTES = 2_621_440;
 
 describe("vehicle models and garage renders", () => {
+  it("steers the hub and brake together while only the tyre and rim spin", () => {
+    const root = new Group();
+    const rotor = new Group();
+    rotor.position.set(3, 0.36, 0.8);
+    const tread = new Group();
+    tread.position.set(0, 0.36, 0);
+    rotor.add(tread);
+    const { node, restY } = mountWheel(root, rotor, 0.36, true);
+    const brake = new Group();
+    brake.position.set(0.2, 0, 0);
+    node.add(brake);
+    const brakeOrigin = brake.getWorldPosition(new Vector3());
+    rotor.rotation.z = -Math.PI / 2;
+    expect(brake.getWorldPosition(new Vector3())).toEqual(brakeOrigin);
+    expect(tread.getWorldPosition(new Vector3()).x).toBeCloseTo(3.36);
+    node.rotation.y = -Math.PI / 4;
+    expect(brake.getWorldPosition(new Vector3()).z).toBeGreaterThan(brakeOrigin.z);
+    expect(restY).toBeCloseTo(0.36);
+  });
   it("every vehicle has a registered model and a garage render", () => {
     for (const v of vehicles) {
       expect(MODELS[v.id], v.id).toBeDefined();
@@ -27,6 +49,32 @@ describe("vehicle models and garage renders", () => {
       const head = model.subarray(0, 4).toString("latin1");
       expect(head, file).toBe("glTF");
       expect(model.length, file).toBeLessThanOrEqual(MAX_MODEL_BYTES);
+    }
+  });
+
+  it("every GLB has independent axles and working lamp geometry or fitted lens surfaces", () => {
+    const fitted: Partial<Record<string, { head?: number[][]; tail?: number[][] }>> = lampSurfaces;
+    for (const vehicle of vehicles) {
+      const id = vehicle.id;
+      const model = readFileSync(join(root, "public/vehicles", id, MODELS[id].file));
+      const json = JSON.parse(model.toString("utf8", 20, 20 + model.readUInt32LE(12))) as {
+        nodes: { name?: string }[];
+        materials: { name?: string }[];
+      };
+      const wheels = json.nodes.filter(({ name }) => /^wheel_(fl|fr|rl|rr)$/i.test(name ?? ""));
+      expect(wheels, id).toHaveLength(vehicle.type === "bike" ? 2 : 4);
+      expect(wheels.some(({ name }) => /^wheel_f/i.test(name ?? "")), id).toBe(true);
+      expect(wheels.some(({ name }) => /^wheel_r/i.test(name ?? "")), id).toBe(true);
+      for (const kind of ["head", "tail"] as const) {
+        const authored = json.materials.some(({ name }) => name?.toLowerCase().startsWith(kind));
+        const patches = fitted[id]?.[kind] ?? [];
+        for (const patch of patches) {
+          expect(patch.length, id).toBe(75);
+          expect(patch.every(Number.isFinite), id).toBe(true);
+        }
+        const hasLamp = kind === "tail" || vehicle.ui.silhouette !== "formula";
+        expect(authored || patches.length > 0, `${id} ${kind}`).toBe(hasLamp);
+      }
     }
   });
 

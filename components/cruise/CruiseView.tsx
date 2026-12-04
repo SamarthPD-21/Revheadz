@@ -509,7 +509,11 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       }
       const keys = steerKeys.current;
       const steer = clampUnit((STEER_RIGHT.some((k) => keys.has(k)) ? 1 : 0) - (STEER_LEFT.some((k) => keys.has(k)) ? 1 : 0) + touchSteer.current + tiltSteerRef.current);
-      scene.frame(dt, { speedKmh: sim.state.speedKmh, reverse: sim.state.gear === -1, throttle: sim.input.throttle, brake: sim.input.brake, wheelspin: sim.state.wheelspin ?? 0, locked: Boolean(sim.state.locked), steer, ignition: running }, { hour: hourRef.current, weather: s.weather, camera: s.camera });
+      scene.frame(dt, {
+        speedKmh: sim.state.speedKmh, reverse: sim.state.gear === -1,
+        throttle: sim.input.throttle, brake: sim.input.brake, wheelspin: sim.state.wheelspin ?? 0,
+        locked: Boolean(sim.state.locked), handbrake: sim.input.handbrake, steer, ignition: running,
+      }, { hour: hourRef.current, weather: s.weather, camera: s.camera });
       // heading back down the road, or up to where it's closed: tell them to turn round
       const warnEl = warnRef.current;
       if (warnEl && warnEl.dataset.kind !== (scene.warning ?? "")) {

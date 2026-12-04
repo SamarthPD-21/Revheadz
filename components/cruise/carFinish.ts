@@ -31,8 +31,11 @@ function lacquered(m: THREE.MeshStandardMaterial): THREE.MeshPhysicalMaterial {
   THREE.MeshStandardMaterial.prototype.copy.call(coat, m);
   // the standard copy leaves only STANDARD defined; the clear coat needs PHYSICAL too
   (coat as unknown as { defines: Record<string, string> }).defines = { STANDARD: "", PHYSICAL: "" };
-  coat.clearcoat = 1;
-  coat.clearcoatRoughness = 0.05;
+  // A baked atlas covers the glass and plastics as well as paint. Keep the
+  // reflections broad enough that they do not wash out the texture under them.
+  const bakedShell = Boolean(m.map) && !PAINT.test(m.name);
+  coat.clearcoat = bakedShell ? 0.38 : 1;
+  coat.clearcoatRoughness = bakedShell ? 0.24 : 0.05;
   coat.roughness = Math.min(coat.roughness, 0.45);
   return coat;
 }
