@@ -7,6 +7,8 @@ import * as THREE from "three";
 export class Puffs {
   readonly points: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private readonly n: number;
+  /** Every puff has died and the buffers already hold them faded out: nothing to upload. */
+  private idle = false;
   private readonly pos: Float32Array;
   private readonly vel: Float32Array;
   private readonly col: Float32Array;
@@ -90,11 +92,13 @@ export class Puffs {
   /** Moves every puff on (slowing in the air), grows it and fades it out. */
   update(dt: number, light: number, viewportHeight: number, fovDeg: number): void {
     const drag = Math.exp(-2.2 * dt);
+    let active = false;
     for (let i = 0; i < this.n; i++) {
       if (this.age[i] >= this.life[i]) {
         this.alpha[i] = 0;
         continue;
       }
+      active = true;
       this.age[i] += dt;
       const t = Math.min(1, this.age[i] / this.life[i]);
       for (let k = 0; k < 3; k++) {
@@ -105,6 +109,9 @@ export class Puffs {
       this.size[i] *= 1 + 0.9 * dt;
       this.alpha[i] = this.start[i] * (1 - t) * Math.min(1, t * 8);
     }
+    // (the points stay drawn, so their shader is ready before the first puff)
+    if (!active && this.idle) return;
+    this.idle = !active;
     const g = this.points.geometry;
     for (const name of ["position", "aSize", "aAlpha"]) g.getAttribute(name).needsUpdate = true;
     g.getAttribute("aColor").needsUpdate = true;

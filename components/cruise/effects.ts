@@ -11,6 +11,7 @@ export class SkidMarks {
   private readonly pos: Float32Array;
   private readonly col: Float32Array;
   private next = 0;
+  private filled = 0;
   /** Where each tyre's ribbon last reached, and how dark it was there (null: not laying one). */
   private readonly last = new Map<number, { l: THREE.Vector3; r: THREE.Vector3; a: number } | null>();
 
@@ -24,6 +25,7 @@ export class SkidMarks {
     const idx = new Uint32Array(segments * 6);
     for (let i = 0; i < segments; i++) idx.set([i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3], i * 6);
     g.setIndex(new THREE.BufferAttribute(idx, 1));
+    g.setDrawRange(0, 0);
     this.mesh = new THREE.Mesh(
       g,
       new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }),
@@ -62,6 +64,8 @@ export class SkidMarks {
     const alphas = [prev.a, prev.a, a, a];
     alphas.forEach((al, k) => this.col.set([ground.r, ground.g, ground.b, al], (i * 4 + k) * 4));
     const g = this.mesh.geometry;
+    this.filled = Math.min(this.max, this.filled + 1);
+    g.setDrawRange(0, this.filled * 6);
     g.attributes.position.needsUpdate = true;
     g.attributes.color.needsUpdate = true;
     this.last.set(tyre, { l, r, a });
