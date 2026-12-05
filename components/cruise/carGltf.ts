@@ -46,6 +46,7 @@ function gltfLoader(): GLTFLoader {
     const draco = new DRACOLoader();
     draco.setDecoderPath("/draco/");
     loader.setDRACOLoader(draco);
+    draco.preload();
     // meshopt needs nothing hosted: the recommended compression
     loader.setMeshoptDecoder(MeshoptDecoder);
   }
