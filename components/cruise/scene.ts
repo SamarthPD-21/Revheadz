@@ -3,6 +3,7 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+import { easeHour, hourArc } from "../../lib/cruise/hourTransition";
 import { mulberry32 } from "../../lib/cruise/noise";
 import { GroundProbe, type Footing } from "../../lib/cruise/ground";
 import { UNDERSTEER, brakeLimit, chassisOf, stepHandling, steerLock, tractionLimit, type Aids, type Chassis, type Motion } from "../../lib/cruise/handling";
@@ -172,7 +173,12 @@ export class CruiseScene {
   private orbit = { yaw: 0, pitch: 0, at: -10 };
   private cine: { pos: THREE.Vector3; s: number; fov: number } | null = null;
   private readonly rand = mulberry32(77);
-  private lastLook = "";
+  private lastHour = NaN;
+  private lastWeather: Weather | null = null;
+  private shownHour = 12.5;
+  private requestedHour = NaN;
+  private hourFrom = 12.5;
+  private hourAt = 0;
   private readonly camLook = new THREE.Vector3();
   private readonly lastCarPos = new THREE.Vector3();
   private quality = 1;
@@ -264,6 +270,11 @@ export class CruiseScene {
     return left;
   }
 
+  /** Prepare reflections before the shader warm-up can time out. */
+  async prepareLighting(): Promise<void> {
+    await this.atmo.warmEnvironments(this.shownHour, this.lastWeather ?? "clear", this.scene);
+  }
+
   /**
    * Compiles every shader the first frame needs without blocking (where the browser can), so
    * driving off doesn't start with a frozen second while the GPU programs are linked.
@@ -274,8 +285,8 @@ export class CruiseScene {
       if (!draw) return;
       // without parallel compiling the programs only link when first drawn: draw once now, while
       // the loading screen still covers it, rather than on the first frame you can drive
-      if (this.bloomOn) this.composer.render(0);
-      else this.renderer.render(this.scene, this.camera);
+      this.atmo.warmFlare(this.scene, this.camera);
+      this.composer.render(0);
     } catch {
       /* the first frame compiles them instead */
     }
@@ -417,7 +428,7 @@ export class CruiseScene {
     this.bloomAllowed = g.bloom;
     this.fovBase = g.fov;
     // the light is worked out again next frame (shadows and glow go with it)
-    this.lastLook = "";
+    this.lastHour = NaN;
   }
 
   /** The share of full resolution being drawn right now. */
@@ -997,9 +1008,8 @@ export class CruiseScene {
     for (let i = 0; i < this.beams.length; i++) {
       const beam = this.beams[i];
       const lamp = this.beamOrigins[i];
-      beam.visible = Boolean(lamp) && on > 0.02;
-      if (!beam.visible) continue;
-      beam.intensity = on * 380 / this.beamOrigins.length;
+      beam.intensity = lamp ? on * 380 / this.beamOrigins.length : 0;
+      if (!lamp) continue;
       beam.position.copy(this.car.body.localToWorld(tmpV.set(lamp.x + 0.03, lamp.y, lamp.z)));
       beam.target.position.copy(this.car.body.localToWorld(tmpV.set(lamp.x + 45, lamp.y - 1.6, lamp.z)));
       beam.target.updateMatrixWorld();
@@ -1007,14 +1017,31 @@ export class CruiseScene {
   }
 
   private applyLook(look: Look, force: boolean) {
-    const key = `${look.hour.toFixed(3)}|${look.weather}`;
-    if (!force && key === this.lastLook) return;
-    this.lastLook = key;
-    this.atmo.set(look.hour, look.weather, this.scene);
+    const now = performance.now() / 1000;
+    if (force || !Number.isFinite(this.requestedHour)) {
+      this.shownHour = this.requestedHour = this.hourFrom = look.hour;
+      this.hourAt = now - 2;
+    } else if (look.hour !== this.requestedHour) {
+      const tiny = Math.abs(hourArc(this.requestedHour, look.hour)) < 0.02;
+      if (!tiny) {
+        this.hourFrom = this.shownHour;
+        this.hourAt = now;
+      } else if (now - this.hourAt >= 2) {
+        this.hourFrom = look.hour;
+        this.hourAt = now - 2;
+      }
+      this.requestedHour = look.hour;
+    }
+    this.shownHour = easeHour(this.hourFrom, this.requestedHour, now - this.hourAt);
+    if (!force && this.shownHour === this.lastHour && look.weather === this.lastWeather) return;
+    this.lastHour = this.shownHour;
+    this.lastWeather = look.weather;
+    this.atmo.set(this.shownHour, look.weather, this.scene);
     const L = this.atmo.light;
     this.world.setLight(L.wet, L.night);
-    this.bloom.strength = 0.2 + L.night * 0.22;
-    this.bloomOn = this.bloomAllowed && (L.night > 0.15 || L.wet > 0);
+    const glow = THREE.MathUtils.smoothstep(L.night, 0, 0.3);
+    this.bloom.strength = (0.2 + L.night * 0.22) * Math.max(glow, L.wet);
+    this.bloomOn = this.bloomAllowed && this.bloom.strength > 0;
   }
 
   private placeCamera(dt: number, mode: CameraMode, v: number, snap: boolean) {

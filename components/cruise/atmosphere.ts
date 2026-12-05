@@ -5,7 +5,6 @@ import { mulberry32, smoothstep } from "../../lib/cruise/noise";
 
 export type Weather = "clear" | "haze" | "fog" | "rain";
 
-const lerpC = (a: THREE.Color, b: THREE.Color, t: number) => a.clone().lerp(b, Math.min(1, Math.max(0, t)));
 /** A colour picked as sRGB (three.js works in linear light). */
 const srgb = (r: number, g: number, b: number) => new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace);
 
@@ -13,6 +12,19 @@ const NIGHT_FOG = srgb(0.018, 0.028, 0.06);
 const DUSK_FOG = srgb(0.78, 0.5, 0.38);
 const DAY_FOG = srgb(0.66, 0.76, 0.88);
 const GREY = srgb(0.52, 0.55, 0.6);
+
+const SKY_DAY = srgb(0.62, 0.76, 1);
+const SKY_NIGHT = srgb(0.13, 0.18, 0.36);
+const SKY_GOLD = srgb(1, 0.7, 0.5);
+const CLOUD_NIGHT = srgb(0.05, 0.06, 0.1);
+const HORIZON = new THREE.Color(0.05, 0.07, 0.14);
+const GROUND_NIGHT = srgb(0.012, 0.016, 0.02);
+const GROUND_DAY = srgb(0.2, 0.24, 0.17);
+const ENV_NIGHT = new THREE.Color(0.01, 0.015, 0.035);
+const WEATHER = { clear: 0, haze: 1, fog: 2, rain: 3 };
+const DENSITY = { clear: 0.00028, haze: 0.0007, fog: 0.0045, rain: 0.0022 };
+const COVERAGE = { clear: 0.44, haze: 0.55, fog: 0.72, rain: 0.97 };
+const ENV_UNIFORMS = ["sunPosition", "turbidity", "rayleigh", "mieCoefficient", "mieDirectionalG"];
 
 /** What the time of day and weather do to the light, worked out once per change. */
 export interface Light {
@@ -50,8 +62,12 @@ export class Atmosphere {
     new THREE.SphereGeometry(400, 32, 8, 0, Math.PI * 2, Math.PI / 2 + 0.01, Math.PI / 2),
     new THREE.MeshBasicMaterial({ side: THREE.BackSide }),
   );
-  private envTarget: THREE.WebGLRenderTarget | null = null;
-  private envKey = "";
+  private readonly environments = new Map<number, THREE.WebGLRenderTarget>();
+  private envKey = NaN;
+  private disposed = false;
+  private readonly flarePosition = new THREE.Vector3();
+  private readonly flareAim = new THREE.Vector3();
+  private readonly greyFog = new THREE.Color();
   /** The sun's shadows: none, ordinary, or a finer map. */
   shadows: "off" | "on" | "high" = "on";
   readonly light: Light = { elevation: 30, night: 0, fog: DAY_FOG.clone(), wet: 0 };
@@ -234,7 +250,7 @@ export class Atmosphere {
     this.envScene.add(this.envGround);
   }
 
-  /** Sets the hour and weather; returns true when the scene's reflections were refreshed. */
+  /** Sets the hour, weather and reflections. */
   set(hour: number, weather: Weather, scene: THREE.Scene): void {
     // the sun: up at 6:00, highest at 12:45, down at 19:30; under the horizon all night
     const dayFrac = (hour - 6) / 13.5;
@@ -260,7 +276,9 @@ export class Atmosphere {
     this.sun.position.copy(this.sunDir).multiplyScalar(60);
     this.sun.color.setRGB(1, 0.6 + 0.38 * smoothstep(2, 25, elevation), 0.38 + 0.56 * smoothstep(2, 30, elevation), THREE.SRGBColorSpace);
     this.sun.intensity = 3.4 * day * (1 - cloudy * 0.7);
-    this.sun.castShadow = this.shadows !== "off" && day > 0.05 && cloudy < 0.9;
+    this.sun.castShadow = this.shadows !== "off";
+    // (the shadow pass stays compiled; with the sun down its map just stops being redrawn)
+    this.sun.shadow.autoUpdate = this.sun.castShadow && day > 0;
     // the sun's flare, when it's up and the sky's clear enough to see it
     this.flare ??= this.makeFlare();
     if (!this.flare.parent) this.group.add(this.flare);
@@ -270,19 +288,17 @@ export class Atmosphere {
     // (a moonlit night: enough cool light to read the hills and the road edge by)
     this.moon.intensity = 0.5 * night;
 
-    const skyDay = srgb(0.62, 0.76, 1);
-    const skyNight = srgb(0.13, 0.18, 0.36);
-    this.hemi.color.copy(lerpC(skyNight, skyDay, day)).lerp(srgb(1, 0.7, 0.5), golden * 0.4);
+    this.hemi.color.copy(SKY_NIGHT).lerp(SKY_DAY, day).lerp(SKY_GOLD, golden * 0.4);
     this.hemi.groundColor.setRGB(0.22 * day + 0.03, 0.18 * day + 0.03, 0.12 * day + 0.04, THREE.SRGBColorSpace);
     // the sky stays bright a while after sunset (and before sunrise) and lights the land from above
     const twilight = smoothstep(-7, 0, elevation) * (1 - smoothstep(0, 8, elevation));
     this.hemi.intensity = (0.22 + 0.5 * day + golden * 0.6 + twilight * 0.5) * (1 + cloudy * 0.6);
 
     // fog follows the horizon: blue by day, amber at sunset, near black at night, grey in bad weather
-    let fog = lerpC(DUSK_FOG, DAY_FOG, smoothstep(2, 22, elevation));
-    fog = lerpC(fog, NIGHT_FOG, night);
-    fog = lerpC(fog, GREY.clone().multiplyScalar(0.12 + 0.88 * day), cloudy * 0.85);
-    const density = { clear: 0.00028, haze: 0.0007, fog: 0.0045, rain: 0.0022 }[weather];
+    const fog = this.light.fog.copy(DUSK_FOG).lerp(DAY_FOG, smoothstep(2, 22, elevation));
+    fog.lerp(NIGHT_FOG, night);
+    fog.lerp(this.greyFog.copy(GREY).multiplyScalar(0.12 + 0.88 * day), cloudy * 0.85);
+    const density = DENSITY[weather];
     // the same fog object, changed in place (a new one would make every material re-check its shader)
     if (scene.fog instanceof THREE.FogExp2) {
       scene.fog.color.copy(fog);
@@ -296,16 +312,16 @@ export class Atmosphere {
     hu.uThick.value = Math.min(1, 0.25 + cloudy * 0.9 + golden * 0.3);
 
     const cu = this.clouds.material.uniforms;
-    cu.uCoverage.value = { clear: 0.44, haze: 0.55, fog: 0.72, rain: 0.97 }[weather];
+    cu.uCoverage.value = COVERAGE[weather];
     cu.uSunDir.value.copy(this.sunDir);
     // lit gold and pink from underneath at the ends of the day (fading as the sun sinks well below),
     // grey-white at noon, a dim blue at night
-    (cu.uSunColor.value as THREE.Color).copy(this.sun.color).multiplyScalar((0.25 + 0.9 * day) * smoothstep(-6, -1, elevation)).lerp(srgb(0.05, 0.06, 0.1), night);
+    (cu.uSunColor.value as THREE.Color).copy(this.sun.color).multiplyScalar((0.25 + 0.9 * day) * smoothstep(-6, -1, elevation)).lerp(CLOUD_NIGHT, night);
     (cu.uSky.value as THREE.Color).copy(this.hemi.color).multiplyScalar(0.25 + 0.5 * day);
     cu.uDark.value = weather === "rain" ? 1 : weather === "fog" ? 0.4 : 0;
 
     this.night.material.uniforms.opacity.value = night * 0.97;
-    (this.night.material.uniforms.horizon.value as THREE.Color).copy(fog).lerp(new THREE.Color(0.05, 0.07, 0.14), 0.5);
+    (this.night.material.uniforms.horizon.value as THREE.Color).copy(fog).lerp(HORIZON, 0.5);
     this.stars.material.opacity = night * (1 - cloudy);
     this.moonDisc.material.opacity = night * (1 - cloudy * 0.8);
     this.moonDisc.position.copy(this.moon.position).normalize().multiplyScalar(3900);
@@ -316,27 +332,75 @@ export class Atmosphere {
     const lit = this.sun.intensity * Math.max(0, this.sunDir.y) + this.hemi.intensity;
     const adapted = Math.min(1.35, 0.62 * Math.sqrt(3.5 / Math.max(lit, 0.1)));
     this.renderer.toneMappingExposure = THREE.MathUtils.lerp(Math.max(0.62, adapted), 0.97, night);
-    Object.assign(this.light, { elevation, night, fog, wet: weather === "rain" ? 1 : 0 });
+    this.light.elevation = elevation;
+    this.light.night = night;
+    this.light.wet = weather === "rain" ? 1 : 0;
+    scene.environmentIntensity = 0.15 + 0.3 * day;
 
     // reflections: re-filter the sky when the light has moved on enough to notice
-    const key = `${Math.round(elevation * 0.5)}|${weather}`;
+    const key = Math.round(elevation / 5) + WEATHER[weather] * 32;
     if (key !== this.envKey) {
       this.envKey = key;
+      let next = this.environments.get(key);
+      if (next) {
+        this.environments.delete(key);
+        this.environments.set(key, next);
+        scene.environment = next.texture;
+        return;
+      }
       const envSky = this.envScene.children[0] as Sky;
       envSky.scale.setScalar(1000);
       const eu = envSky.material.uniforms;
-      for (const k of ["sunPosition", "turbidity", "rayleigh", "mieCoefficient", "mieDirectionalG"]) {
+      for (let i = 0; i < ENV_UNIFORMS.length; i++) {
+        const k = ENV_UNIFORMS[i];
         const v = u[k].value;
         if (v instanceof THREE.Vector3) eu[k].value.copy(v);
         else eu[k].value = v;
       }
-      this.envGround.material.color.copy(lerpC(srgb(0.012, 0.016, 0.02), srgb(0.2, 0.24, 0.17), day)).lerp(fog, 0.25);
-      this.envScene.background = night > 0.5 ? new THREE.Color(0.01, 0.015, 0.035) : null;
-      const next = this.pmrem.fromScene(this.envScene, 0, 1, 2000);
-      this.envTarget?.dispose();
-      this.envTarget = next;
+      this.envGround.material.color.copy(GROUND_NIGHT).lerp(GROUND_DAY, day).lerp(fog, 0.25);
+      this.envScene.background = night > 0.5 ? ENV_NIGHT : null;
+      next = this.pmrem.fromScene(this.envScene, 0, 1, 2000, { size: 128 });
+      this.environments.set(key, next);
+      // a full day fits; old weather maps leave first
+      if (this.environments.size > 20) {
+        const oldest = this.environments.keys().next().value!;
+        this.environments.get(oldest)!.dispose();
+        this.environments.delete(oldest);
+      }
       scene.environment = next.texture;
-      scene.environmentIntensity = 0.15 + 0.3 * day;
+    }
+  }
+
+  /** Filter the whole day behind the loading screen, one sky per frame. */
+  async warmEnvironments(hour: number, weather: Weather, scene: THREE.Scene): Promise<void> {
+    this.set(hour, weather, scene);
+    for (let elevation = -20; elevation <= 55; elevation += 5) {
+      if (this.disposed) return;
+      const sample = elevation < 0
+        ? 19.5 + Math.asin(-elevation / 20) / Math.PI * 10.5
+        : 6 + Math.asin(elevation / 55) / Math.PI * 13.5;
+      this.set(sample % 24, weather, scene);
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    }
+    if (!this.disposed) this.set(hour, weather, scene);
+  }
+
+  /** The flare draws its own shaders, so render it once while loading. */
+  warmFlare(scene: THREE.Scene, camera: THREE.Camera): void {
+    const flare = this.flare!;
+    const visible = flare.visible;
+    const shadowUpdate = this.sun.shadow.autoUpdate;
+    this.sun.shadow.autoUpdate = this.sun.castShadow;
+    this.flarePosition.copy(flare.position);
+    camera.getWorldDirection(this.flareAim);
+    flare.position.copy(this.flareAim).multiplyScalar(4000).add(camera.position).sub(this.group.position);
+    flare.visible = true;
+    try {
+      this.renderer.render(scene, camera);
+    } finally {
+      flare.position.copy(this.flarePosition);
+      flare.visible = visible;
+      this.sun.shadow.autoUpdate = shadowUpdate;
     }
   }
 
@@ -405,9 +469,11 @@ export class Atmosphere {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.flare?.dispose();
     this.flareTextures.forEach((t) => t.dispose());
-    this.envTarget?.dispose();
+    this.environments.forEach((target) => target.dispose());
+    this.environments.clear();
     this.pmrem.dispose();
     this.envGround.geometry.dispose();
     this.envGround.material.dispose();
