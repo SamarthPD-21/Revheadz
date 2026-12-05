@@ -10,7 +10,7 @@ import type { GarageVehicle } from "./GarageGrid";
 const SWEEP = 240;
 const START = -120;
 
-type HeroCar = GarageVehicle & { card: string; preview: NonNullable<GarageVehicle["preview"]> };
+type HeroCar = GarageVehicle & { card: string; preview: NonNullable<GarageVehicle["preview"]>; driveHref: string };
 
 /**
  * The front page's opening: one car, big, with a rev counter under it. "Rev it" plays the car's
@@ -118,7 +118,7 @@ export function HeroRev({ cars }: { cars: HeroCar[] }) {
           <button type="button" className="hero-rev-btn" onClick={rev} aria-pressed={state !== "idle"}>
             {state === "loading" ? "Starting…" : state === "revving" ? "Stop" : "Rev it"}
           </button>
-          <Link href={`/drive/${car.id}`} className="hero-drive" onClick={() => trackEvent("vehicle_picked", { vehicle: car.id, via: "hero" })}>
+          <Link href={car.driveHref} className="hero-drive" onClick={() => trackEvent("vehicle_picked", { vehicle: car.id, via: "hero" })}>
             Drive it
           </Link>
         </div>

@@ -4,6 +4,7 @@ import { HeroRev } from "../components/HeroRev";
 import { Parade } from "../components/Parade";
 import { Silhouette } from "../components/Silhouette";
 import { CLASSES } from "../lib/drag/classes";
+import { getVehicle } from "../lib/vehicles";
 import { garageList } from "../lib/vehicles/garage";
 
 const FEEDBACK_URL = process.env.NEXT_PUBLIC_FEEDBACK_URL;
@@ -18,7 +19,8 @@ export default function Home() {
   const list = garageList();
   const recorded = list.filter((v) => v.recorded).length;
   const showcase = SHOWCASE.map((id) => list.find((v) => v.id === id)).filter((v) => v !== undefined);
-  const hero = HERO.map((id) => list.find((v) => v.id === id)).flatMap((v) => (v?.card && v.preview ? [{ ...v, card: v.card, preview: v.preview }] : []));
+  const hero = HERO.map((id) => list.find((v) => v.id === id)).flatMap((v) => (v?.card && v.preview ? [{ ...v, card: v.card, preview: v.preview }] : []))
+    .map((v) => ({ ...v, driveHref: `/${getVehicle(v.id) ? "cruise" : "drive"}/${v.id}` }));
 
   return (
     <div className="relative overflow-hidden">
