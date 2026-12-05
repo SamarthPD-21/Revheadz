@@ -280,15 +280,23 @@ export class CruiseScene {
    * driving off doesn't start with a frozen second while the GPU programs are linked.
    */
   async precompile(draw = true): Promise<void> {
+    // the headlight beams are only in the scene after dark (two spotlights cost every pixel by
+    // day), so build the shaders both with and without them: switching is then just a lookup
+    const shown = this.beams.map((b) => b.visible);
     try {
-      await this.renderer.compileAsync(this.scene, this.camera);
-      if (!draw) return;
-      // without parallel compiling the programs only link when first drawn: draw once now, while
-      // the loading screen still covers it, rather than on the first frame you can drive
-      this.atmo.warmFlare(this.scene, this.camera);
-      this.composer.render(0);
+      for (const on of [true, false]) {
+        for (const beam of this.beams) beam.visible = on;
+        await this.renderer.compileAsync(this.scene, this.camera);
+        if (!draw) continue;
+        // without parallel compiling the programs only link when first drawn: draw once now, while
+        // the loading screen still covers it, rather than on the first frame you can drive
+        this.atmo.warmFlare(this.scene, this.camera);
+        this.composer.render(0);
+      }
     } catch {
       /* the first frame compiles them instead */
+    } finally {
+      this.beams.forEach((b, i) => (b.visible = shown[i]));
     }
   }
 
@@ -1008,8 +1016,9 @@ export class CruiseScene {
     for (let i = 0; i < this.beams.length; i++) {
       const beam = this.beams[i];
       const lamp = this.beamOrigins[i];
-      beam.intensity = lamp ? on * 380 / this.beamOrigins.length : 0;
-      if (!lamp) continue;
+      beam.visible = Boolean(lamp) && on > 0.02;
+      if (!beam.visible) continue;
+      beam.intensity = on * 380 / this.beamOrigins.length;
       beam.position.copy(this.car.body.localToWorld(tmpV.set(lamp.x + 0.03, lamp.y, lamp.z)));
       beam.target.position.copy(this.car.body.localToWorld(tmpV.set(lamp.x + 45, lamp.y - 1.6, lamp.z)));
       beam.target.updateMatrixWorld();
