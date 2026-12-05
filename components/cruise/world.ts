@@ -68,6 +68,8 @@ export interface TileData {
 }
 
 interface Tile {
+  ix: number;
+  iz: number;
   mesh: THREE.Mesh;
   /** Per kind: x, y, z, yaw, scale, r, g, b for each plant or rock. */
   plants: Record<TreeKind, number[]>;
@@ -653,13 +655,14 @@ export class World {
     this.updateRoad(carS);
     const tx = Math.floor(camX / TILE);
     const tz = Math.floor(camZ / TILE);
-    this.camTile = { x: tx, z: tz };
+    this.camTile.x = tx;
+    this.camTile.z = tz;
     this.water.position.x = Math.round(camX / 100) * 100;
     this.water.position.z = Math.round(camZ / 100) * 100;
 
     // drop tiles that have fallen behind
     for (const [key, tile] of this.tiles) {
-      const [ix, iz] = key.split(",").map(Number);
+      const { ix, iz } = tile;
       if (Math.hypot(ix - tx, iz - tz) > this.range.ring + 1.2 || this.tileClosed(ix, iz)) {
         this.group.remove(tile.mesh);
         tile.mesh.geometry.dispose();
@@ -708,7 +711,7 @@ export class World {
     if (!p) return false;
     const x0 = ix * TILE;
     const z0 = iz * TILE;
-    for (const [x, z] of [[x0, z0], [x0 + TILE, z0], [x0, z0 + TILE], [x0 + TILE, z0 + TILE]]) if (!p.isBehind(x, z, NaN, 60)) return false;
+    if (!p.isBehind(x0, z0, NaN, 60) || !p.isBehind(x0 + TILE, z0, NaN, 60) || !p.isBehind(x0, z0 + TILE, NaN, 60) || !p.isBehind(x0 + TILE, z0 + TILE, NaN, 60)) return false;
     const near = this.land.road.samplesNear(x0 - REACH, z0 - REACH, x0 + TILE + REACH, z0 + TILE + REACH, 4);
     return !near.some((i) => i * STEP >= p.boundary - 60);
   }
@@ -722,7 +725,7 @@ export class World {
     const road = this.land.road;
     let stale = false;
     for (const [key, tile] of this.tiles) {
-      const [ix, iz] = key.split(",").map(Number);
+      const { ix, iz } = tile;
       // the new road reshapes the ground as far out as it calms the mountains, not just its banks
       if (!this.roadNear(ix, iz, from)) continue;
       this.group.remove(tile.mesh);
@@ -899,7 +902,7 @@ export class World {
         plants.grass.push(x, y - 0.02, z, rand() * Math.PI * 2, sc, toSrgb(r) * 1.15, toSrgb(g) * 1.2, toSrgb(b) * 1.05);
       }
     }
-    this.tiles.set(key, { mesh, plants });
+    this.tiles.set(key, { ix, iz, mesh, plants });
     if (!saved) {
       this.fresh.push({
         key,
@@ -925,8 +928,8 @@ export class World {
       const mats = mesh.instanceMatrix.array as Float32Array;
       const cols = mesh.instanceColor!.array as Float32Array;
       let n = 0;
-      for (const [key, tile] of this.tiles) {
-        const [ix, iz] = key.split(",").map(Number);
+      for (const tile of this.tiles.values()) {
+        const { ix, iz } = tile;
         const ring = Math.hypot(ix - this.camTile.x, iz - this.camTile.z);
         if (ring > (kind === "grass" ? this.range.grass : this.range.trees + 0.5)) continue;
         tile.ready ??= readyPlants(tile.plants);

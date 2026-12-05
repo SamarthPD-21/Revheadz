@@ -180,6 +180,9 @@ export class CruiseScene {
   private hourFrom = 12.5;
   private hourAt = 0;
   private readonly camLook = new THREE.Vector3();
+  private readonly cameraForward = new THREE.Vector3();
+  private readonly cameraTarget = new THREE.Vector3();
+  private readonly cameraPosition = new THREE.Vector3();
   private readonly lastCarPos = new THREE.Vector3();
   private quality = 1;
   private qualityAt = 0;
@@ -1066,7 +1069,7 @@ export class CruiseScene {
     car.updateMatrixWorld();
     if (mode !== "chase" && mode !== "far") this.lastCarPos.copy(car.position);
     if (snap) this.lastCarPos.copy(car.position);
-    const fwd = tmpV.set(1, 0, 0).transformDirection(car.matrixWorld).clone();
+    const fwd = this.cameraForward.set(1, 0, 0).transformDirection(car.matrixWorld);
     fwd.y = 0;
     fwd.normalize();
     const carPos = car.position;
@@ -1074,10 +1077,10 @@ export class CruiseScene {
 
     if (mode === "hood") {
       // high and forward enough that the bonnet is a strip at the bottom, not half the picture
-      const eye = this.car.root.localToWorld(new THREE.Vector3(this.car.length * (this.car.width < 1 ? 0.45 : 0.66), this.car.width < 1 ? 1.45 : 1.3, 0));
+      const eye = this.car.root.localToWorld(this.cameraPosition.set(this.car.length * (this.car.width < 1 ? 0.45 : 0.66), this.car.width < 1 ? 1.45 : 1.3, 0));
       cam.position.copy(eye);
       cam.up.set(0, 1, 0);
-      const ahead = this.car.root.localToWorld(new THREE.Vector3(this.car.length + 30, 0.95, 0));
+      const ahead = this.car.root.localToWorld(this.cameraTarget.set(this.car.length + 30, 0.95, 0));
       this.camLook.copy(ahead);
       cam.lookAt(this.camLook);
       cam.fov = damp(cam.fov, this.fovBase + 10 + v * 0.06, 3, dt || 1);
@@ -1087,7 +1090,7 @@ export class CruiseScene {
 
     if (mode === "cinematic") {
       // a camera by the road ahead; the car drives up to it and past, then the next one is set up
-      const passed = this.cine && (this.offRoad ? fwd.dot(carPos.clone().sub(this.cine.pos)) > 28 || carPos.distanceTo(this.cine.pos) > 320 : this.s > this.cine.s + 28);
+      const passed = this.cine && (this.offRoad ? fwd.dot(this.cameraTarget.copy(carPos).sub(this.cine.pos)) > 28 || carPos.distanceTo(this.cine.pos) > 320 : this.s > this.cine.s + 28);
       if (!this.cine || passed) {
         const ahead = 70 + this.rand() * 60;
         const side = this.rand() < 0.5 ? -1 : 1;
@@ -1114,7 +1117,7 @@ export class CruiseScene {
         snap = true;
       }
       cam.position.copy(this.cine.pos);
-      const target = carPos.clone().add(new THREE.Vector3(0, tall * 0.7, 0));
+      const target = this.cameraTarget.copy(carPos).add(tmpV.set(0, tall * 0.7, 0));
       if (snap) this.camLook.copy(target);
       else this.camLook.lerp(target, 1 - Math.exp(-dt * 8));
       cam.lookAt(this.camLook);
@@ -1149,7 +1152,7 @@ export class CruiseScene {
     const yaw = this.camYaw + Math.PI + this.orbit.yaw;
     const pitch = Math.atan2(up, back) + this.orbit.pitch;
     const r = Math.hypot(up, back);
-    const want = new THREE.Vector3(
+    const want = this.cameraPosition.set(
       carPos.x + Math.cos(yaw) * Math.cos(pitch) * r,
       carPos.y + Math.sin(pitch) * r,
       carPos.z + Math.sin(yaw) * Math.cos(pitch) * r,
@@ -1167,7 +1170,7 @@ export class CruiseScene {
     // swung round the car, it looks at the car itself, not down the road behind or beside it
     const orbiting = Math.min(1, Math.abs(this.orbit.yaw) / 0.5 + Math.abs(this.orbit.pitch) / 0.5);
     const ahead = (mode === "drone" ? 6 : (mode === "far" ? 9 : 7) + Math.min(v, 50) * 0.08) * (1 - orbiting);
-    const look = carPos.clone().add(new THREE.Vector3(Math.cos(this.camYaw) * ahead, mode === "drone" ? 0 : tall * 1.05, Math.sin(this.camYaw) * ahead));
+    const look = this.cameraTarget.copy(carPos).add(tmpV.set(Math.cos(this.camYaw) * ahead, mode === "drone" ? 0 : tall * 1.05, Math.sin(this.camYaw) * ahead));
     if (snap) this.camLook.copy(look);
     else this.camLook.lerp(look, 1 - Math.exp(-dt * 14));
     this.lastCarPos.copy(carPos);
