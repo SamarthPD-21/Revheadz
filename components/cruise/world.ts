@@ -1132,8 +1132,6 @@ export class World {
       bg.setAttribute("position", new THREE.Float32BufferAttribute(beam, 3));
       bg.computeVertexNormals();
       const bm = new THREE.Mesh(bg, this.railMat);
-      bm.castShadow = true;
-      bm.receiveShadow = true;
       const back = new THREE.Mesh(bg, this.railBackMat);
       group.add(bm, back);
     }
