@@ -20,7 +20,8 @@ export function CruiseCard({ children }: { children: ReactNode }) {
     let visible = false;
     let wanted = false;
     const sync = () => {
-      const next = !reduced.matches && !document.hidden && (pointer.matches ? hovered || focused : visible);
+      const saveData = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData === true;
+      const next = !reduced.matches && !document.hidden && (pointer.matches ? hovered || focused : visible && !saveData);
       if (next === wanted) return;
       wanted = next;
       wantsPlayback.current = next;
@@ -35,7 +36,7 @@ export function CruiseCard({ children }: { children: ReactNode }) {
     };
     const enter = () => { hovered = true; sync(); };
     const leave = () => { hovered = false; sync(); };
-    const focus = () => { focused = true; sync(); };
+    const focus = () => { focused = link.matches(":focus-visible"); sync(); };
     const blur = (event: FocusEvent) => {
       if (!link.contains(event.relatedTarget as Node | null)) { focused = false; sync(); }
     };
