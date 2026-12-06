@@ -11,7 +11,7 @@ describe("cruise landscape", () => {
         const p = land.road.at(s);
         const [rx, rz] = rightOf(p.heading);
         for (const side of [-1, 1]) {
-          let previous = p.y - 0.5;
+          let previous = land.ground(p.x, p.z, 0, p.y).y;
           for (let d = 8; d <= 180; d += 2) {
             const g = land.ground(p.x + rx * d * side, p.z + rz * d * side, d, p.y);
             expect(Number.isFinite(g.y)).toBe(true);

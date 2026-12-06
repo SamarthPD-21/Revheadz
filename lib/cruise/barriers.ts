@@ -3,8 +3,8 @@ import { ROAD_HALF, roadHalfAt, rightOf, type RoadPoint } from "./road";
 import type { Landscape } from "./terrain";
 
 /** How far out from the centre line the guardrail stands, m (on the edge of the shoulder). */
-export const BARRIER_D = ROAD_HALF + 0.55;
-export const barrierAt = (s: number): number => roadHalfAt(s) + 0.55;
+export const BARRIER_D = ROAD_HALF + 2.3;
+export const barrierAt = (s: number): number => roadHalfAt(s) + 2.3;
 /** The road is planned in cells this long, m. */
 export const CELL = 10;
 

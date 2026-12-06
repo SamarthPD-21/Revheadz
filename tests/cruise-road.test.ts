@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { HIGHWAY_HALF, MIN_RADIUS, ROAD_HALF, STEP, highwayAt, roadHalfAt, WATER_Y } from "../lib/cruise/road";
-import { Landscape, RoadDistance } from "../lib/cruise/terrain";
+import { Landscape, RoadDistance, ROAD_MARGIN } from "../lib/cruise/terrain";
 
 describe("cruise road", () => {
   it("is the same road for the same seed, however it is laid out", () => {
@@ -113,14 +113,16 @@ describe("cruise road", () => {
     dist.prepare(p.x - 50, p.z - 50, p.x + 50, p.z + 50, 450);
     const [d, y] = dist.query(p.x, p.z);
     expect(d).toBeLessThan(1);
-    expect(land.ground(p.x, p.z, d, y).y).toBeCloseTo(p.y - 0.5, 1);
+    const bed = land.ground(p.x, p.z, d, y).y;
+    expect(bed).toBeLessThanOrEqual(p.y - ROAD_MARGIN);
+    expect(bed).toBeGreaterThan(p.y - 3);
     // on the verge, still just below the road
     const r: [number, number] = [-Math.sin(p.heading), Math.cos(p.heading)];
     const vx = p.x + r[0] * (ROAD_HALF + 0.5);
     const vz = p.z + r[1] * (ROAD_HALF + 0.5);
     const [dv, yv] = dist.query(vx, vz);
     expect(dv).toBeCloseTo(ROAD_HALF + 0.5, 0);
-    expect(land.ground(vx, vz, dv, yv).y).toBeCloseTo(p.y - 0.5, 1);
+    expect(land.ground(vx, vz, dv, yv).y).toBeCloseTo(bed, 1);
   });
 
   it("is quick enough to grow ground as you drive", () => {

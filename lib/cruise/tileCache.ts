@@ -6,6 +6,7 @@
  */
 
 import { ROAD_VERSION } from "./road";
+import { TERRAIN_VERSION } from "./terrain";
 
 const DB = "revheadz-cruise";
 const STORE = "tiles";
@@ -40,7 +41,7 @@ function open(): Promise<IDBDatabase | null> {
   return opening;
 }
 
-const rowKey = (seed: number, tile: string) => `${seed}:v${ROAD_VERSION}:p2:${tile}`;
+const rowKey = (seed: number, tile: string) => `${seed}:v${ROAD_VERSION}:p${TERRAIN_VERSION}:${tile}`;
 
 /** The saved tiles for a road among `tiles` ("ix,iz"), as a map; empty if none or no storage. */
 export async function loadTiles<T>(seed: number, tiles: string[]): Promise<Map<string, T>> {

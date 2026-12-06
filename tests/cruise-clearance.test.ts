@@ -1,0 +1,190 @@
+import * as THREE from "three";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { World, PLANT_RADIUS, RANGES, type TileData } from "../components/cruise/world";
+import { GroundProbe } from "../lib/cruise/ground";
+import { rightOf, sectionDrop, surfaceY } from "../lib/cruise/road";
+import { Landscape, ROAD_MARGIN, RoadDistance, TERRAIN_VERSION, WILD_M, roadsideClearance } from "../lib/cruise/terrain";
+
+function worldFor(land: Landscape) {
+  const gradient = { addColorStop() {} };
+  const context = new Proxy({}, { get: (_, key) => key === "createLinearGradient" || key === "createRadialGradient" ? () => gradient : () => {} });
+  vi.stubGlobal("document", { createElement: () => ({ getContext: () => context }) });
+  vi.spyOn(THREE.TextureLoader.prototype, "load").mockImplementation(() => new THREE.Texture());
+  return new World(land, 1);
+}
+
+type BuiltWorld = {
+  buildTile(ix: number, iz: number): void;
+  buildChunk(c: number): THREE.Group;
+  buildFar(ix: number, iz: number): void;
+  roadGrew(from: number): void;
+  tiles: Map<string, { mesh: THREE.Mesh; plants: Record<keyof typeof PLANT_RADIUS, number[]> }>;
+  far: THREE.Mesh;
+};
+
+const triangleHeight = (land: Landscape, dist: RoadDistance, x: number, z: number, spacing: number) => {
+  const ix = Math.floor(x / spacing), iz = Math.floor(z / spacing);
+  const u = x / spacing - ix, v = z / spacing - iz;
+  const h = (i: number, j: number) => {
+    const nx = (ix + i) * spacing, nz = (iz + j) * spacing;
+    const [d, y] = dist.query(nx, nz);
+    return land.ground(nx, nz, d, y, spacing).y;
+  };
+  return u + v <= 1 ? h(0, 0) * (1 - u - v) + h(1, 0) * u + h(0, 1) * v : h(1, 1) * (u + v - 1) + h(0, 1) * (1 - u) + h(1, 0) * (1 - v);
+};
+
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+describe("road clearance", () => {
+  it("keeps near and far terrain triangles beneath lanes and shoulders across seeds and districts", () => {
+    for (const seed of [1, 7, 21, 42, 97, 1337, 2026, 98765]) {
+      const land = new Landscape(seed);
+      land.road.ensure(55000);
+      const dist = new RoadDistance(land.road);
+      const probe = new GroundProbe(land);
+      for (let district = 0; district < 3; district++) {
+        for (const at of [143.7, 1500.3, 3333.3, 7200.7, 9000.3, 17700.9]) {
+          const p = land.road.at(district * 18000 + at);
+          const [rx, rz] = rightOf(p.heading);
+          dist.prepare(p.x - 80, p.z - 80, p.x + 80, p.z + 80, WILD_M);
+          for (const d of [-p.halfWidth! - 1.8, -p.halfWidth!, 0, p.halfWidth!, p.halfWidth! + 1.8]) {
+            const x = p.x + rx * d, z = p.z + rz * d;
+            const ceiling = surfaceY(p, d) + sectionDrop(d, p.halfWidth) - ROAD_MARGIN;
+            for (const spacing of [4, 50]) {
+              expect(triangleHeight(land, dist, x, z, spacing), `seed ${seed}, s ${district * 18000 + at}, d ${d}, spacing ${spacing}`).toBeLessThanOrEqual(ceiling);
+            }
+            expect(probe.groundY(x, z).y).toBeLessThanOrEqual(ceiling);
+          }
+        }
+      }
+    }
+  });
+
+  it("projects between road samples rather than measuring distance to their endpoints", () => {
+    const land = new Landscape(21);
+    const p = land.road.at(9000.99);
+    const dist = new RoadDistance(land.road);
+    dist.prepare(p.x - 10, p.z - 10, p.x + 10, p.z + 10, 40);
+    const [d, y] = dist.query(p.x, p.z);
+    expect(d).toBeLessThan(0.01);
+    expect(y).toBeCloseTo(p.y, 3);
+    expect(dist.lastS).toBeCloseTo(9000.99, 2);
+  });
+
+  it("keeps every plant footprint outside the shoulder, including distant tree cards", () => {
+    let count = 0;
+    for (const seed of [1, 21, 97]) {
+      const land = new Landscape(seed);
+      land.road.ensure(40000);
+      const world = worldFor(land);
+      const built = world as unknown as BuiltWorld;
+      const dist = new RoadDistance(land.road);
+      for (const s of [1500, 9000, 21000, 27000]) {
+        const p = land.road.at(s);
+        const ix = Math.floor(p.x / 160), iz = Math.floor(p.z / 160);
+        built.buildTile(ix, iz);
+        dist.prepare(ix * 160, iz * 160, (ix + 1) * 160, (iz + 1) * 160, WILD_M);
+        const tile = built.tiles.get(`${ix},${iz}`)!;
+        for (const kind of Object.keys(PLANT_RADIUS) as (keyof typeof PLANT_RADIUS)[]) {
+          const plants = tile.plants[kind];
+          for (let i = 0; i < plants.length; i += 8) {
+            const [d] = dist.query(plants[i], plants[i + 2]);
+            expect(d).toBeGreaterThanOrEqual(roadsideClearance(dist.halfWidth, PLANT_RADIUS[kind] * plants[i + 4]) - 0.001);
+            count++;
+          }
+        }
+      }
+      world.dispose();
+    }
+    expect(count).toBeGreaterThan(100);
+  });
+
+
+  it("keeps roadside fixtures outside the shoulder through curves and highways", () => {
+    const land = new Landscape(21);
+    land.road.ensure(30000);
+    const world = worldFor(land);
+    const built = world as unknown as BuiltWorld;
+    const dist = new RoadDistance(land.road);
+    const m = new THREE.Matrix4();
+    let count = 0;
+    for (const s of [1500, 3333, 7200, 9000, 18750, 27000]) {
+      const p = land.road.at(s);
+      dist.prepare(p.x - 200, p.z - 200, p.x + 200, p.z + 200, WILD_M);
+      const chunk = built.buildChunk(Math.floor(s / 100));
+      chunk.traverse((o) => {
+        if (!(o instanceof THREE.InstancedMesh)) return;
+        const vertices = o.geometry.getAttribute("position");
+        let radius = 0;
+        for (let i = 0; i < vertices.count; i++) radius = Math.max(radius, Math.hypot(vertices.getX(i), vertices.getZ(i)));
+        for (let i = 0; i < o.count; i++) {
+          o.getMatrixAt(i, m);
+          const [d] = dist.query(m.elements[12] + chunk.position.x, m.elements[14] + chunk.position.z);
+          expect(d).toBeGreaterThanOrEqual(roadsideClearance(dist.halfWidth, radius) - 0.02);
+          count++;
+        }
+      });
+    }
+    expect(count).toBeGreaterThan(40);
+    world.dispose();
+  });
+
+  it("keeps the drawn far mesh below the road at every range and on mobile", () => {
+    const land = new Landscape(42);
+    land.road.ensure(24000);
+    const world = worldFor(land);
+    const built = world as unknown as BuiltWorld;
+    const p = land.road.at(9000.3);
+    for (const [i, range] of [...Object.values(RANGES), RANGES.extreme].entries()) {
+      vi.stubGlobal("matchMedia", () => ({ matches: i === 4 }));
+      world.setRange(range);
+      built.buildFar(Math.floor(p.x / 160), Math.floor(p.z / 160));
+      const far = built.far;
+      const vertices = far.geometry.getAttribute("position");
+      const n = Math.round(Math.sqrt(vertices.count));
+      const fx = (p.x - far.position.x) / 50, fz = (p.z - far.position.z) / 50;
+      const x = Math.floor(fx), z = Math.floor(fz), u = fx - x, v = fz - z;
+      const h = (a: number, b: number) => vertices.getY((z + b) * n + x + a);
+      const y = u + v <= 1 ? h(0, 0) * (1 - u - v) + h(1, 0) * u + h(0, 1) * v : h(1, 1) * (u + v - 1) + h(0, 1) * (1 - u) + h(1, 0) * (1 - v);
+      expect(y).toBeLessThan(p.y - ROAD_MARGIN);
+      if (i === 4) expect(n).toBe(89);
+    }
+    world.dispose();
+  });
+
+  it("shares border heights between adjacent tiles and closes the LOD rim", () => {
+    const land = new Landscape(21);
+    land.road.ensure(5000);
+    const world = worldFor(land);
+    const built = world as unknown as BuiltWorld;
+    const p = land.road.at(3333);
+    const ix = Math.floor(p.x / 160), iz = Math.floor(p.z / 160);
+    built.buildTile(ix, iz);
+    built.buildTile(ix + 1, iz);
+    const a = built.tiles.get(`${ix},${iz}`)!.mesh.geometry.getAttribute("position");
+    const b = built.tiles.get(`${ix + 1},${iz}`)!.mesh.geometry.getAttribute("position");
+    for (let j = 0; j < 41; j++) expect(a.getY(j * 41 + 40)).toBe(b.getY(j * 41));
+    expect(a.count).toBe(41 * 41 + 160);
+    for (let i = 41 * 41; i < a.count; i++) expect(Number.isFinite(a.getY(i))).toBe(true);
+    world.dispose();
+  });
+
+  it("discards older tile layouts and queued placements when new road approaches", () => {
+    const land = new Landscape(21);
+    land.road.ensure(2000);
+    const world = worldFor(land);
+    const built = world as unknown as BuiltWorld;
+    const p = land.road.at(1500);
+    const ix = Math.floor(p.x / 160), iz = Math.floor(p.z / 160), key = `${ix},${iz}`;
+    built.buildTile(ix, iz);
+    const saved = world.takeFresh()[0].data;
+    world.prime(new Map([[key, { ...saved, version: TERRAIN_VERSION - 1, hs: new Float32Array(saved.hs.length).fill(10000) } satisfies TileData]]));
+    built.buildTile(ix, iz);
+    expect(world.takeFresh()[0].data.hs[0]).toBeLessThan(10000);
+    built.buildTile(ix, iz);
+    built.roadGrew(0);
+    expect(world.takeFresh()).toEqual([]);
+    expect(built.tiles.has(key)).toBe(false);
+    world.dispose();
+  });
+});

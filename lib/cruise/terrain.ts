@@ -1,10 +1,15 @@
 import { clamp, fbm, gradientNoise, lerp, smoothstep, type Noise2 } from "./noise";
-import { HIGHWAY_HALF, Road, WATER_Y } from "./road";
+import { HIGHWAY_HALF, Road, WATER_Y, STEP, roadHalfAt } from "./road";
 
 export type RGB = [number, number, number];
 
 /** Past this distance from the road the ground is left wild (mountains at full height), m. */
 export const WILD_M = 420;
+export const TERRAIN_VERSION = 3;
+export const ROAD_MARGIN = 0.3;
+export const SHOULDER_M = 1.8;
+
+export const roadsideClearance = (halfWidth: number, radius: number) => halfWidth + SHOULDER_M + ROAD_MARGIN + radius;
 
 // greens closer to real grass than to paint: a little grey and yellow in them
 const LUSH: RGB = [0.23, 0.35, 0.15];
@@ -75,14 +80,18 @@ export class Landscape {
   }
 
   /** The ground at a point, given its distance from the road and the road's height there. */
-  ground(x: number, z: number, roadDist: number, roadY: number): Ground {
+  ground(x: number, z: number, roadDist: number, roadY: number, spacing = 4): Ground {
     // the slopes start rising a stone's throw from the verge, so the road runs between them
     const wild = smoothstep(90, WILD_M, roadDist);
     const raw = this.hills(x, z) + this.ridge(x, z) * wild;
     // a flat verge just under the road (clear of its banking), then a bank up or down to the land
     const earthwork = Math.min(180, 55 + Math.abs(raw - roadY) * 5);
-    const blend = smoothstep(HIGHWAY_HALF + 1.2, HIGHWAY_HALF + earthwork, roadDist);
-    const y = lerp(roadY - 0.5, raw, blend);
+    // Every corner of a triangle crossing the shoulder must stay below its lowest edge.
+    const pad = Math.SQRT2 * spacing;
+    const cut = HIGHWAY_HALF + SHOULDER_M + pad;
+    const blend = smoothstep(cut, cut + earthwork, roadDist);
+    const floor = roadY - ROAD_MARGIN - 0.95 - 0.05 * (HIGHWAY_HALF + SHOULDER_M) - 0.08 * pad;
+    const y = lerp(floor, raw, blend);
 
     const dry = this.dryness(x, z);
     const tint = fbm(this.nTint, x / 90, z / 90, 2);
@@ -123,7 +132,7 @@ const scale = (a: RGB, k: number): RGB => [a[0] * k, a[1] * k, a[2] * k];
 
 /**
  * Distances from many points to the road, fast: the road samples near a patch are gathered
- * once, then each point checks every eighth one and refines around the closest.
+ * once, then each point checks coarse blocks and projects onto nearby segments.
  */
 export class RoadDistance {
   private coarse: number[] = [];
@@ -131,12 +140,15 @@ export class RoadDistance {
   private count = 0;
   /** The road sample the last query found nearest (-1 if there was none). */
   lastIndex = -1;
+  lastS = 0;
+  halfWidth = HIGHWAY_HALF;
 
   constructor(private readonly road: Road) {}
 
   /** Gathers the road near the box (plus `reach` around it). */
   prepare(x0: number, z0: number, x1: number, z1: number, reach: number): void {
-    const idx = this.road.samplesNear(x0 - reach, z0 - reach, x1 + reach, z1 + reach);
+    const near = this.road.samplesNear(x0 - reach - STEP, z0 - reach - STEP, x1 + reach + STEP, z1 + reach + STEP);
+    const idx = Array.from(new Set(near.flatMap((i) => i + 1 < this.road.samples ? [i, i + 1] : [i]))).sort((a, b) => a - b);
     this.count = idx.length;
     this.pts = new Float64Array(idx.length * 4);
     idx.forEach((i, k) => {
@@ -171,19 +183,30 @@ export class RoadDistance {
         bk = k;
       }
     }
-    // the closest coarse sample may be on another pass of the road; refine around it
-    for (let k = Math.max(0, bk - 9); k <= Math.min(this.count - 1, bk + 9); k++) {
-      const dx = p[k * 4] - x;
-      const dz = p[k * 4 + 2] - z;
-      const d = dx * dx + dz * dz;
-      if (d < best) {
-        best = d;
-        bk = k;
+    const reach = Math.sqrt(best) + 8 * STEP;
+    let bestT = 0;
+    // Refine every nearby block, including separate passes through the same tile.
+    for (let c = 0; c < this.coarse.length; c++) {
+      const start = this.coarse[c];
+      if (Math.hypot(p[start * 4] - x, p[start * 4 + 2] - z) > reach) continue;
+      for (let k = Math.max(0, start - 8); k < Math.min(this.count - 1, start + 8); k++) {
+        if (p[(k + 1) * 4 + 3] !== p[k * 4 + 3] + 1) continue;
+        const dx = p[(k + 1) * 4] - p[k * 4];
+        const dz = p[(k + 1) * 4 + 2] - p[k * 4 + 2];
+        const t = clamp(((x - p[k * 4]) * dx + (z - p[k * 4 + 2]) * dz) / (dx * dx + dz * dz), 0, 1);
+        const d = (x - p[k * 4] - t * dx) ** 2 + (z - p[k * 4 + 2] - t * dz) ** 2;
+        if (d < best) {
+          best = d;
+          bk = k;
+          bestT = t;
+        }
       }
     }
     out[0] = Math.sqrt(best);
-    out[1] = p[bk * 4 + 1];
+    out[1] = lerp(p[bk * 4 + 1], p[(bk + 1) * 4 + 1] ?? p[bk * 4 + 1], bestT);
+    this.lastS = (p[bk * 4 + 3] + bestT) * STEP;
     this.lastIndex = p[bk * 4 + 3];
+    this.halfWidth = roadHalfAt(this.lastS);
     return out;
   }
 }

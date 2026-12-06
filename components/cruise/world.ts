@@ -5,7 +5,7 @@ import { barrierAt, Barriers } from "../../lib/cruise/barriers";
 import type { Progress } from "../../lib/cruise/progress";
 import { HIGHWAY_HALF, ROAD_HALF, ROAD_SECTION, STEP, WATER_Y, rightOf, surfaceY, sectionDrop, type RoadPoint } from "../../lib/cruise/road";
 import { GRID_M } from "../../lib/cruise/ground";
-import { Landscape, RoadDistance, WILD_M } from "../../lib/cruise/terrain";
+import { Landscape, RoadDistance, WILD_M, TERRAIN_VERSION, roadsideClearance } from "../../lib/cruise/terrain";
 
 /** Near ground comes in square tiles this wide, m, with this many quads a side (4 m apart). */
 const TILE = 160;
@@ -42,12 +42,17 @@ const CHUNK = 50;
 /** One dash and gap of the centre line, m (the road texture's length). */
 const DASH_PERIOD = 12;
 
-const SECTION = ROAD_SECTION;
+const SECTION: typeof ROAD_SECTION = [
+  [-(ROAD_HALF + 1.8), -3, 0],
+  ...ROAD_SECTION,
+  [ROAD_HALF + 1.8, -3, 1],
+];
 
 type TreeKind = "pine" | "broad" | "bush" | "rock" | "grass" | "flower";
 
 /** Colours here are picked as sRGB; vertex and instance colours are linear. */
 const lin = (c: number) => Math.pow(c, 2.2);
+export const PLANT_RADIUS: Record<TreeKind, number> = { pine: 4, broad: 4.5, bush: 2, rock: 1.8, grass: 0.6, flower: 0.4 };
 const KINDS: TreeKind[] = ["pine", "broad", "bush", "rock", "grass", "flower"];
 /** How close new road has to come to built ground to make it rebuild (the road's verge and banks), m. */
 const REACH = 180;
@@ -60,6 +65,7 @@ const CAP: Record<TreeKind, number> = { pine: 18000, broad: 18000, bush: 12000, 
  * in the browser between visits by the cruise screen.
  */
 export interface TileData {
+  version: number;
   hs: Float32Array;
   cols: Float32Array;
   plants: Record<"pine" | "broad" | "bush" | "rock", Float32Array>;
@@ -486,6 +492,11 @@ export class World {
     this.chevronMats = [chevronMaterial(1), chevronMaterial(-1)];
     tex.anisotropy = maxAnisotropy;
     this.roadMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.88, metalness: 0, envMapIntensity: 0.25 });
+    for (const mat of [this.roadMat, this.roadMatSolid, this.highwayMat]) {
+      mat.polygonOffset = true;
+      mat.polygonOffsetFactor = -1;
+      mat.polygonOffsetUnits = -1;
+    }
 
     const idx: number[] = [];
     const N = RES + 1;
@@ -778,6 +789,7 @@ export class World {
         this.group.remove(tile.mesh);
         tile.mesh.geometry.dispose();
         this.tiles.delete(key);
+        this.farCentre = "";
         this.plantsDirty = true;
       }
     }
@@ -796,6 +808,7 @@ export class World {
     let built = 0;
     for (const [ix, iz] of want) {
       this.buildTile(ix, iz);
+      this.farCentre = "";
       built++;
       this.plantsDirty = true;
       if (performance.now() - t0 > budgetMs) break;
@@ -856,11 +869,13 @@ export class World {
         for (let gz = gz0 - r; gz <= gz0 + r; gz++) farStale = this.farSlot.delete((gx + 100000) * 200003 + (gz + 100000)) || farStale;
       }
     }
+    this.fresh = this.fresh.filter(({ key }) => {
+      const [ix, iz] = key.split(",").map(Number);
+      return !this.roadNear(ix, iz, from);
+    });
     if (farStale) this.farCentre = "";
-    if (stale) {
-      this.plantsDirty = true;
-      this.onRoadGrew?.();
-    }
+    if (stale) this.plantsDirty = true;
+    this.onRoadGrew?.();
   }
 
   /** Tiles to use instead of building them ("ix,iz" → data), from an earlier visit. */
@@ -912,7 +927,7 @@ export class World {
     const B = N + 2;
     const key = `${ix},${iz}`;
     let saved = this.saved.get(key);
-    if (saved && (saved.hs.length !== B * B || this.roadNear(ix, iz, saved.roadSamples))) saved = undefined;
+    if (saved && (saved.version !== TERRAIN_VERSION || saved.roadSamples > this.land.road.samples || saved.hs.length !== B * B || this.roadNear(ix, iz, saved.roadSamples))) saved = undefined;
     this.saved.delete(key);
     const hs = saved ? saved.hs : new Float32Array(B * B);
     const cols = saved ? saved.cols : new Float32Array(N * N * 3);
@@ -927,9 +942,17 @@ export class World {
         if (i >= 1 && j >= 1 && i <= N && j <= N) cols.set([lin(g.color[0]), lin(g.color[1]), lin(g.color[2])], ((j - 1) * N + (i - 1)) * 3);
       }
     }
-    const pos = new Float32Array(N * N * 3);
-    const nor = new Float32Array(N * N * 3);
-    const verge = new Float32Array(N * N);
+    const border: number[] = [];
+    for (let i = 0; i < RES; i++) border.push(i);
+    for (let j = 0; j < RES; j++) border.push(j * N + RES);
+    for (let i = RES; i > 0; i--) border.push(RES * N + i);
+    for (let j = RES; j > 0; j--) border.push(j * N);
+    const vertices = N * N + border.length;
+    const pos = new Float32Array(vertices * 3);
+    const nor = new Float32Array(vertices * 3);
+    const verge = new Float32Array(vertices);
+    const colors = new Float32Array(vertices * 3);
+    colors.set(cols);
     for (let j = 0; j < N; j++) {
       for (let i = 0; i < N; i++) {
         const k = (j * N + i) * 3;
@@ -949,12 +972,24 @@ export class World {
         nor[k + 2] = nz / l;
       }
     }
+    // Skirts close the gap to the coarser ground while neighbouring tiles come and go.
+    const indices = Array.from(this.tileIndex);
+    for (let i = 0; i < border.length; i++) {
+      const top = border[i], bottom = N * N + i;
+      pos.set(pos.subarray(top * 3, top * 3 + 3), bottom * 3);
+      pos[bottom * 3 + 1] -= 32;
+      nor.set(nor.subarray(top * 3, top * 3 + 3), bottom * 3);
+      colors.set(cols.subarray(top * 3, top * 3 + 3), bottom * 3);
+      verge[bottom] = verge[top];
+      const next = (i + 1) % border.length;
+      indices.push(top, N * N + next, bottom, top, border[next], N * N + next);
+    }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
     geo.setAttribute("normal", new THREE.BufferAttribute(nor, 3));
     geo.setAttribute("verge", new THREE.BufferAttribute(verge, 1));
-    geo.setAttribute("color", new THREE.BufferAttribute(cols, 3));
-    geo.setIndex(new THREE.BufferAttribute(this.tileIndex, 1));
+    geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    geo.setIndex(indices);
     geo.computeBoundingSphere();
     const mesh = new THREE.Mesh(geo, this.terrainMat);
     mesh.position.set(x0, 0, z0);
@@ -985,6 +1020,7 @@ export class World {
         if (!kind || g.y < WATER_Y + 1 || ((kind === "pine" || kind === "broad") && g.y > 270)) continue;
         if (kind === "rock" && mulberry32(hash2(Math.floor(x / 90), Math.floor(z / 90), this.land.seed + 53))() > 0.35) continue;
         const scale = kind === "rock" ? 0.5 + rand() * 1.8 : 0.8 + rand() * rand() * 1.65;
+        if (q[0] < roadsideClearance(this.dist.halfWidth, PLANT_RADIUS[kind] * scale)) continue;
         const tint = 0.82 + rand() * 0.36;
         const autumn = kind === "broad" ? g.dry : 0;
         // broadleaves turn gold in dry country
@@ -1020,6 +1056,7 @@ export class World {
         if (q[0] < HIGHWAY_HALF + 2) continue;
         const toSrgb = (c: number) => Math.pow(c, 1 / 2.2);
         const sc = 0.6 + rand() * 0.8;
+        if (q[0] < roadsideClearance(this.dist.halfWidth, PLANT_RADIUS.grass * sc + 0.6)) continue;
         plants.grass.push(x, y - 0.02, z, rand() * Math.PI * 2, sc, toSrgb(r) * 1.15, toSrgb(g) * 1.2, toSrgb(b) * 1.05);
         if (keep < 0.035) plants.flower.push(x + 0.2, y, z, rand() * Math.PI * 2, 0.7 + rand() * 0.6, 1, 0.95, 0.82 + rand() * 0.18);
       }
@@ -1029,6 +1066,7 @@ export class World {
       this.fresh.push({
         key,
         data: {
+          version: TERRAIN_VERSION,
           hs,
           cols,
           plants: { pine: new Float32Array(plants.pine), broad: new Float32Array(plants.broad), bush: new Float32Array(plants.bush), rock: new Float32Array(plants.rock) },
@@ -1088,18 +1126,14 @@ export class World {
 
   private buildFar(tx: number, tz: number) {
     const FAR_HALF = this.range.far;
-    const RING = this.range.ring;
     const F = FAR_HALF * 2 + 1;
     const cx = Math.round(((tx + 0.5) * TILE) / FAR_STEP);
     const cz = Math.round(((tz + 0.5) * TILE) / FAR_STEP);
     const geo = this.far.geometry;
     const pos = geo.getAttribute("position") as THREE.BufferAttribute;
     const col = geo.getAttribute("color") as THREE.BufferAttribute;
-    // the near tiles cover this box; the far ground ducks under it there
-    const nx0 = (tx - RING) * TILE;
-    const nx1 = (tx + RING + 1) * TILE;
-    const nz0 = (tz - RING) * TILE;
-    const nz1 = (tz + RING + 1) * TILE;
+    // Duck only under tiles that have actually arrived, including on the circular rim.
+    const covered = (x: number, z: number) => this.tiles.has(`${Math.floor(x / TILE)},${Math.floor(z / TILE)}`);
     let prepared = false;
     const q: [number, number] = [0, 0];
     const ox = (cx - FAR_HALF) * FAR_STEP;
@@ -1118,7 +1152,7 @@ export class World {
             prepared = true;
           }
           this.farDist.query(x, z, q);
-          const g = this.land.ground(x, z, q[0], q[1]);
+          const g = this.land.ground(x, z, q[0], q[1], FAR_STEP);
           if (this.farNext === FAR_SLOTS) {
             // full: start again (only points still in view get worked out again)
             this.farSlot.clear();
@@ -1130,7 +1164,7 @@ export class World {
         }
         const d = this.farData;
         const y = d[slot * 4];
-        const inside = x > nx0 + FAR_STEP && x < nx1 - FAR_STEP && z > nz0 + FAR_STEP && z < nz1 - FAR_STEP;
+        const inside = covered(x - FAR_STEP, z - FAR_STEP) && covered(x + FAR_STEP, z - FAR_STEP) && covered(x - FAR_STEP, z + FAR_STEP) && covered(x + FAR_STEP, z + FAR_STEP);
         const k = j * F + i;
         pos.setXYZ(k, x - ox, inside ? y - 14 : y - 0.6, z - oz);
         col.setXYZ(k, d[slot * 4 + 1], d[slot * 4 + 2], d[slot * 4 + 3]);
@@ -1167,6 +1201,8 @@ export class World {
     const ox = origin.x;
     const oy = origin.y;
     const oz = origin.z;
+    this.dist.prepare(ox - 30, oz - 30, ox + 130, oz + 130, WILD_M);
+    const clear = (x: number, z: number, radius: number) => this.dist.query(x, z)[0] >= roadsideClearance(this.dist.halfWidth, radius);
     const cols = SECTION.length;
     const pos: number[] = [];
     const uv: number[] = [];
@@ -1278,7 +1314,8 @@ export class World {
       if (Math.abs(p.curvature) < 1 / 125) continue;
       const outside = p.curvature > 0 ? -1 : 1; // a right-hand bend's outside is on the left
       const [rx, rz] = rightOf(p.heading);
-      const d = outside * (barrierAt(sAt) + 0.7);
+      const d = outside * (p.halfWidth! + 3);
+      if (!clear(p.x + rx * d, p.z + rz * d, 0.75)) continue;
       const base = surfaceY(p, d) + sectionDrop(d, p.halfWidth) - oy;
       // facing back down the road (towards the car coming), turned a little towards the lane
       m4s.makeRotationY(-p.heading - Math.PI / 2 + outside * 0.25);
@@ -1301,7 +1338,9 @@ export class World {
       const d = side * (p.halfWidth! + 9);
       const x = p.x + rx * d;
       const z = p.z + rz * d;
-      const y = this.land.ground(x, z, Math.abs(d), p.y).y;
+      if (!clear(x, z, 1)) return null;
+      const [distance, height] = this.dist.query(x, z);
+      const y = this.land.ground(x, z, distance, height).y;
       // not in water, and not hanging off a cliff
       if (y < WATER_Y + 0.5 || Math.abs(y - p.y) > 7) return null;
       return { x, y, z, heading: p.heading, side };
@@ -1351,7 +1390,8 @@ export class World {
       const [rx, rz] = rightOf(p.heading);
       for (const side of [-1, 1] as const) {
         if (rails.has((i0 + i) * STEP, side)) continue;
-        const d = side * (p.halfWidth! + 1.15);
+        const d = side * (p.halfWidth! + 2.5);
+        if (!clear(p.x + rx * d, p.z + rz * d, 0.15)) continue;
         m4.makeRotationY(-p.heading);
         m4.setPosition(p.x + rx * d - ox, surfaceY(p, d) - 0.12 - oy, p.z + rz * d - oz);
         posts.setMatrixAt(n, m4);
