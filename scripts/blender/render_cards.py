@@ -18,7 +18,6 @@ for o in objs:
         w = o.matrix_world @ Vector(c)
         lo = Vector(map(min, lo, w)); hi = Vector(map(max, hi, w))
 mid = (lo + hi) / 2
-size = max(hi.x - lo.x, hi.y - lo.y)
 
 scene = bpy.context.scene
 scene.render.engine = "CYCLES"
@@ -82,15 +81,30 @@ sources = json.loads(pathlib.Path(__file__).with_name("replacement-sources.json"
 vehicle_id = pathlib.Path(SRC).parent.name
 floor.hide_render = not sources.get(vehicle_id, {}).get("cardShadow", True)
 
-cam_data = bpy.data.cameras.new("cam"); cam_data.lens = 70
+cam_data = bpy.data.cameras.new("cam")
+cam_data.type = "ORTHO"
 cam = bpy.data.objects.new("cam", cam_data); scene.collection.objects.link(cam)
 scene.camera = cam
-# glTF +X forward becomes Blender +X; stand off the front-left corner, a little above
+# One viewing angle for every footprint. Use only the model bounds, keeping the
+# same 5% margin on the limiting side of a fixed 2:1 canvas.
 ang = math.radians(-38)
-dist = size * 3.1
-cam.location = mid + Vector((math.cos(ang) * dist, math.sin(ang) * dist, size * 0.42))
-look = mid + Vector((0, 0, -(hi.z - lo.z) * 0.08))
-cam.rotation_euler = (look - cam.location).to_track_quat("-Z", "Y").to_euler()
+direction = Vector((math.cos(ang), math.sin(ang), 0.23)).normalized()
+cam.rotation_euler = (-direction).to_track_quat("-Z", "Y").to_euler()
+rotation = cam.rotation_euler.to_matrix()
+right = rotation @ Vector((1, 0, 0))
+up = rotation @ Vector((0, 1, 0))
+xs = []; ys = []
+for o in objs:
+    for vertex in o.data.vertices:
+        v = o.matrix_world @ vertex.co - mid
+        xs.append(v.dot(right)); ys.append(v.dot(up))
+aspect = scene.render.resolution_x / scene.render.resolution_y
+cam_data.ortho_scale = max(max(ys) - min(ys), (max(xs) - min(xs)) / aspect) / 0.9
+# Blender's ortho scale spans the width on a landscape frame.
+cam_data.ortho_scale *= aspect
+look = mid + right * ((min(xs) + max(xs)) / 2) + up * ((min(ys) + max(ys)) / 2)
+cam.location = look + direction * max(20, (hi - lo).length * 4)
+print("FRAME", pathlib.Path(SRC).parent.name, "span", round(cam_data.ortho_scale, 3))
 
 scene.render.filepath = OUT
 bpy.ops.render.render(write_still=True)

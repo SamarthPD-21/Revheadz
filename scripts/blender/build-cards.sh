@@ -21,7 +21,7 @@ render() {
     cat "$TMP_CARDS/$id.log"
     return 1
   fi
-  magick "$TMP_CARDS/$id.png" -trim +repage -resize 720x -quality 82 "public/vehicles/$id/card.webp"
+  magick "$TMP_CARDS/$id.png" -resize 720x360! -quality 82 "public/vehicles/$id/card.webp"
   echo "CARD $id $(du -k "public/vehicles/$id/card.webp" | cut -f1) KB"
 }
 export -f render
