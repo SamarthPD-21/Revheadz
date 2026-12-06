@@ -105,7 +105,16 @@ export class GroundProbe {
       const dx = x - road0.x;
       const dz = z - road0.z;
       s = Math.max(0, i * STEP + dx * Math.cos(road0.heading) + dz * Math.sin(road0.heading));
-      const p = this.land.road.at(s, this.pt);
+      let p = this.land.road.at(s, this.pt);
+      // Refine along the offset curve too: its inside lane is shorter through a bend.
+      for (let j = 0; j < 2; j++) {
+        const dx = x - p.x;
+        const dz = z - p.z;
+        const across = -dx * Math.sin(p.heading) + dz * Math.cos(p.heading);
+        const along = dx * Math.cos(p.heading) + dz * Math.sin(p.heading);
+        s = Math.max(0, s + along / Math.max(0.5, 1 - p.curvature * across));
+        p = this.land.road.at(s, this.pt);
+      }
       const [rx, rz] = rightOf(p.heading);
       d = (x - p.x) * rx + (z - p.z) * rz;
       const halfWidth = p.halfWidth!;

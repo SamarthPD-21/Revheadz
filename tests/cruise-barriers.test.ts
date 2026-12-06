@@ -6,8 +6,8 @@ describe("guardrails", () => {
   const land = new Landscape(4242);
   const rails = new Barriers(land);
   const cells = 1500; // 15 km
-  let bends = 0, bendsRailed = 0, straights = 0, straightsRailed = 0, gaps = 0;
-  let prev = 0;
+  let bends = 0, bendsRailed = 0, straights = 0, straightsRailed = 0, open = 0, longestOpen = 0;
+  let run = 0;
   for (let c = 0; c < cells; c++) {
     const v = rails.cell(c);
     const k = Math.abs(land.road.curvatureAt(c * CELL + CELL / 2));
@@ -20,8 +20,10 @@ describe("guardrails", () => {
       straights++;
       if (v) straightsRailed++;
     }
-    if ((prev & 1) && !(v & 1)) gaps++;
-    prev = v;
+    if (v === 0) {
+      open++;
+      longestOpen = Math.max(longestOpen, ++run);
+    } else run = 0;
   }
 
   it("rails the outside of most bends", () => {
@@ -32,7 +34,8 @@ describe("guardrails", () => {
   it("leaves most straights open, with plenty of places to leave the road", () => {
     expect(straights).toBeGreaterThan(20);
     expect(straightsRailed / straights).toBeLessThan(0.5);
-    expect(gaps).toBeGreaterThan(15);
+    expect(open * CELL).toBeGreaterThan(3000);
+    expect(longestOpen * CELL).toBeGreaterThan(500);
   });
 
   it("is the same rail every time for the same road", () => {

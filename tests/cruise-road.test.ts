@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HIGHWAY_HALF, MIN_RADIUS, ROAD_HALF, STEP, roadHalfAt, WATER_Y } from "../lib/cruise/road";
+import { HIGHWAY_HALF, MIN_RADIUS, ROAD_HALF, STEP, highwayAt, roadHalfAt, WATER_Y } from "../lib/cruise/road";
 import { Landscape, RoadDistance } from "../lib/cruise/terrain";
 
 describe("cruise road", () => {
@@ -64,6 +64,32 @@ describe("cruise road", () => {
     expect(falls).toBeGreaterThan(20);
     expect(tight).toBeGreaterThan(10);
     expect(sweeping).toBeGreaterThan(20);
+  });
+
+  it("keeps vertical curves planted at district design speeds across many seeds", () => {
+    for (let seed = 0; seed < 32; seed++) {
+      const road = new Landscape(seed).road;
+      let peak = 0, grade = 0, low = Infinity, kink = 0, tangent = 0;
+      for (let s = 0; s < 54000; s += STEP) {
+        const a = road.at(s);
+        const b = road.at(s + STEP);
+        const speed = (160 + 240 * Math.max(highwayAt(s), highwayAt(s + STEP))) / 3.6;
+        const curvature = Math.abs(b.grade - a.grade) / STEP;
+        peak = Math.max(peak, curvature * speed * speed);
+        grade = Math.max(grade, Math.abs(a.grade));
+        low = Math.min(low, a.y);
+        // Height and tangent agree on either side of every sample boundary.
+        const left = road.at(s + STEP - 0.001);
+        const right = road.at(s + STEP + 0.001);
+        kink = Math.max(kink, Math.abs(left.grade - right.grade));
+        tangent = Math.max(tangent, Math.abs((right.y - left.y) / 0.002 - b.grade));
+      }
+      expect(peak / 9.81).toBeLessThan(0.35);
+      expect(grade).toBeLessThanOrEqual(0.080001);
+      expect(low).toBeGreaterThan(1.5);
+      expect(kink).toBeLessThan(0.000001);
+      expect(tangent).toBeLessThan(0.000005);
+    }
   });
 
   it("never doubles back over itself", () => {

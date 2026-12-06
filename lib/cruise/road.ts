@@ -3,6 +3,8 @@ import { mulberry32, smoothstep } from "./noise";
 /** Half the road's width: two 3.6 m lanes and a strip of shoulder each side, m. */
 export const ROAD_HALF = 4.2;
 export const HIGHWAY_HALF = 7.8;
+/** Shape version for saved road positions and terrain tiles. */
+export const ROAD_VERSION = 6;
 
 /** Broad highway shoulders taper over 600 m at either end of each 18 km district. */
 export function highwayAt(s: number): number {
@@ -19,6 +21,8 @@ export const STEP = 2;
 export const WATER_Y = 0;
 /** The steepest the road ever climbs or falls, as a fraction (8%). */
 const MAX_GRADE = 0.08;
+/** At 400 km/h this asks for less than 0.28 g, including the district transitions. */
+const MAX_VERTICAL_CURVATURE = 0.00022;
 /** The road's height is the ground's averaged over this many samples either side. */
 const Y_WINDOW = 70;
 /** The tightest bend, m of radius. */
@@ -37,6 +41,8 @@ export interface RoadPoint {
   /** Rise per metre. */
   grade: number;
   halfWidth?: number;
+  /** Rise across the road, eased over a long transition. */
+  bank?: number;
 }
 
 /**
@@ -64,10 +70,10 @@ export function sectionDrop(d: number, halfWidth = ROAD_HALF): number {
 }
 
 /** How much the road leans into a bend: how far it drops per metre towards the inside of it. */
-export const bankOf = (curvature: number): number => Math.max(-0.05, Math.min(0.05, curvature * 30));
+export const bankOf = (curvature: number): number => 0.05 * Math.tanh(curvature * 600);
 
 /** Height of the road's surface `d` metres right of the centre line, banked into bends. */
-export const surfaceY = (p: RoadPoint, d: number): number => p.y - bankOf(p.curvature) * d;
+export const surfaceY = (p: RoadPoint, d: number): number => p.y - (p.bank ?? bankOf(p.curvature)) * d;
 
 /** The right-hand side of the road at this heading (y up, so right is (-sin, cos)). */
 export const rightOf = (heading: number): [number, number] => [-Math.sin(heading), Math.cos(heading)];
@@ -110,6 +116,10 @@ class Plan {
     const highway = u >= 7000;
     const sweeper = u >= 4000 && !highway;
     const remaining = (highway ? 18000 : sweeper ? 7000 : 4000) - u;
+    if (remaining < 180) {
+      this.push(remaining, 0, 0);
+      return;
+    }
     this.aim += (r() - 0.5) * 0.18;
     // Enough uninterrupted room for the fast cars to stretch their legs.
     if (highway && r() < 0.65) {
@@ -123,8 +133,8 @@ class Plan {
     let sign = Math.abs(dev) > 0.6 ? -Math.sign(dev) : r() < 0.7 ? -this.lastSign : this.lastSign;
     if (1.4 - sign * dev < 0.3) sign = -sign;
     angle = Math.min(angle, Math.max(0.05, 1.4 - sign * dev));
-    const length = Math.min(remaining, angle * radius + 30 + radius * 0.12);
-    const ease = Math.min(length / 2, 30 + radius * 0.12);
+    const length = Math.min(remaining, Math.max(220, angle * radius + 90 + radius * 0.18));
+    const ease = Math.min(length / 2, 90 + radius * 0.18);
     this.push(length, sign * Math.min(1 / radius, angle / (length - ease)), ease);
     this.lastSign = sign;
     if (!highway && remaining - length > 100 && r() < 0.35) {
@@ -183,6 +193,9 @@ export class Road {
   private readonly hs = new Growable();
   private readonly ground = new Growable();
   private readonly ys = new Growable();
+  private readonly grades = new Growable();
+  private readonly banks = new Growable();
+  private readonly bankRates = new Growable();
   /** Spatial hash of sample indices, 32 m cells, for "how far is the road from here". */
   private readonly cells = new Map<number, number[]>();
   private readonly plan: Plan;
@@ -249,13 +262,37 @@ export class Road {
       sum += this.ground.data[j];
       n++;
     }
-    let y = Math.max(WATER_Y + 1.6, sum / n);
-    if (i > 0) {
-      const prev = this.ys.data[i - 1];
-      const maxGrade = MAX_GRADE + (0.025 - MAX_GRADE) * highwayAt(i * STEP);
-      y = Math.max(prev - maxGrade * STEP, Math.min(prev + maxGrade * STEP, y));
+    const target = Math.max(WATER_Y + 1.6, sum / n);
+    const bankTarget = bankOf(this.curvatureAt(i * STEP + 80));
+    if (i === 0) {
+      this.banks.push(bankTarget);
+      this.bankRates.push(0);
+    } else {
+      const bank = this.banks.data[i - 1];
+      const rate = this.bankRates.data[i - 1];
+      const acceleration = Math.max(-0.000001, Math.min(0.000001, (bankTarget - bank) / (180 * 180) - 2 * rate / 180));
+      this.bankRates.push(rate + acceleration * STEP);
+      this.banks.push(bank + rate * STEP + acceleration * STEP * STEP / 2);
     }
-    this.ys.push(y);
+    if (i === 0) {
+      this.ys.push(target);
+      this.grades.push(0);
+      return;
+    }
+    const prev = this.ys.data[i - 1];
+    const grade = this.grades.data[i - 1];
+    const s = i * STEP;
+    // Start easing the grade before the fast district, and keep it gentle until its end.
+    const highway = Math.max(highwayAt(s - 600), highwayAt(s), highwayAt(s + 600));
+    const limit = MAX_GRADE + (0.025 - MAX_GRADE) * highway;
+    const acceleration = Math.max(-MAX_VERTICAL_CURVATURE, Math.min(MAX_VERTICAL_CURVATURE,
+      (target - prev) / (220 * 220) - 2 * grade / 220));
+    let next = Math.max(-limit, Math.min(limit, grade + acceleration * STEP));
+    // Leave enough room to flatten above the water even on a long descending approach.
+    const floor = -Math.sqrt(2 * MAX_VERTICAL_CURVATURE * Math.max(0, prev - WATER_Y - 1.6));
+    next = Math.max(next, Math.min(0, grade + MAX_VERTICAL_CURVATURE * STEP, floor));
+    this.grades.push(next);
+    this.ys.push(prev + (grade + next) * STEP / 2);
   }
 
   private cellKey(x: number, z: number) {
@@ -277,13 +314,23 @@ export class Road {
     const i = Math.min(Math.floor(f), this.ys.length - 2);
     const t = f - i;
     const L = (a: Float64Array) => a[i] + (a[i + 1] - a[i]) * t;
-    out.x = L(this.xs.data);
-    out.z = L(this.zs.data);
-    out.y = L(this.ys.data);
+    const h0 = this.hs.data[i];
+    const h1 = this.hs.data[i + 1];
+    const w = t * t * (3 - 2 * t);
+    const a = t * (1 - t) * (1 - t) * STEP;
+    const b = t * t * (t - 1) * STEP;
+    out.x = this.xs.data[i] * (1 - w) + this.xs.data[i + 1] * w + Math.cos(h0) * a + Math.cos(h1) * b;
+    out.z = this.zs.data[i] * (1 - w) + this.zs.data[i + 1] * w + Math.sin(h0) * a + Math.sin(h1) * b;
+    const g0 = this.grades.data[i];
+    const dg = this.grades.data[i + 1] - g0;
+    out.y = this.ys.data[i] + STEP * (g0 * t + dg * t * t / 2);
+    const rate = this.bankRates.data[i];
+    const dr = this.bankRates.data[i + 1] - rate;
+    out.bank = this.banks.data[i] + STEP * (rate * t + dr * t * t / 2);
     out.heading = L(this.hs.data);
     out.curvature = this.curvatureAt(s);
     out.halfWidth = roadHalfAt(s);
-    out.grade = (this.ys.data[i + 1] - this.ys.data[i]) / STEP;
+    out.grade = g0 + dg * t;
     return out;
   }
 
