@@ -62,6 +62,38 @@ if kind=='corvette_z06':
    m.name='paint_body'
    if m.use_nodes:
     shader=m.node_tree.nodes.get('Principled BSDF');shader.inputs['Roughness'].default_value=.32;shader.inputs['Metallic'].default_value=.35
+if kind=='gt_racer':
+ import bmesh
+ for o in objects:
+  names={m.name for m in o.data.materials if m}
+  if not names.intersection({'Pneu','Jante','Jante_logo','Disk','Frein'}):continue
+  for front in [True,False]:
+   for left in [True,False]:
+    cp=o.copy();cp.data=o.data.copy();bpy.context.scene.collection.objects.link(cp)
+    bm=bmesh.new();bm.from_mesh(cp.data)
+    bmesh.ops.delete(bm,geom=[v for v in bm.verts if (v.co.y<0)!=front or (v.co.x>0)!=left],context='VERTS')
+    bm.to_mesh(cp.data);bm.free()
+    if len(cp.data.vertices):(brake_parts if 'Frein' in names else wheel_parts)[('F' if front else 'R')+('L' if left else 'R')].append(cp)
+  bpy.data.objects.remove(o,do_unlink=True)
+ head=bpy.data.materials.get('Phare.001');head.name='head_lamp'
+ for o in bpy.context.scene.objects:
+  if o.type!='MESH':continue
+  for slot in o.material_slots:
+   if slot.material and slot.material.name=='Phare_optique':slot.material=head
+ for old,new in [('Feux_rouge','tail_lamp'),('Body','paint_body')]:bpy.data.materials[old].name=new
+ for name in ['Vitre','Phare_vitre.001']:
+  m=bpy.data.materials.get(name)
+  if m and m.use_nodes:
+   shader=m.node_tree.nodes.get('Principled BSDF')
+   for slot in ['Base Color','Alpha','Roughness','Transmission Weight']:
+    for link in list(shader.inputs[slot].links):m.node_tree.links.remove(link)
+   shader.inputs['Base Color'].default_value=(.12,.17,.20,1);shader.inputs['Alpha'].default_value=.24 if name=='Vitre' else .12
+   shader.inputs['Roughness'].default_value=.12;shader.inputs['Metallic'].default_value=0
+   m.surface_render_method='DITHERED'
+ paint=bpy.data.materials['paint_body'];paint.use_nodes=True;b=paint.node_tree.nodes.get('Principled BSDF')
+ for slot in ['Base Color','Metallic','Roughness']:
+  for link in list(b.inputs[slot].links):paint.node_tree.links.remove(link)
+ b.inputs['Base Color'].default_value=(.58,.008,.014,1);b.inputs['Metallic'].default_value=.25;b.inputs['Roughness'].default_value=.28
 if kind=='bmw_m3_e46':
  for tyre in [o for o in objects if any(m and m.name=='tire-low' for m in o.data.materials)]:
   a,b=boxes[tyre];c=(a+b)/2;key=('F' if c[1]<0 else 'R')+('L' if c[0]>0 else 'R')
@@ -124,6 +156,15 @@ if kind=='hellcat':
    bmesh.ops.delete(bm,geom=[v for v in bm.verts if (v.co.x>middle)!=positive],context='VERTS');bm.to_mesh(cp.data);bm.free()
    if len(cp.data.vertices):brake_parts[('F' if (lo[1]+hi[1])/2<0 else 'R')+('L' if positive else 'R')].append(cp)
   bpy.data.objects.remove(o,do_unlink=True)
+if kind=='gt_racer':
+ for key,parts in brake_parts.items():
+  tyres=[o for o in wheel_parts[key] if any(m and m.name=='Pneu' for m in o.data.materials)]
+  if not tyres or not parts:continue
+  lo,hi=box(tyres[0]);hub=(lo+hi)/2
+  for o in parts:
+   lo,hi=box(o);centre=(lo+hi)/2
+   target=hub.copy();target[0]*=.90;target[1]+=.35
+   o.data.transform(Matrix.Translation(Vector(target-centre)))
 for key,parts in brake_parts.items():
  if not parts:continue
  bpy.ops.object.select_all(action='DESELECT')
@@ -138,6 +179,8 @@ for key,parts in wheel_parts.items():
 objects=[o for o in bpy.context.scene.objects if o.type=='MESH'];total=sum(len(o.data.polygons) for o in objects)
 ratio=min(1,110000/total)
 for o in objects:
+ # Keep the 458's authored split normals; its final reduction happens during import.
+ if kind=='gt_racer':continue
  import bmesh
  bm=bmesh.new();bm.from_mesh(o.data);bmesh.ops.remove_doubles(bm,verts=list(bm.verts),dist=0.00001);bmesh.ops.recalc_face_normals(bm,faces=list(bm.faces));bm.to_mesh(o.data);bm.free()
  if len(o.data.polygons)>250:

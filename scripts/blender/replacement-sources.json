@@ -100,6 +100,20 @@
     "prepare": false,
     "flip": true,
     "manualLamps": false,
-    "length": 4.715
+    "length": 4.715,
+    "surfaceRepair": "weld coincident vertices, recalculate panel normals, preserve sharp creases",
+    "cardShadow": false
+  },
+  "gt_racer": {
+    "uid": "b2142894b941426d9335097fe45a0f87",
+    "url": "https://sketchfab.com/3d-models/ferrari-458-b2142894b941426d9335097fe45a0f87",
+    "license": "http://creativecommons.org/licenses/by/4.0/",
+    "author": "zairiq zairiq",
+    "sourceFile": "b2142894b941426d9335097fe45a0f87.glb",
+    "prepare": true,
+    "flip": false,
+    "manualLamps": true,
+    "maxTris": 180000,
+    "cardShadow": false
   }
 }

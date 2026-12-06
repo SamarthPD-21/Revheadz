@@ -5,6 +5,11 @@ Blender --background --python scripts/blender/finish_import.py -- <source.glb> <
 import bpy,sys,pathlib
 src,out,id=sys.argv[-3:]
 bpy.ops.wm.read_factory_settings(use_empty=True);bpy.ops.import_scene.gltf(filepath=src)
+def ancestors(obj):
+ while obj.parent:
+  obj=obj.parent
+  yield obj
+
 renames={
  'synth_v6':{'LIGHT':'head_lamp','REARLIGHT':'tail_lamp','BODY':'paint_body'},
  'ferrari_f40':{},
@@ -15,6 +20,18 @@ renames={
 for m in bpy.data.materials:
  if m.name in renames.get(id,{}):m.name=renames[id][m.name]
 if id=='jdm_i6_turbo':
+ import bmesh,math
+ for obj in bpy.context.scene.objects:
+  if obj.type!='MESH' or any(parent.name.lower().startswith('wheel_') for parent in [obj,*ancestors(obj)]):continue
+  mesh=bmesh.new();mesh.from_mesh(obj.data)
+  bmesh.ops.remove_doubles(mesh,verts=list(mesh.verts),dist=.00002)
+  bmesh.ops.recalc_face_normals(mesh,faces=list(mesh.faces));mesh.to_mesh(obj.data);mesh.free()
+  bpy.context.view_layer.objects.active=obj
+  if obj.data.has_custom_normals:bpy.ops.mesh.customdata_custom_splitnormals_clear()
+  for face in obj.data.polygons:face.use_smooth=True
+  obj.data.set_sharp_from_angle(angle=math.radians(45))
+  modifier=obj.modifiers.new('panel normals','WEIGHTED_NORMAL');modifier.keep_sharp=True;modifier.weight=50
+  bpy.ops.object.modifier_apply(modifier=modifier.name)
  for m in bpy.data.materials:
   if not m.use_nodes:continue
   shader=m.node_tree.nodes.get('Principled BSDF')
@@ -27,6 +44,16 @@ if id=='jdm_i6_turbo':
    shader.inputs['Base Color'].default_value=(.75,.75,.75,1)
   if m.name=='windows':
    shader.inputs['Base Color'].default_value=(.015,.02,.025,1);shader.inputs['Alpha'].default_value=1
+if id=='gt_racer':
+ # Lower rocker inserts use the source's bright cabin aluminium material.
+ for obj in bpy.context.scene.objects:
+  if obj.type!='MESH' or obj.name.startswith('wheel'):continue
+  paint=next((i for i,m in enumerate(obj.data.materials) if m and m.name=='paint_body'),None)
+  if paint is None:continue
+  for face in obj.data.polygons:
+   centre=obj.matrix_world@face.center
+   if obj.data.materials[face.material_index].name=='Metal_alu' and abs(centre.y)>.75 and centre.z<.25:
+    face.material_index=paint
 if id=='corvette_z06':
  import bmesh
  # The source's decal layer intersects the reduced roof and hood surfaces.

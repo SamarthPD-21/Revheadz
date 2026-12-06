@@ -27,7 +27,7 @@ def main():
         if not src.is_file():
             raise FileNotFoundError(src)
         env = os.environ.copy()
-        env.update(VEHICLE_ID=car_id, MAX_TRIS='85000', MAX_TEX='512', TEX_BUDGET='2097152',
+        env.update(VEHICLE_ID=car_id, MAX_TRIS=str(entry.get('maxTris', 85000)), MAX_TEX='512', TEX_BUDGET='2097152',
                    LAMPS='manual' if entry['manualLamps'] else '')
         with tempfile.TemporaryDirectory(prefix='vehicle-import-') as temp:
             temp = Path(temp)

@@ -2,7 +2,7 @@
 Renders each car's model.glb as the picture on its garage card: a three-quarter front view on a
 transparent background, lit like a studio shot. Run through build-cards.sh.
 """
-import sys, math, os, bpy
+import sys, math, os, json, pathlib, bpy
 from mathutils import Vector
 
 argv = sys.argv[sys.argv.index("--") + 1:]
@@ -78,6 +78,9 @@ if PAINT:
 bpy.ops.mesh.primitive_plane_add(size=40, location=(mid.x, mid.y, lo.z))
 floor = bpy.context.object
 floor.is_shadow_catcher = True
+sources = json.loads(pathlib.Path(__file__).with_name("replacement-sources.json").read_text())
+vehicle_id = pathlib.Path(SRC).parent.name
+floor.hide_render = not sources.get(vehicle_id, {}).get("cardShadow", True)
 
 cam_data = bpy.data.cameras.new("cam"); cam_data.lens = 70
 cam = bpy.data.objects.new("cam", cam_data); scene.collection.objects.link(cam)
