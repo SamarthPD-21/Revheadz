@@ -7,6 +7,8 @@ import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.j
 import { MODELS, type ModelEntry } from "../../lib/cruise/models";
 import { specOf } from "../../lib/cruise/specs";
 import type { VehicleConfig } from "../../lib/vehicles/types";
+import { rearRoadLight } from "./carLighting";
+import { fitHeadlamps, headlampMaterial } from "./carHeadlamps";
 import { finishBody } from "./carFinish";
 import { mountWheel, type CarModel } from "./carModel";
 
@@ -193,7 +195,7 @@ function fromScene(scene: THREE.Group, cfg: VehicleConfig, entry: ModelEntry): C
   for (const child of [...scene.children]) body.attach(child);
 
   // 4. materials: lamps the scene can light up, paint in the car's colour, shadows on
-  const head = new THREE.MeshStandardMaterial({ color: 0xf2efe6, emissive: 0xfff6e0, emissiveIntensity: 0.6, roughness: 0.2 });
+  const head = headlampMaterial();
   const tail = new THREE.MeshStandardMaterial({ color: 0x5a0606, emissive: 0xff1a12, emissiveIntensity: 0.5, roughness: 0.3 });
   const paint = new THREE.MeshPhysicalMaterial({ color: new THREE.Color(cfg.ui.accent), metalness: 0.35, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.06 });
   const own = new Set<THREE.Material>([head, tail, paint]);
@@ -224,7 +226,7 @@ function fromScene(scene: THREE.Group, cfg: VehicleConfig, entry: ModelEntry): C
   });
   for (const m of replaced) if (!own.has(m)) disposeMaterial(m);
   // lacquered paint and glass that reflects, so it doesn't look flat (the coats share the old textures)
-  const finish = finishBody(body, new Set([head, tail, paint]));
+  const finish = finishBody(root, new Set([head, tail, paint]));
   for (const m of finish.replaced) {
     own.delete(m);
     m.dispose();
@@ -263,6 +265,10 @@ function fromScene(scene: THREE.Group, cfg: VehicleConfig, entry: ModelEntry): C
     }
   }
   if (!headlights.length) headlights.push(...lensCentres);
+  if (cfg.ui.silhouette !== "formula") {
+    const projectors = fitHeadlamps(body, head, headlights, length);
+    if (projectors) own.add(projectors);
+  }
 
   // Modelled finishers for donor meshes that omit the pipe openings entirely.
   if (calibrated?.some((outlet) => outlet.trim)) {
@@ -282,6 +288,8 @@ function fromScene(scene: THREE.Group, cfg: VehicleConfig, entry: ModelEntry): C
       body.add(rim, bore);
     });
   }
+
+  if (cfg.ui.silhouette !== "formula") rearRoadLight(body, tail, new THREE.Vector3(-0.03, 0.5, 0));
 
   // 5. a soft patch of shadow under it
   const blobMat = contactShadowMaterial();

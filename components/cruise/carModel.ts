@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import { rearRoadLight } from "./carLighting";
+import { fitHeadlamps, headlampMaterial } from "./carHeadlamps";
 import type { ExhaustOutlet } from "./effects";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import type { VehicleConfig } from "../../lib/vehicles/types";
@@ -349,7 +351,7 @@ export function buildCar(cfg: VehicleConfig): CarModel {
   const carbonDarkM = std("carbonDark", () => new THREE.MeshStandardMaterial({ color: 0x0e0f12, metalness: 0.4, roughness: 0.35, map: carbonMap() }));
   const tintedGlassM = std("tinted", () => new THREE.MeshPhysicalMaterial({ color: 0x05070a, metalness: 0.05, roughness: 0.03, clearcoat: 1, side: THREE.DoubleSide, transparent: true, opacity: 0.5, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }));
   const wellM = std("well", () => new THREE.MeshStandardMaterial({ color: 0x0a0a0c, roughness: 0.95, side: THREE.DoubleSide }));
-  const head = new THREE.MeshStandardMaterial({ color: 0xf2efe6, emissive: 0xfff6e0, emissiveIntensity: 0.6, roughness: 0.2 });
+  const head = headlampMaterial();
   const tail = new THREE.MeshStandardMaterial({ color: 0x5a0606, emissive: 0xff1a12, emissiveIntensity: 0.5, roughness: 0.3 });
   own.push(head, tail);
 
@@ -730,6 +732,12 @@ export function buildCar(cfg: VehicleConfig): CarModel {
   });
   const exhausts = tips.length ? tips : exhaustTips(cfg).map(([x, y, z]) => new THREE.Vector3(x, y, z));
   const wheelbaseMid = wheels.length ? wheels.reduce((s, w) => s + w.r, 0) / wheels.length : 0.33;
+  if (kind !== "formula") {
+    const projectors = fitHeadlamps(body, head, headlights, length);
+    if (projectors) own.push(projectors);
+  }
+  if (kind !== "formula") rearRoadLight(body, tail, new THREE.Vector3(-0.03, 0.5, 0));
+
   return {
     root,
     body,

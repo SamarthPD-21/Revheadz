@@ -1,6 +1,7 @@
 import * as THREE from "three";
 
 const PAINT = /paint|body/i;
+const METAL = /chrome|(?:^|[_ .-])rim|alloy|aluminium|aluminum|jante/i;
 const GLASS = /glass|window|windscreen|windshield|lens/i;
 
 /** Area of a mesh's triangles, in its own units. */
@@ -36,7 +37,11 @@ function lacquered(m: THREE.MeshStandardMaterial): THREE.MeshPhysicalMaterial {
   const bakedShell = Boolean(m.map) && !PAINT.test(m.name);
   coat.clearcoat = bakedShell ? 0.38 : 1;
   coat.clearcoatRoughness = bakedShell ? 0.24 : 0.05;
-  coat.roughness = Math.min(coat.roughness, 0.45);
+  coat.roughness = THREE.MathUtils.clamp(coat.roughness, 0.22, 0.45);
+  coat.metalness = Math.min(coat.metalness, 0.5);
+  coat.emissive.set(0);
+  coat.emissiveIntensity = 0;
+  coat.emissiveMap = null;
   return coat;
 }
 
@@ -50,20 +55,27 @@ export function finishBody(body: THREE.Object3D, skip: Set<THREE.Material>): { r
   const area = new Map<THREE.MeshStandardMaterial, number>();
   const scale = new THREE.Vector3();
   body.traverse((o) => {
-    if (!(o instanceof THREE.Mesh) || Array.isArray(o.material)) return;
-    const m = o.material;
-    if (!(m instanceof THREE.MeshStandardMaterial) || skip.has(m)) return;
+    if (!(o instanceof THREE.Mesh)) return;
     o.getWorldScale(scale);
-    area.set(m, (area.get(m) ?? 0) + meshArea(o.geometry) * scale.x * scale.y);
+    const materials = Array.isArray(o.material) ? o.material : [o.material];
+    for (const m of materials) {
+      if (!(m instanceof THREE.MeshStandardMaterial) || skip.has(m)) continue;
+      area.set(m, (area.get(m) ?? 0) + meshArea(o.geometry) * scale.x * scale.y / materials.length);
+    }
   });
 
   for (const m of area.keys()) {
-    if (!isGlass(m)) continue;
-    m.roughness = Math.min(m.roughness, 0.05);
-    m.metalness = 0;
+    if (isGlass(m)) {
+      m.roughness = Math.min(m.roughness, 0.05);
+      m.metalness = 0;
+      m.envMapIntensity = 1;
+    } else if (METAL.test(m.name)) {
+      m.metalness = Math.max(m.metalness, 0.85);
+      m.roughness = THREE.MathUtils.clamp(m.roughness, 0.16, 0.32);
+    }
   }
 
-  const solid = [...area.keys()].filter((m) => !isGlass(m) && !(m instanceof THREE.MeshPhysicalMaterial && m.clearcoat > 0));
+  const solid = [...area.keys()].filter((m) => !isGlass(m) && !METAL.test(m.name) && !(m instanceof THREE.MeshPhysicalMaterial && m.clearcoat > 0));
   let paints = solid.filter((m) => PAINT.test(m.name));
   if (!paints.length) {
     const bright = solid.filter((m) => !isDark(m));
@@ -71,7 +83,8 @@ export function finishBody(body: THREE.Object3D, skip: Set<THREE.Material>): { r
   }
   const coats = new Map(paints.map((m) => [m as THREE.Material, lacquered(m)]));
   body.traverse((o) => {
-    if (o instanceof THREE.Mesh && !Array.isArray(o.material) && coats.has(o.material)) o.material = coats.get(o.material)!;
+    if (!(o instanceof THREE.Mesh)) return;
+    o.material = Array.isArray(o.material) ? o.material.map((m) => coats.get(m) ?? m) : coats.get(o.material) ?? o.material;
   });
   return { replaced: [...coats.keys()], added: [...coats.values()] };
 }

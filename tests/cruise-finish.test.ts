@@ -50,3 +50,38 @@ describe("cruise: a downloaded car's paint and glass", () => {
     expect(added).toEqual([paint.material]);
   });
 });
+
+it("removes baked emission from paint without changing a lamp", () => {
+  const paint = part("paint", 0x225599, 2, { emissive: 0x225599, emissiveIntensity: 2, metalness: 1, roughness: 0 });
+  const lamp = part("head", 0xffffff, 1, { emissive: 0xffffff, emissiveIntensity: 4 });
+  finishBody(car(paint, lamp), new Set([lamp.material]));
+  const m = paint.material as THREE.MeshPhysicalMaterial;
+  expect(m.emissiveIntensity).toBe(0);
+  expect(m.emissive.getHex()).toBe(0);
+  expect(m.metalness).toBeLessThanOrEqual(0.5);
+  expect(m.roughness).toBeGreaterThanOrEqual(0.22);
+  expect((lamp.material as THREE.MeshStandardMaterial).emissiveIntensity).toBe(4);
+});
+
+it("finishes material arrays while preserving chrome and glass", () => {
+  const paint = new THREE.MeshStandardMaterial({ name: "body", color: 0xcc2020 });
+  const glass = new THREE.MeshStandardMaterial({ name: "window", roughness: 0.7, transparent: true, opacity: 0.2 });
+  const chrome = new THREE.MeshStandardMaterial({ name: "rim_chrome", roughness: 0.8 });
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(), [paint, glass, chrome]);
+  const root = new THREE.Group();
+  root.add(mesh);
+  finishBody(root, new Set());
+  expect(mesh.material[0]).toBeInstanceOf(THREE.MeshPhysicalMaterial);
+  expect(mesh.material[1]).toBe(glass);
+  expect(glass.roughness).toBe(0.05);
+  expect(chrome.metalness).toBe(0.85);
+  expect(chrome.roughness).toBe(0.32);
+});
+
+it("keeps dark trim matte when finishing rims", () => {
+  const trim = part("trim", 0x080808, 2, { metalness: 0, roughness: 0.8 });
+  const rim = part("rim_alloy", 0x888888, 1);
+  finishBody(car(trim, rim), new Set());
+  expect((trim.material as THREE.MeshStandardMaterial).roughness).toBe(0.8);
+  expect((trim.material as THREE.MeshStandardMaterial).metalness).toBe(0);
+});
