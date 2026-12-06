@@ -9,6 +9,7 @@ import { AudioEngine } from "../../lib/audio/AudioEngine";
 import { SpeedHold, autoShift, safeSpeedKmh } from "../../lib/cruise/autopilot";
 import { chassisOf } from "../../lib/cruise/handling";
 import { roadModel } from "../../lib/cruise/specs";
+import { filterSteering, steeringPressure } from "../../lib/input/steering";
 import { InputManager } from "../../lib/input/InputManager";
 import { Simulation } from "../../lib/sim/Simulation";
 import type { SimListener } from "../../lib/sim/types";
@@ -35,7 +36,7 @@ import { SettingsPanel } from "./SettingsPanel";
 import { drawMinimap } from "./minimap";
 import { Odometer, loadOdometer, saveOdometer } from "./Odometer";
 import { DEFAULTS, graphicsOf, type Settings } from "./settings";
-import { NO_STEER, steerFrom, steerHold, type SteerHeld } from "./touchSteer";
+import { NO_STEER, steerHold, type SteerHeld } from "./touchSteer";
 import { DriveMore } from "../DriveMore";
 import { useGestureResume } from "../useGestureResume";
 import { blockTouchMenu } from "../press";
@@ -219,12 +220,14 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   const [rig] = useState(() => createRig(vehicle, setPending));
   const sceneRef = useRef<CruiseScene | null>(null);
   const steerKeys = useRef(new Set<string>());
-  /** Touch steering: -1, 0 or 1 from the on-screen arrows. */
+  /** Touch steering pressure, -1 to 1 from the on-screen arrows. */
   const touchSteer = useRef(0);
   const steerHeld = useRef<SteerHeld>(NO_STEER);
+  const steerPressure = useRef({ left: 1, right: 1 });
+  const steerStart = useRef({ left: 0, right: 0 });
   const releaseSteer = (dir: -1 | 1) => {
     steerHeld.current = steerHold(steerHeld.current, dir, false);
-    touchSteer.current = steerFrom(steerHeld.current);
+    touchSteer.current = (steerHeld.current.right ? steerPressure.current.right : 0) - (steerHeld.current.left ? steerPressure.current.left : 0);
   };
   // a phone locked or switched away mid-corner comes back with its hands off the wheel
   useEffect(() => {
@@ -454,6 +457,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     let frames = 0;
     let fpsAt = performance.now();
     let lastGrip = 0;
+    let filteredSteer = 0;
 
     const tick = (now: number) => {
       raf = requestAnimationFrame(tick);
@@ -511,7 +515,9 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         ambience.update(sim.state.speedKmh, s.weather === "rain", { slide: Math.max(u.slide, Math.max(0, (sim.state.wheelspin ?? 0) - 0.2), sim.state.locked ? 0.8 : 0), surface });
       }
       const keys = steerKeys.current;
-      const steer = clampUnit((STEER_RIGHT.some((k) => keys.has(k)) ? 1 : 0) - (STEER_LEFT.some((k) => keys.has(k)) ? 1 : 0) + touchSteer.current + tiltSteerRef.current);
+      const targetSteer = clampUnit((STEER_RIGHT.some((k) => keys.has(k)) ? 1 : 0) - (STEER_LEFT.some((k) => keys.has(k)) ? 1 : 0) + touchSteer.current + tiltSteerRef.current);
+      filteredSteer = filterSteering(filteredSteer, targetSteer, sim.state.speedKmh / 3.6, dt);
+      const steer = filteredSteer;
       scene.frame(dt, {
         speedKmh: sim.state.speedKmh, reverse: sim.state.gear === -1,
         throttle: sim.input.throttle, brake: sim.input.brake, wheelspin: sim.state.wheelspin ?? 0,
@@ -838,22 +844,6 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       </div>
 
       <PhoneDash state={sim.state} redlineRpm={vehicle.engine.redlineRpm} accent={accent} />
-      <div className="cruise-rotate" role="alert">
-        <svg viewBox="0 0 48 48" aria-hidden>
-          <rect x="15" y="6" width="18" height="32" rx="3" fill="none" stroke="currentColor" strokeWidth="2.5" />
-          <path d="M38 30a14 14 0 01-12 12m0 0l4-1m-4 1l1-4" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-        <p>Turn your phone sideways to drive</p>
-        {/* or get out of here without turning it */}
-        <div className="cruise-rotate-ways">
-          <Link href={`/drive/${vehicle.id}`} className="chip">
-            Drive it on the strip
-          </Link>
-          <Link href="/cruise" className="chip">
-            Pick another car
-          </Link>
-        </div>
-      </div>
       <div className="track-cluster cruise-cluster">
         <div className="track-lights">
           <ShiftLights state={sim.state} redlineRpm={vehicle.engine.redlineRpm} />
@@ -915,8 +905,16 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
               aria-label={dir < 0 ? "Steer left" : "Steer right"}
               onPointerDown={(e) => {
                 e.currentTarget.setPointerCapture(e.pointerId);
+                steerStart.current[dir < 0 ? "left" : "right"] = e.clientY;
+                steerPressure.current[dir < 0 ? "left" : "right"] = 1;
                 steerHeld.current = steerHold(steerHeld.current, dir, true);
-                touchSteer.current = steerFrom(steerHeld.current);
+                touchSteer.current = (steerHeld.current.right ? steerPressure.current.right : 0) - (steerHeld.current.left ? steerPressure.current.left : 0);
+              }}
+              onPointerMove={(e) => {
+                if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+                const side = dir < 0 ? "left" : "right";
+                steerPressure.current[side] = steeringPressure(steerStart.current[side], e.clientY, e.currentTarget.clientHeight);
+                touchSteer.current = (steerHeld.current.right ? steerPressure.current.right : 0) - (steerHeld.current.left ? steerPressure.current.left : 0);
               }}
               onPointerUp={() => releaseSteer(dir)}
               onPointerCancel={() => releaseSteer(dir)}
