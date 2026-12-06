@@ -3,7 +3,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { hash2, mulberry32 } from "../../lib/cruise/noise";
 import { barrierAt, Barriers } from "../../lib/cruise/barriers";
 import type { Progress } from "../../lib/cruise/progress";
-import { HIGHWAY_HALF, ROAD_HALF, ROAD_SECTION, STEP, WATER_Y, bankOf, rightOf, sectionDrop, type RoadPoint } from "../../lib/cruise/road";
+import { HIGHWAY_HALF, ROAD_HALF, ROAD_SECTION, STEP, WATER_Y, rightOf, surfaceY, sectionDrop, type RoadPoint } from "../../lib/cruise/road";
 import { GRID_M } from "../../lib/cruise/ground";
 import { Landscape, RoadDistance, WILD_M } from "../../lib/cruise/terrain";
 
@@ -50,9 +50,9 @@ type TreeKind = "pine" | "broad" | "bush" | "rock" | "grass";
 const lin = (c: number) => Math.pow(c, 2.2);
 const KINDS: TreeKind[] = ["pine", "broad", "bush", "rock", "grass"];
 /** How close new road has to come to built ground to make it rebuild (the road's verge and banks), m. */
-const REACH = 60;
+const REACH = 180;
 /** Instances per kind, at most. */
-const CAP: Record<TreeKind, number> = { pine: 70000, broad: 70000, bush: 60000, rock: 40000, grass: 60000 };
+const CAP: Record<TreeKind, number> = { pine: 18000, broad: 18000, bush: 12000, rock: 12000, grass: 40000 };
 
 /**
  * A built tile's ground, kept so it never has to be worked out again: heights (with their
@@ -149,9 +149,9 @@ function roadTexture(solid = false, highway = false): THREE.CanvasTexture {
     for (const lane of [0.3, 0.7]) x.fillRect(W * lane - 2.5, 0, 5, H * (4.5 / DASH_PERIOD));
   }
   // wear: a few cracks and tar patches
-  x.strokeStyle = "rgba(8,8,10,0.6)";
+  x.strokeStyle = "rgba(8,8,10,0.32)";
   x.lineWidth = 1.5;
-  for (let i = 0; i < 14; i++) {
+  for (let i = 0; i < 4; i++) {
     let u = W * (0.15 + rand() * 0.7);
     let v = rand() * H;
     x.beginPath();
@@ -232,8 +232,8 @@ function rippleNormals(): THREE.DataTexture {
 
 /**
  * Tiling detail for the ground, worked in world space by the terrain's shader so the land
- * isn't flat colour up close: fine grain (red), clumps (green), broad patches (blue), and
- * scattered wildflower specks (alpha). Periodic value noise, so it repeats without a seam.
+ * isn't flat colour up close: fine grain (red), clumps (green) and broad patches (blue).
+ * Periodic value noise, so it repeats without a seam.
  */
 function groundDetail(): THREE.DataTexture {
   const N = 256;
@@ -279,23 +279,6 @@ function groundDetail(): THREE.DataTexture {
       data[k + 2] = octaves(x, y, [2, 4, 8]) * 255;
     }
   }
-  // wildflowers: small soft dots, their shade (in the dot's value) picking the colour
-  for (let n = 0; n < 900; n++) {
-    const cx = rand() * N;
-    const cy = rand() * N;
-    const r = 1.6 + rand() * 1.6;
-    const shade = 0.25 + rand() * 0.75;
-    for (let dy = -4; dy <= 4; dy++) {
-      for (let dx = -4; dx <= 4; dx++) {
-        const d = Math.hypot(dx, dy) / r;
-        if (d > 1) continue;
-        const px = (Math.floor(cx + dx) + N) % N;
-        const py = (Math.floor(cy + dy) + N) % N;
-        const k = (py * N + px) * 4 + 3;
-        data[k] = Math.max(data[k], shade * 255 * (1 - d * d));
-      }
-    }
-  }
   const t = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.generateMipmaps = true;
@@ -306,13 +289,17 @@ function groundDetail(): THREE.DataTexture {
 }
 
 /** Low-poly plants and rocks, each one mesh with its colours baked in. */
-function plantGeometry(kind: TreeKind): THREE.BufferGeometry {
+function plantGeometry(kind: TreeKind, distant = false): THREE.BufferGeometry {
   const part = (g: THREE.BufferGeometry, color: [number, number, number], y: number, sx = 1, sy = 1, sz = 1, ox = 0, oz = 0) => {
     g.scale(sx, sy, sz);
     g.translate(ox, y, oz);
     const n = g.index ? g.toNonIndexed() : g;
     const cols = new Float32Array(n.getAttribute("position").count * 3);
-    for (let i = 0; i < cols.length; i += 3) cols.set([lin(color[0]), lin(color[1]), lin(color[2])], i);
+    const pos = n.getAttribute("position");
+    for (let i = 0; i < pos.count; i++) {
+      const shade = 0.84 + 0.12 * Math.sin(pos.getX(i) * 5.3 + pos.getZ(i) * 3.7) + Math.min(0.14, pos.getY(i) * 0.025);
+      cols.set([lin(color[0] * shade), lin(color[1] * shade), lin(color[2] * shade)], i * 3);
+    }
     n.setAttribute("color", new THREE.Float32BufferAttribute(cols, 3));
     n.deleteAttribute("uv");
     return n;
@@ -320,30 +307,40 @@ function plantGeometry(kind: TreeKind): THREE.BufferGeometry {
   const trunk: [number, number, number] = [0.3, 0.2, 0.13];
   let parts: THREE.BufferGeometry[];
   if (kind === "pine") {
-    parts = [
-      part(new THREE.CylinderGeometry(0.12, 0.2, 1.6, 5), trunk, 0.8),
-      part(new THREE.ConeGeometry(1.6, 3, 7), [0.11, 0.25, 0.13], 2.6),
-      part(new THREE.ConeGeometry(1.2, 2.5, 7), [0.13, 0.29, 0.15], 4.0),
-      part(new THREE.ConeGeometry(0.75, 2, 7), [0.15, 0.32, 0.17], 5.3),
-    ];
+    parts = [part(new THREE.CylinderGeometry(0.08, 0.18, 4.4, 5), trunk, 2.2)];
+    const rand = mulberry32(31);
+    const layers = distant ? 3 : 7;
+    for (let k = 0; k < layers; k++) {
+      const t = k / (layers - 1);
+      const crown = new THREE.ConeGeometry(1.7 * (1 - t * 0.8), 2.6 - t, distant ? 6 : 10, 1, true);
+      const pos = crown.getAttribute("position");
+      for (let i = 0; i < pos.count; i++) {
+        const r = 0.82 + rand() * 0.32;
+        pos.setXYZ(i, pos.getX(i) * r, pos.getY(i) + (rand() - 0.5) * 0.24, pos.getZ(i) * r);
+      }
+      crown.computeVertexNormals();
+      parts.push(part(crown, [0.14 + t * 0.04, 0.26 + t * 0.06, 0.12 + t * 0.03], 2.1 + t * 4.1, 1, 1, 0.9, Math.sin(k * 2.4) * 0.16, Math.cos(k * 2.4) * 0.16));
+    }
   } else if (kind === "broad") {
-    parts = [
-      part(new THREE.CylinderGeometry(0.16, 0.26, 2.4, 6), trunk, 1.2),
-      part(new THREE.IcosahedronGeometry(1.9, 0), [0.24, 0.4, 0.14], 3.6, 1, 0.85, 1),
-      part(new THREE.IcosahedronGeometry(1.3, 0), [0.28, 0.45, 0.16], 4.3, 1, 0.9, 1, 0.7, 0.4),
-      part(new THREE.IcosahedronGeometry(1.2, 0), [0.22, 0.37, 0.13], 3.9, 1, 0.9, 1, -0.6, -0.5),
-    ];
+    parts = [part(new THREE.CylinderGeometry(0.12, 0.23, 3.2, 6), trunk, 1.6)];
+    const rand = mulberry32(17);
+    const lobes = distant ? 3 : 7;
+    for (let k = 0; k < lobes; k++) {
+      const a = k * 2.4;
+      const r = k === 0 ? 0 : 0.85 + rand() * 0.6;
+      parts.push(part(new THREE.IcosahedronGeometry(1.3 + rand() * 0.6, distant ? 0 : 1), [0.25 + rand() * 0.06, 0.36 + rand() * 0.07, 0.12], 3.2 + rand() * 1.7, 1, 0.9, 1, Math.sin(a) * r, Math.cos(a) * r));
+    }
   } else if (kind === "grass") {
     // three crossed blades, dark at the root and catching the light at the tips
     parts = [0, 1, 2].map((k) => {
       const a = (k / 3) * Math.PI + 0.3;
       const g = new THREE.BufferGeometry();
-      const w = 0.09;
+      const w = 0.025;
       const c = Math.cos(a) * w;
       const sz = Math.sin(a) * w;
-      const lean = 0.12 * (k - 1);
-      g.setAttribute("position", new THREE.Float32BufferAttribute([-c, 0, -sz, c, 0, sz, lean, 0.55 + 0.1 * k, lean * 0.5], 3));
-      g.setAttribute("color", new THREE.Float32BufferAttribute([0.35, 0.35, 0.35, 0.35, 0.35, 0.35, 1.1, 1.1, 1.1].map(lin), 3));
+      const lean = 0.06 * (k - 1);
+      g.setAttribute("position", new THREE.Float32BufferAttribute([-c, 0, -sz, c, 0, sz, lean, 0.22 + 0.055 * k, lean * 0.5], 3));
+      g.setAttribute("color", new THREE.Float32BufferAttribute([0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 1.08, 1.08, 1.08].map(lin), 3));
       return g;
     });
     const merged = mergeGeometries(parts)!;
@@ -408,7 +405,10 @@ export class World {
   /** Every tile's triangles index the same way (each gets its own copy: buffers are freed per tile). */
   private readonly tileIndex: Uint16Array;
   private readonly plants = {} as Record<TreeKind, THREE.InstancedMesh>;
+  private readonly distantPlants: Partial<Record<TreeKind, THREE.InstancedMesh>> = {};
   private plantsDirty = false;
+  private readonly groundQuality = { value: 1 };
+  private readonly surfaces: THREE.Texture[] = [];
   /** Wind for every swaying plant: time, and how hard it's blowing. */
   private readonly wind = { uTime: { value: 0 }, uWind: { value: 1 } };
   private readonly ripples: THREE.DataTexture;
@@ -456,7 +456,7 @@ export class World {
     this.tileIndex = new Uint16Array(idx);
 
     for (const kind of KINDS) {
-      const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: kind !== "grass", roughness: 0.92, envMapIntensity: 0.3, side: kind === "grass" ? THREE.DoubleSide : THREE.FrontSide });
+      const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: kind === "rock", roughness: 0.92, envMapIntensity: 0.3, side: kind === "grass" ? THREE.DoubleSide : THREE.FrontSide });
       if (kind !== "rock") this.sway(mat, kind === "grass" ? 0 : 0.8, kind === "grass" ? 0.16 : 0.035);
       const m = new THREE.InstancedMesh(plantGeometry(kind), mat, CAP[kind]);
       m.count = 0;
@@ -464,6 +464,14 @@ export class World {
       m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(CAP[kind] * 3), 3);
       this.plants[kind] = m;
       this.group.add(m);
+      if (kind === "pine" || kind === "broad") {
+        const far = new THREE.InstancedMesh(plantGeometry(kind, true), mat, CAP[kind]);
+        far.count = 0;
+        far.frustumCulled = false;
+        far.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(CAP[kind] * 3), 3);
+        this.distantPlants[kind] = far;
+        this.group.add(far);
+      }
     }
 
     this.detailGround(maxAnisotropy);
@@ -514,18 +522,30 @@ export class World {
   /**
    * Gives the ground texture up close: the detail map's grain and clumps over the baked colours,
    * fading out with distance (where it would only shimmer), broad patches that drift the colour
-   * a little, and wildflowers dotted through the grass near the car.
+   * a little, with photographed grass, soil and rock following the slope.
    */
   private detailGround(maxAnisotropy: number) {
     this.detail.anisotropy = maxAnisotropy;
+    const loader = new THREE.TextureLoader();
+    for (const name of ["grass", "dirt", "rock"]) {
+      const tex = loader.load(`/textures/cruise/${name}.webp`);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = Math.min(4, maxAnisotropy);
+      this.surfaces.push(tex);
+    }
     const mat = this.terrainMat;
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uDetail = { value: this.detail };
+      shader.uniforms.uGrass = { value: this.surfaces[0] };
+      shader.uniforms.uDirt = { value: this.surfaces[1] };
+      shader.uniforms.uRock = { value: this.surfaces[2] };
+      shader.uniforms.uGroundQuality = this.groundQuality;
       shader.vertexShader = shader.vertexShader
-        .replace("#include <common>", "#include <common>\nvarying vec3 vGround;")
-        .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvGround = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;");
+        .replace("#include <common>", "#include <common>\nvarying vec3 vGround; varying vec3 vSlope;")
+        .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvGround = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz; vSlope = normalize(mat3(modelMatrix) * normal);");
       shader.fragmentShader = shader.fragmentShader
-        .replace("#include <common>", "#include <common>\nuniform sampler2D uDetail;\nvarying vec3 vGround;")
+        .replace("#include <common>", "#include <common>\nuniform sampler2D uDetail, uGrass, uDirt, uRock; uniform float uGroundQuality;\nvarying vec3 vGround; varying vec3 vSlope;")
         .replace(
           "#include <color_fragment>",
           `#include <color_fragment>
@@ -542,11 +562,21 @@ export class World {
             // broad patches: greener and darker in some, sunnier in others
             c = mix( c, c * vec3( 1.12, 1.06, 0.82 ), smoothstep( 0.45, 0.75, broad ) * green * 0.8 );
             c = mix( c, c * vec3( 0.82, 0.95, 0.85 ), ( 1.0 - smoothstep( 0.25, 0.55, broad ) ) * green * 0.7 );
-            // wildflowers in the grass near the car: white, yellow, and the odd purple
-            float f = texture2D( uDetail, vGround.xz / 5.0 + vec2( 0.37, 0.61 ) ).a;
-            float bloom = smoothstep( 0.18, 0.4, f ) * green * ( 1.0 - smoothstep( 25.0, 90.0, dist ) ) * smoothstep( 0.4, 0.6, clump );
-            vec3 petal = f > 0.75 ? vec3( 0.9, 0.88, 0.8 ) : f > 0.45 ? vec3( 0.85, 0.68, 0.12 ) : vec3( 0.42, 0.25, 0.55 );
-            c = mix( c, petal, bloom * 0.85 );
+            vec2 uv = vGround.xz / 9.0;
+            vec3 meadow = texture2D( uGrass, uv ).rgb;
+            vec3 soil = texture2D( uDirt, uv * 0.73 ).rgb;
+            vec3 rock = texture2D( uRock, vGround.xz / 18.0 ).rgb;
+            vec3 weights = pow( abs( normalize(vSlope) ), vec3(4.0) );
+            weights /= max(0.001, weights.x + weights.y + weights.z);
+            if (uGroundQuality > 0.5 && weights.y < 0.95) {
+              rock = rock * weights.y
+                + texture2D( uRock, vGround.zy / 18.0 ).rgb * weights.x
+                + texture2D( uRock, vGround.xy / 18.0 ).rgb * weights.z;
+            }
+            float slope = 1.0 - abs(normalize(vSlope).y);
+            vec3 grain = mix(soil / vec3(0.24, 0.20, 0.14), meadow / vec3(0.16, 0.20, 0.10), green);
+            grain = mix(grain, rock / vec3(0.25), smoothstep(0.12, 0.4, slope));
+            c *= mix(vec3(1.0), clamp(grain, vec3(0.35), vec3(2.0)), near * 0.7);
             diffuseColor.rgb = c;
           }`,
         );
@@ -578,6 +608,10 @@ export class World {
    * frames: tiles beyond the new reach go, missing ones are built nearest first.
    */
   setRange(range: Range): void {
+    if (typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches) {
+      range = { ...range, ring: Math.min(range.ring, 3), trees: Math.min(range.trees, 2), grass: Math.min(range.grass, 1), far: Math.min(range.far, 44), density: Math.min(range.density, 0.55) };
+    }
+    this.groundQuality.value = range.ring > 3 ? 1 : 0;
     const old = this.range;
     if (old.ring === range.ring && old.trees === range.trees && old.grass === range.grass && old.far === range.far && old.density === range.density) return;
     this.range = range;
@@ -867,11 +901,12 @@ export class World {
         const g = this.land.ground(x, z, q[0], q[1]);
         const roll = rand();
         let kind: TreeKind | null = null;
-        if (roll < g.trees * 0.8) kind = g.dry > 0.55 ? "broad" : g.y > 45 || rand() < 0.55 ? "pine" : "broad";
+        if (roll < g.trees * 0.42) kind = g.dry > 0.55 ? "broad" : g.y > 100 || rand() < 0.35 ? "pine" : "broad";
         else if (roll > 0.985 - g.dry * 0.04) kind = g.dry > 0.6 && rand() < 0.6 ? "bush" : "rock";
         else if (g.dry > 0.55 && roll > 0.93) kind = "bush";
         if (!kind || g.y < WATER_Y + 1) continue;
-        const scale = kind === "rock" ? 0.5 + rand() * 1.8 : 0.7 + rand() * 0.75;
+        if (kind === "rock" && mulberry32(hash2(Math.floor(x / 90), Math.floor(z / 90), this.land.seed + 53))() > 0.35) continue;
+        const scale = kind === "rock" ? 0.5 + rand() * 1.8 : 0.65 + rand() * rand() * 1.2;
         const tint = 0.82 + rand() * 0.36;
         const autumn = kind === "broad" ? g.dry : 0;
         // broadleaves turn gold in dry country
@@ -931,43 +966,46 @@ export class World {
   private fillPlants() {
     this.plantsDirty = false;
     for (const kind of KINDS) {
-      const mesh = this.plants[kind];
-      const cap = mesh.instanceMatrix.count;
-      const mats = mesh.instanceMatrix.array as Float32Array;
-      const cols = mesh.instanceColor!.array as Float32Array;
-      let n = 0;
-      for (const tile of this.tiles.values()) {
-        const { ix, iz } = tile;
-        const ring = Math.hypot(ix - this.camTile.x, iz - this.camTile.z);
-        if (ring > (kind === "grass" ? this.range.grass : this.range.trees + 0.5)) continue;
-        tile.ready ??= readyPlants(tile.plants);
-        const src = tile.ready[kind];
-        const count = src.cols.length / 3;
-        // far off, the fog and the count hide every other tree
-        // far off, the fog and the count hide every other tree; a lower density thins them all
-        const thin = ring > this.range.trees - 0.5 && kind !== "rock" && kind !== "grass" ? 2 : 1;
-        const stride = thin / this.range.density;
-        if (stride > 1.01) {
-          for (let f = 0; f < count && n < cap; f += stride, n++) {
-            const i = Math.floor(f);
-            mats.set(src.mats.subarray(i * 16, i * 16 + 16), n * 16);
-            cols.set(src.cols.subarray(i * 3, i * 3 + 3), n * 3);
+      const targets = [this.plants[kind], this.distantPlants[kind]].filter((m): m is THREE.InstancedMesh => !!m);
+      for (const mesh of targets) {
+        const distant = mesh === this.distantPlants[kind];
+        const cap = mesh.instanceMatrix.count;
+        const mats = mesh.instanceMatrix.array as Float32Array;
+        const cols = mesh.instanceColor!.array as Float32Array;
+        let n = 0;
+        for (const tile of this.tiles.values()) {
+          const { ix, iz } = tile;
+          const ring = Math.hypot(ix - this.camTile.x, iz - this.camTile.z);
+          if (ring > (kind === "grass" ? this.range.grass : this.range.trees + 0.5)) continue;
+          if (this.distantPlants[kind] && (ring > 1.8) !== distant) continue;
+          tile.ready ??= readyPlants(tile.plants);
+          const src = tile.ready[kind];
+          const count = src.cols.length / 3;
+          // far off, the fog and the count hide every other tree; a lower density thins them all
+          const thin = ring > this.range.trees - 0.5 && kind !== "rock" && kind !== "grass" ? 2 : 1;
+          const stride = thin / this.range.density;
+          if (stride > 1.01) {
+            for (let f = 0; f < count && n < cap; f += stride, n++) {
+              const i = Math.floor(f);
+              mats.set(src.mats.subarray(i * 16, i * 16 + 16), n * 16);
+              cols.set(src.cols.subarray(i * 3, i * 3 + 3), n * 3);
+            }
+          } else {
+            const take = Math.min(count, cap - n);
+            mats.set(src.mats.subarray(0, take * 16), n * 16);
+            cols.set(src.cols.subarray(0, take * 3), n * 3);
+            n += take;
           }
-        } else {
-          const take = Math.min(count, cap - n);
-          mats.set(src.mats.subarray(0, take * 16), n * 16);
-          cols.set(src.cols.subarray(0, take * 3), n * 3);
-          n += take;
         }
+        mesh.count = n;
+        // upload only what's drawn
+        mesh.instanceMatrix.clearUpdateRanges();
+        mesh.instanceMatrix.addUpdateRange(0, n * 16);
+        mesh.instanceMatrix.needsUpdate = true;
+        mesh.instanceColor!.clearUpdateRanges();
+        mesh.instanceColor!.addUpdateRange(0, n * 3);
+        mesh.instanceColor!.needsUpdate = true;
       }
-      mesh.count = n;
-      // upload only what's drawn
-      mesh.instanceMatrix.clearUpdateRanges();
-      mesh.instanceMatrix.addUpdateRange(0, n * 16);
-      mesh.instanceMatrix.needsUpdate = true;
-      mesh.instanceColor!.clearUpdateRanges();
-      mesh.instanceColor!.addUpdateRange(0, n * 3);
-      mesh.instanceColor!.needsUpdate = true;
     }
   }
 
@@ -1059,11 +1097,10 @@ export class World {
       const s = (i0 + i) * STEP;
       const p = road.at(s, this.pt);
       const [rx, rz] = rightOf(p.heading);
-      const bank = bankOf(p.curvature);
       for (const [baseD, dy, u] of SECTION) {
         const half = p.halfWidth!;
         const d = Math.abs(baseD) <= ROAD_HALF ? baseD * half / ROAD_HALF : Math.sign(baseD) * (Math.abs(baseD) + half - ROAD_HALF);
-        pos.push(p.x + rx * d - ox, p.y - bank * d + dy - oy, p.z + rz * d - oz);
+        pos.push(p.x + rx * d - ox, surfaceY(p, d) + dy - oy, p.z + rz * d - oz);
         uv.push(u, s / DASH_PERIOD);
       }
     }
@@ -1110,7 +1147,7 @@ export class World {
         const p = road.at(s, this.pt);
         const [rx, rz] = rightOf(p.heading);
         const d = side * barrierAt(s);
-        const base = p.y - bankOf(p.curvature) * d + sectionDrop(d, p.halfWidth) - oy;
+        const base = surfaceY(p, d) + sectionDrop(d, p.halfWidth) - oy;
         const ring = W.map(([out, h]) => {
           const dd = d + side * out;
           return [p.x + rx * dd - ox, base + h, p.z + rz * dd - oz];
@@ -1165,7 +1202,7 @@ export class World {
       const outside = p.curvature > 0 ? -1 : 1; // a right-hand bend's outside is on the left
       const [rx, rz] = rightOf(p.heading);
       const d = outside * (barrierAt(sAt) + 0.7);
-      const base = p.y - bankOf(p.curvature) * d + sectionDrop(d, p.halfWidth) - oy;
+      const base = surfaceY(p, d) + sectionDrop(d, p.halfWidth) - oy;
       // facing back down the road (towards the car coming), turned a little towards the lane
       m4s.makeRotationY(-p.heading - Math.PI / 2 + outside * 0.25);
       m4s.setPosition(p.x + rx * d - ox, base, p.z + rz * d - oz);
@@ -1239,7 +1276,7 @@ export class World {
         if (rails.has((i0 + i) * STEP, side)) continue;
         const d = side * (p.halfWidth! + 1.15);
         m4.makeRotationY(-p.heading);
-        m4.setPosition(p.x + rx * d - ox, p.y - bankOf(p.curvature) * d - 0.12 - oy, p.z + rz * d - oz);
+        m4.setPosition(p.x + rx * d - ox, surfaceY(p, d) - 0.12 - oy, p.z + rz * d - oz);
         posts.setMatrixAt(n, m4);
         refl.setMatrixAt(n, m4);
         n++;
@@ -1269,5 +1306,6 @@ export class World {
     (this.water.material as THREE.Material).dispose();
     this.ripples.dispose();
     this.detail.dispose();
+    this.surfaces.forEach((t) => t.dispose());
   }
 }

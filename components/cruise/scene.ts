@@ -8,7 +8,7 @@ import { mulberry32 } from "../../lib/cruise/noise";
 import { GroundProbe, type Footing } from "../../lib/cruise/ground";
 import { UNDERSTEER, brakeLimit, chassisOf, stepHandling, steerLock, tractionLimit, type Aids, type Chassis, type Motion } from "../../lib/cruise/handling";
 import { barrierAt } from "../../lib/cruise/barriers";
-import { LANE_OFFSET, roadHalfAt, WATER_Y, rightOf, type RoadPoint } from "../../lib/cruise/road";
+import { ROAD_VERSION, LANE_OFFSET, roadHalfAt, WATER_Y, rightOf, type RoadPoint } from "../../lib/cruise/road";
 import { Landscape } from "../../lib/cruise/terrain";
 import type { VehicleConfig } from "../../lib/vehicles/types";
 import { Atmosphere, type Weather } from "./atmosphere";
@@ -56,6 +56,7 @@ export interface Drive {
 
 /** Where the car is in its world: enough to come back to exactly the same place. */
 export interface Place {
+  roadVersion?: number;
   x: number;
   z: number;
   yaw: number;
@@ -313,17 +314,22 @@ export class CruiseScene {
 
   /** Where the car is now (to save, and come back to with `restore`). */
   get placeNow(): Place {
-    return { x: this.fx, z: this.fz, yaw: this.yaw, s: this.s, lane: this.lane, reached: this.progress.reached };
+    return { roadVersion: ROAD_VERSION, x: this.fx, z: this.fz, yaw: this.yaw, s: this.s, lane: this.lane, reached: this.progress.reached };
   }
 
   /** Puts the car back where it was (before `warmUp`). */
   restore(p: Place): void {
     this.lastD = NaN;
-    this.fx = p.x;
-    this.fz = p.z;
-    this.yaw = p.yaw;
     this.s = p.s;
-    this.lane = p.lane;
+    if (p.roadVersion !== ROAD_VERSION) {
+      const half = roadHalfAt(p.s) - 0.7;
+      this.putOnRoad(p.s, Math.max(-half, Math.min(half, p.lane)));
+    } else {
+      this.fx = p.x;
+      this.fz = p.z;
+      this.yaw = p.yaw;
+      this.lane = p.lane;
+    }
     this.land.road.ensure(p.s + 2000);
     // the world stays closed as far as it had been (never ahead of where the car is)
     this.progress = new Progress(this.land.road, Math.max(p.s, Math.min(p.reached ?? p.s, p.s + KEEP_BEHIND)));

@@ -4,7 +4,7 @@ import { HIGHWAY_HALF, Road, WATER_Y } from "./road";
 export type RGB = [number, number, number];
 
 /** Past this distance from the road the ground is left wild (mountains at full height), m. */
-export const WILD_M = 240;
+export const WILD_M = 420;
 
 // greens closer to real grass than to paint: a little grey and yellow in them
 const LUSH: RGB = [0.23, 0.35, 0.15];
@@ -57,7 +57,8 @@ export class Landscape {
 
   /** The gentle part of the land: what the road rides on. */
   hills(x: number, z: number): number {
-    return fbm(this.nBase, x / 1500, z / 1500, 4) * 150 + 62 + fbm(this.nHill, x / 400, z / 400, 3) * 22;
+    const basin = smoothstep(0.08, 0.38, this.nMask(x / 4200 + 19, z / 4200 - 31));
+    return fbm(this.nBase, x / 1800, z / 1800, 4) * 170 + 68 + fbm(this.nHill, x / 550, z / 550, 3) * 18 - basin * 100;
   }
 
   /** Mountain ridges (sharp crests from folded noise), only where the slow mask allows. */
@@ -65,8 +66,8 @@ export class Landscape {
     // (mountains most of the way: the slow mask leaves the odd plain between ranges)
     const mask = smoothstep(-0.12, 0.4, fbm(this.nMask, x / 2400, z / 2400, 3));
     if (mask <= 0) return 0;
-    const r = 1 - Math.abs(fbm(this.nRidge, x / 650, z / 650, 5, 0.52));
-    return r * r * 230 * mask;
+    const r = 1 - Math.abs(fbm(this.nRidge, x / 1100, z / 1100, 4, 0.48));
+    return r * r * 330 * mask;
   }
 
   dryness(x: number, z: number): number {
@@ -76,10 +77,11 @@ export class Landscape {
   /** The ground at a point, given its distance from the road and the road's height there. */
   ground(x: number, z: number, roadDist: number, roadY: number): Ground {
     // the slopes start rising a stone's throw from the verge, so the road runs between them
-    const wild = smoothstep(25, WILD_M, roadDist);
+    const wild = smoothstep(90, WILD_M, roadDist);
     const raw = this.hills(x, z) + this.ridge(x, z) * wild;
     // a flat verge just under the road (clear of its banking), then a bank up or down to the land
-    const blend = smoothstep(HIGHWAY_HALF + 1.2, HIGHWAY_HALF + 30, roadDist);
+    const earthwork = Math.min(180, 55 + Math.abs(raw - roadY) * 5);
+    const blend = smoothstep(HIGHWAY_HALF + 1.2, HIGHWAY_HALF + earthwork, roadDist);
     const y = lerp(roadY - 0.5, raw, blend);
 
     const dry = this.dryness(x, z);
@@ -95,15 +97,16 @@ export class Landscape {
     const sz = (this.heightRaw(x, z + e, wild) - this.heightRaw(x, z - e, wild)) / (2 * e);
     const slope = Math.hypot(sx, sz) * blend;
     c = mix(c, ROCK, smoothstep(0.45, 0.95, slope));
-    const snowLine = 150 + tint * 40;
+    const snowLine = 290 + tint * 45;
     c = mix(c, SNOW, smoothstep(snowLine, snowLine + 25, y) * (1 - smoothstep(0.9, 1.4, slope)));
     // a strip of beach at the water's edge, darker where the water's wet it
     c = mix(c, SAND, 1 - smoothstep(WATER_Y + 0.6, WATER_Y + 1.9, y));
     c = mix(c, WET_SAND, 1 - smoothstep(WATER_Y - 0.2, WATER_Y + 0.5, y));
     c = mix(VERGE, c, smoothstep(HIGHWAY_HALF + 0.5, HIGHWAY_HALF + 5, roadDist));
 
-    const forest = smoothstep(-0.15, 0.35, fbm(this.nForest, x / 520, z / 520, 2));
-    let trees = forest * (1 - dry * 0.9) + (1 - dry) * 0.08;
+    const forest = smoothstep(-0.02, 0.28, fbm(this.nForest, x / 520, z / 520, 2));
+    const grove = smoothstep(-0.18, 0.32, this.nForest(x / 95 + 17, z / 95 - 43));
+    let trees = forest * grove * (1 - dry * 0.85);
     trees *= smoothstep(HIGHWAY_HALF + 4, HIGHWAY_HALF + 9, roadDist); // keep the verge clear
     trees *= 1 - smoothstep(0.6, 1, slope); // nothing clings to cliffs
     trees *= smoothstep(WATER_Y + 2, WATER_Y + 4, y) * (1 - smoothstep(snowLine - 30, snowLine, y));

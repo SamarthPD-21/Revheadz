@@ -196,25 +196,26 @@ export class Atmosphere {
             return s;
           }
           void main() {
-            vec2 p = vWorld.xz / 1500.0 + vec2(uTime * 0.0045, uTime * 0.0018);
+            vec2 p = vWorld.xz / 1500.0 + vec2(uTime * 0.0012, uTime * 0.0005);
             // warp the noise by itself, so the clouds billow instead of looking like smudges
             vec2 warp = vec2(fbm(p * 0.6 + 3.1, 3), fbm(p * 0.6 - 5.7, 3)) - 0.5;
             vec2 q = p + warp * 0.55;
             float n = fbm(q, 5);
-            float density = smoothstep(1.0 - uCoverage, 1.0 - uCoverage + 0.14, n);
+            float threshold = mix(0.64, 0.22, uCoverage);
+            float density = smoothstep(threshold, threshold + 0.11, n);
             // thicker cloud just towards the sun shades this bit: a cheap self-shadow
             vec2 toSun = normalize(uSunDir.xz + 1e-4);
             float toward = fbm(q + toSun * 0.04, 3) + (n - fbm(q, 3));
             float shade = clamp(1.0 - (toward - n) * 6.0, 0.35, 1.2);
             // thick middles are darker underneath; thin edges glow with the light through them
-            float core = smoothstep(0.0, 0.28, n - (1.0 - uCoverage));
+            float core = smoothstep(0.0, 0.28, n - threshold);
             vec3 view = normalize(vWorld - cameraPosition);
             float sunward = pow(max(dot(view, uSunDir), 0.0), 5.0);
             vec3 col = uSunColor * shade * (1.0 - core * 0.4) + uSky * (0.5 + core * 0.15);
             col += uSunColor * sunward * (1.0 - core) * 0.9; // the silver lining
             col *= 1.0 - uDark * 0.55;
             // high cirrus: thin streaks drawn out along the wind, far above the heaps
-            vec2 c = vWorld.xz / 2600.0 + vec2(uTime * 0.007, 0.0);
+            vec2 c = vWorld.xz / 2600.0 + vec2(uTime * 0.0018, 0.0);
             float streak = fbm(vec2(c.x * 0.45 + c.y * 0.2, c.y * 3.2 - c.x * 0.6), 4);
             float cirrus = smoothstep(0.52, 0.78, streak) * (1.0 - density) * (1.0 - uDark) * 0.38;
             vec3 cirrusCol = uSunColor * 1.05 + uSky * 0.35;
