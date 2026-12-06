@@ -22,7 +22,7 @@ const GROUND_NIGHT = srgb(0.012, 0.016, 0.02);
 const GROUND_DAY = srgb(0.2, 0.24, 0.17);
 const ENV_NIGHT = new THREE.Color(0.01, 0.015, 0.035);
 const WEATHER = { clear: 0, haze: 1, fog: 2, rain: 3 };
-const DENSITY = { clear: 0.00028, haze: 0.0007, fog: 0.0045, rain: 0.0022 };
+const DENSITY = { clear: 0.00036, haze: 0.0007, fog: 0.0045, rain: 0.0022 };
 const COVERAGE = { clear: 0.44, haze: 0.55, fog: 0.72, rain: 0.97 };
 const ENV_UNIFORMS = ["sunPosition", "turbidity", "rayleigh", "mieCoefficient", "mieDirectionalG"];
 
@@ -275,7 +275,7 @@ export class Atmosphere {
 
     // sunlight: warm and low at the ends of the day, white and strong at noon, dimmed by cloud
     this.sun.position.copy(this.sunDir).multiplyScalar(60);
-    this.sun.color.setRGB(1, 0.6 + 0.38 * smoothstep(2, 25, elevation), 0.38 + 0.56 * smoothstep(2, 30, elevation), THREE.SRGBColorSpace);
+    this.sun.color.setRGB(1, 0.6 + 0.34 * smoothstep(2, 25, elevation), 0.38 + 0.48 * smoothstep(2, 30, elevation), THREE.SRGBColorSpace);
     this.sun.intensity = 3.4 * day * (1 - cloudy * 0.7);
     this.sun.castShadow = this.shadows !== "off";
     // (the shadow pass stays compiled; with the sun down its map just stops being redrawn)
