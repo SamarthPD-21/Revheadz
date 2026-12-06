@@ -1,0 +1,26 @@
+[
+  {
+    "title": "Aerial Grass Rock",
+    "author": "Rob Tuytel",
+    "source": "https://polyhaven.com/a/aerial_grass_rock",
+    "files": "public/textures/cruise/grass.webp",
+    "license": "CC0 1.0",
+    "licenseUrl": "https://polyhaven.com/license"
+  },
+  {
+    "title": "Grass Path 2",
+    "author": "Rob Tuytel",
+    "source": "https://polyhaven.com/a/grass_path_2",
+    "files": "public/textures/cruise/dirt.webp",
+    "license": "CC0 1.0",
+    "licenseUrl": "https://polyhaven.com/license"
+  },
+  {
+    "title": "Rocky Terrain 02",
+    "author": "Amal Kumar",
+    "source": "https://polyhaven.com/a/rocky_terrain_02",
+    "files": "public/textures/cruise/rock.webp",
+    "license": "CC0 1.0",
+    "licenseUrl": "https://polyhaven.com/license"
+  }
+]
