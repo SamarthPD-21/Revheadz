@@ -7,8 +7,8 @@ import { easeHour, hourArc } from "../../lib/cruise/hourTransition";
 import { mulberry32 } from "../../lib/cruise/noise";
 import { GroundProbe, type Footing } from "../../lib/cruise/ground";
 import { UNDERSTEER, brakeLimit, chassisOf, stepHandling, steerLock, tractionLimit, type Aids, type Chassis, type Motion } from "../../lib/cruise/handling";
-import { BARRIER_D } from "../../lib/cruise/barriers";
-import { LANE_OFFSET, ROAD_HALF, WATER_Y, rightOf, type RoadPoint } from "../../lib/cruise/road";
+import { barrierAt } from "../../lib/cruise/barriers";
+import { LANE_OFFSET, roadHalfAt, WATER_Y, rightOf, type RoadPoint } from "../../lib/cruise/road";
 import { Landscape } from "../../lib/cruise/terrain";
 import type { VehicleConfig } from "../../lib/vehicles/types";
 import { Atmosphere, type Weather } from "./atmosphere";
@@ -465,7 +465,7 @@ export class CruiseScene {
   /** Off across country, well clear of the road. */
   private get offRoad(): boolean {
     const f = this.footing;
-    return !f || !Number.isFinite(f.d) || Math.abs(f.d) > ROAD_HALF + 8;
+    return !f || !Number.isFinite(f.d) || Math.abs(f.d) > roadHalfAt(this.s) + 8;
   }
 
   /**
@@ -477,8 +477,8 @@ export class CruiseScene {
     this.autoSteer = on;
     if (on) {
       const f = this.probe.at(this.fx, this.fz);
-      if (!Number.isFinite(f.d) || Math.abs(f.d) > ROAD_HALF + 8) this.resetToRoad();
-      else this.lane = Math.max(-ROAD_HALF + 1, Math.min(ROAD_HALF - 1, f.d));
+      if (!Number.isFinite(f.d) || Math.abs(f.d) > roadHalfAt(this.s) + 8) this.resetToRoad();
+      else this.lane = Math.max(-roadHalfAt(this.s) + 1, Math.min(roadHalfAt(this.s) - 1, f.d));
     }
   }
 
@@ -684,8 +684,8 @@ export class CruiseScene {
     // high enough off the ground, it sails over the rail
     if (this.airborne && this.carY - f.y > 1.1) return null;
     const half = this.chassis.bike ? 0.4 : this.car.width / 2 + 0.08;
-    const inner = BARRIER_D - half;
-    const outer = BARRIER_D + half;
+    const inner = barrierAt(f.s) - half;
+    const outer = barrierAt(f.s) + half;
     const a0 = Math.abs(was);
     const a1 = side * f.d; // how far out on that side it would be
     let target: number;
@@ -772,7 +772,7 @@ export class CruiseScene {
    * back to the middle of the lane you're in. It always heads on along the road, never back.
    */
   private laneAssist(input: number, v: number, dt: number): number {
-    const limit = ROAD_HALF - Math.min(1.05, this.car.width / 2 + 0.15);
+    const limit = roadHalfAt(this.s) - Math.min(1.05, this.car.width / 2 + 0.15);
     if (Math.abs(input) > 0.05) {
       this.lastSteerAt = this.time;
       this.lane += input * THREE.MathUtils.clamp(v * 0.12, 1.2, 3.5) * dt;
@@ -1107,7 +1107,7 @@ export class CruiseScene {
         } else {
           const p = this.land.road.at(this.s + ahead);
           const [rx, rz] = rightOf(p.heading);
-          const off = side * (ROAD_HALF + 3 + this.rand() * 8);
+          const off = side * (p.halfWidth! + 3 + this.rand() * 8);
           const x = p.x + rx * off;
           const z = p.z + rz * off;
           pos = new THREE.Vector3(x, Math.max(p.y, this.probe.at(x, z).y) + lift, z);

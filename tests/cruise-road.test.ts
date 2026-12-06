@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MIN_RADIUS, ROAD_HALF, STEP, WATER_Y } from "../lib/cruise/road";
+import { HIGHWAY_HALF, MIN_RADIUS, ROAD_HALF, STEP, roadHalfAt, WATER_Y } from "../lib/cruise/road";
 import { Landscape, RoadDistance } from "../lib/cruise/terrain";
 
 describe("cruise road", () => {
@@ -33,10 +33,37 @@ describe("cruise road", () => {
       prevK = p.curvature;
       prev = p;
     }
-    // mostly bends: a straight here and there, but never long enough to stay flat out for long
+    // Long highway runs between hill and sweeper districts.
     expect(straights * STEP).toBeGreaterThan(1500);
-    expect(straights * STEP).toBeLessThan(30000 * 0.3);
-    expect(longest * STEP).toBeLessThan(600);
+    expect(straights * STEP).toBeLessThan(30000 * 0.8);
+    expect(longest * STEP).toBeGreaterThan(4000);
+  });
+
+  it.each([3, 7, 21])("mixes hill bends, sweepers and a wide fast highway for seed %s", (seed) => {
+    const road = new Landscape(seed).road;
+    let low = Infinity, high = -Infinity, climbs = 0, falls = 0;
+    let tight = 0, sweeping = 0;
+    for (let s = 0; s < 36000; s += 20) {
+      const p = road.at(s);
+      low = Math.min(low, p.y);
+      high = Math.max(high, p.y);
+      if (p.grade > 0.025) climbs++;
+      if (p.grade < -0.025) falls++;
+      if (Math.abs(p.curvature) > 1 / 200) tight++;
+      if (Math.abs(p.curvature) > 1 / 1100 && Math.abs(p.curvature) < 1 / 450) sweeping++;
+      const u = s % 18000;
+      if (u >= 7600 && u < 17400) {
+        expect(p.halfWidth).toBe(HIGHWAY_HALF);
+        expect(Math.abs(p.curvature)).toBeLessThan(1 / 3000);
+        expect(Math.abs(p.grade)).toBeLessThanOrEqual(0.0251);
+      }
+      expect(Math.abs(roadHalfAt(s + 2) - p.halfWidth!)).toBeLessThan(0.02);
+    }
+    expect(high - low).toBeGreaterThan(70);
+    expect(climbs).toBeGreaterThan(20);
+    expect(falls).toBeGreaterThan(20);
+    expect(tight).toBeGreaterThan(10);
+    expect(sweeping).toBeGreaterThan(20);
   });
 
   it("never doubles back over itself", () => {

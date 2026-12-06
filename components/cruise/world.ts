@@ -1,9 +1,9 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { hash2, mulberry32 } from "../../lib/cruise/noise";
-import { BARRIER_D, Barriers } from "../../lib/cruise/barriers";
+import { barrierAt, Barriers } from "../../lib/cruise/barriers";
 import type { Progress } from "../../lib/cruise/progress";
-import { ROAD_HALF, ROAD_SECTION, STEP, WATER_Y, bankOf, rightOf, sectionDrop, type RoadPoint } from "../../lib/cruise/road";
+import { HIGHWAY_HALF, ROAD_HALF, ROAD_SECTION, STEP, WATER_Y, bankOf, rightOf, sectionDrop, type RoadPoint } from "../../lib/cruise/road";
 import { GRID_M } from "../../lib/cruise/ground";
 import { Landscape, RoadDistance, WILD_M } from "../../lib/cruise/terrain";
 
@@ -106,7 +106,7 @@ function readyPlants(plants: Tile["plants"]): NonNullable<Tile["ready"]> {
 }
 
 /** The road's surface; `solid`: an unbroken centre line (no overtaking), as painted through bends. */
-function roadTexture(solid = false): THREE.CanvasTexture {
+function roadTexture(solid = false, highway = false): THREE.CanvasTexture {
   const W = 512;
   const H = 1024;
   const c = document.createElement("canvas");
@@ -144,6 +144,10 @@ function roadTexture(solid = false): THREE.CanvasTexture {
   x.fillRect(W * (1 - edge) - 5, 0, 10, H);
   if (solid) x.fillRect(W * 0.5 - 5, 0, 10, H);
   else x.fillRect(W * 0.5 - 5, 0, 10, H * (4.5 / DASH_PERIOD));
+  if (highway) {
+    x.fillRect(W * 0.5 - 5, 0, 10, H);
+    for (const lane of [0.3, 0.7]) x.fillRect(W * lane - 2.5, 0, 5, H * (4.5 / DASH_PERIOD));
+  }
   // wear: a few cracks and tar patches
   x.strokeStyle = "rgba(8,8,10,0.6)";
   x.lineWidth = 1.5;
@@ -372,6 +376,7 @@ export class World {
   private readonly dist: RoadDistance;
   private readonly farDist: RoadDistance;
   private readonly terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0, envMapIntensity: 0.35 });
+  private readonly highwayMat: THREE.MeshStandardMaterial;
   private readonly roadMat: THREE.MeshStandardMaterial;
   /** The same road with a solid centre line, for the bends. */
   private readonly roadMatSolid: THREE.MeshStandardMaterial;
@@ -429,6 +434,9 @@ export class World {
     this.dist = new RoadDistance(land.road);
     this.barriers = new Barriers(land);
     this.farDist = new RoadDistance(land.road);
+    const highwayTex = roadTexture(false, true);
+    highwayTex.anisotropy = maxAnisotropy;
+    this.highwayMat = new THREE.MeshStandardMaterial({ map: highwayTex, roughness: 0.88, metalness: 0, envMapIntensity: 0.25 });
     const tex = roadTexture();
     const solidTex = roadTexture(true);
     solidTex.anisotropy = maxAnisotropy;
@@ -613,7 +621,7 @@ export class World {
 
   /** A wet road shines; dry asphalt doesn't. The reflectors light up after dark. */
   setLight(wet: number, night: number): void {
-    for (const m of [this.roadMat, this.roadMatSolid]) {
+    for (const m of [this.roadMat, this.roadMatSolid, this.highwayMat]) {
       m.roughness = 0.88 - 0.55 * wet;
       m.color.setScalar(1 - 0.35 * wet);
     }
@@ -855,7 +863,7 @@ export class World {
         const x = x0 + (i + rand()) * 8;
         const z = z0 + (j + rand()) * 8;
         this.dist.query(x, z, q);
-        if (q[0] < ROAD_HALF + 6) continue;
+        if (q[0] < HIGHWAY_HALF + 6) continue;
         const g = this.land.ground(x, z, q[0], q[1]);
         const roll = rand();
         let kind: TreeKind | null = null;
@@ -896,7 +904,7 @@ export class World {
         const x = x0 + lx;
         const z = z0 + lz;
         this.dist.query(x, z, q);
-        if (q[0] < ROAD_HALF + 2) continue;
+        if (q[0] < HIGHWAY_HALF + 2) continue;
         const toSrgb = (c: number) => Math.pow(c, 1 / 2.2);
         const sc = 0.6 + rand() * 0.8;
         plants.grass.push(x, y - 0.02, z, rand() * Math.PI * 2, sc, toSrgb(r) * 1.15, toSrgb(g) * 1.2, toSrgb(b) * 1.05);
@@ -1052,7 +1060,9 @@ export class World {
       const p = road.at(s, this.pt);
       const [rx, rz] = rightOf(p.heading);
       const bank = bankOf(p.curvature);
-      for (const [d, dy, u] of SECTION) {
+      for (const [baseD, dy, u] of SECTION) {
+        const half = p.halfWidth!;
+        const d = Math.abs(baseD) <= ROAD_HALF ? baseD * half / ROAD_HALF : Math.sign(baseD) * (Math.abs(baseD) + half - ROAD_HALF);
         pos.push(p.x + rx * d - ox, p.y - bank * d + dy - oy, p.z + rz * d - oz);
         uv.push(u, s / DASH_PERIOD);
       }
@@ -1074,7 +1084,7 @@ export class World {
     // a solid centre line through the bends, dashed on the straights
     let kMax = 0;
     for (let i = 0; i <= CHUNK; i += 5) kMax = Math.max(kMax, Math.abs(road.curvatureAt((i0 + i) * STEP)));
-    const mesh = new THREE.Mesh(geo, kMax > 1 / 350 ? this.roadMatSolid : this.roadMat);
+    const mesh = new THREE.Mesh(geo, origin.halfWidth! > 6 ? this.highwayMat : kMax > 1 / 350 ? this.roadMatSolid : this.roadMat);
     mesh.receiveShadow = true;
     group.add(mesh);
 
@@ -1099,8 +1109,8 @@ export class World {
         }
         const p = road.at(s, this.pt);
         const [rx, rz] = rightOf(p.heading);
-        const d = side * BARRIER_D;
-        const base = p.y - bankOf(p.curvature) * d + sectionDrop(d) - oy;
+        const d = side * barrierAt(s);
+        const base = p.y - bankOf(p.curvature) * d + sectionDrop(d, p.halfWidth) - oy;
         const ring = W.map(([out, h]) => {
           const dd = d + side * out;
           return [p.x + rx * dd - ox, base + h, p.z + rz * dd - oz];
@@ -1154,8 +1164,8 @@ export class World {
       if (Math.abs(p.curvature) < 1 / 125) continue;
       const outside = p.curvature > 0 ? -1 : 1; // a right-hand bend's outside is on the left
       const [rx, rz] = rightOf(p.heading);
-      const d = outside * (BARRIER_D + 0.7);
-      const base = p.y - bankOf(p.curvature) * d + sectionDrop(d) - oy;
+      const d = outside * (barrierAt(sAt) + 0.7);
+      const base = p.y - bankOf(p.curvature) * d + sectionDrop(d, p.halfWidth) - oy;
       // facing back down the road (towards the car coming), turned a little towards the lane
       m4s.makeRotationY(-p.heading - Math.PI / 2 + outside * 0.25);
       m4s.setPosition(p.x + rx * d - ox, base, p.z + rz * d - oz);
@@ -1174,7 +1184,7 @@ export class World {
       const p = road.at(sAt, this.pt);
       const side = poleSide(sAt);
       const [rx, rz] = rightOf(p.heading);
-      const d = side * (ROAD_HALF + 9);
+      const d = side * (p.halfWidth! + 9);
       const x = p.x + rx * d;
       const z = p.z + rz * d;
       const y = this.land.ground(x, z, Math.abs(d), p.y).y;
@@ -1227,7 +1237,7 @@ export class World {
       const [rx, rz] = rightOf(p.heading);
       for (const side of [-1, 1] as const) {
         if (rails.has((i0 + i) * STEP, side)) continue;
-        const d = side * (ROAD_HALF + 1.15);
+        const d = side * (p.halfWidth! + 1.15);
         m4.makeRotationY(-p.heading);
         m4.setPosition(p.x + rx * d - ox, p.y - bankOf(p.curvature) * d - 0.12 - oy, p.z + rz * d - oz);
         posts.setMatrixAt(n, m4);
@@ -1250,7 +1260,7 @@ export class World {
     this.reflectorGeo.dispose();
     this.railPostGeo.dispose();
     for (const g of [this.signGeo, this.signPostGeo, this.poleGeo]) g.dispose();
-    for (const m of [this.terrainMat, this.roadMat, this.roadMatSolid, this.postMat, this.reflectorMat, this.railMat, this.railBackMat, ...this.chevronMats, this.signPostMat, this.poleMat, this.wireMat]) {
+    for (const m of [this.terrainMat, this.roadMat, this.roadMatSolid, this.highwayMat, this.postMat, this.reflectorMat, this.railMat, this.railBackMat, ...this.chevronMats, this.signPostMat, this.poleMat, this.wireMat]) {
       if ("map" in m && m.map) m.map.dispose();
       m.dispose();
     }

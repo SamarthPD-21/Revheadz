@@ -1,4 +1,4 @@
-import { ROAD_HALF, STEP, WATER_Y, rightOf, sectionDrop, surfaceY, type RoadPoint } from "./road";
+import { STEP, WATER_Y, rightOf, sectionDrop, surfaceY, type RoadPoint } from "./road";
 import { Landscape, RoadDistance, WILD_M } from "./terrain";
 
 /** The near ground's mesh is a lattice this many metres apart (the world's tiles are built on it). */
@@ -108,9 +108,10 @@ export class GroundProbe {
       const p = this.land.road.at(s, this.pt);
       const [rx, rz] = rightOf(p.heading);
       d = (x - p.x) * rx + (z - p.z) * rz;
-      if (Math.abs(d) < ROAD_HALF + 1.8) {
-        y = Math.max(y, surfaceY(p, d) + sectionDrop(d));
-        road = Math.abs(d) < ROAD_HALF + 0.3;
+      const halfWidth = p.halfWidth!;
+      if (Math.abs(d) < halfWidth + 1.8) {
+        y = Math.max(y, surfaceY(p, d) + sectionDrop(d, halfWidth));
+        road = Math.abs(d) < halfWidth + 0.3;
       }
     }
     return { y, road, s, d, dry: g.dry, depth: Math.max(0, WATER_Y - y) };

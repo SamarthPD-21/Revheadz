@@ -1,9 +1,10 @@
 import { hash2 } from "./noise";
-import { ROAD_HALF, rightOf, type RoadPoint } from "./road";
+import { ROAD_HALF, roadHalfAt, rightOf, type RoadPoint } from "./road";
 import type { Landscape } from "./terrain";
 
 /** How far out from the centre line the guardrail stands, m (on the edge of the shoulder). */
 export const BARRIER_D = ROAD_HALF + 0.55;
+export const barrierAt = (s: number): number => roadHalfAt(s) + 0.55;
 /** The road is planned in cells this long, m. */
 export const CELL = 10;
 
@@ -64,7 +65,7 @@ export class Barriers {
     const p = road.at(c * CELL + CELL / 2, this.pt);
     const [rx, rz] = rightOf(p.heading);
     for (const [side, bit] of [[-1, 1], [1, 2]] as const) {
-      const d = side * (ROAD_HALF + 14);
+      const d = side * (p.halfWidth! + 14);
       if (this.land.hills(p.x + rx * d, p.z + rz * d) < p.y - DROP_M) v |= bit;
     }
     this.raw.set(c, v);
@@ -102,7 +103,7 @@ export class Barriers {
       if (hash2(g, bit, this.land.seed) / 4294967296 < 0.035 && Math.abs(this.land.road.curvatureAt(g * CELL)) < BOTH_K) {
         const p = this.land.road.at(g * CELL + CELL / 2, this.pt);
         const [rx, rz] = rightOf(p.heading);
-        const d = (bit === 1 ? -1 : 1) * (ROAD_HALF + 14);
+        const d = (bit === 1 ? -1 : 1) * (p.halfWidth! + 14);
         if (this.land.hills(p.x + rx * d, p.z + rz * d) > p.y - DROP_M) return true;
       }
     }

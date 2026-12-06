@@ -1,5 +1,5 @@
 import { clamp, fbm, gradientNoise, lerp, smoothstep, type Noise2 } from "./noise";
-import { ROAD_HALF, Road, WATER_Y } from "./road";
+import { HIGHWAY_HALF, Road, WATER_Y } from "./road";
 
 export type RGB = [number, number, number];
 
@@ -57,7 +57,7 @@ export class Landscape {
 
   /** The gentle part of the land: what the road rides on. */
   hills(x: number, z: number): number {
-    return fbm(this.nBase, x / 900, z / 900, 4) * 42 + 16 + fbm(this.nHill, x / 240, z / 240, 3) * 9;
+    return fbm(this.nBase, x / 1500, z / 1500, 4) * 150 + 62 + fbm(this.nHill, x / 400, z / 400, 3) * 22;
   }
 
   /** Mountain ridges (sharp crests from folded noise), only where the slow mask allows. */
@@ -79,7 +79,7 @@ export class Landscape {
     const wild = smoothstep(25, WILD_M, roadDist);
     const raw = this.hills(x, z) + this.ridge(x, z) * wild;
     // a flat verge just under the road (clear of its banking), then a bank up or down to the land
-    const blend = smoothstep(ROAD_HALF + 1.2, ROAD_HALF + 30, roadDist);
+    const blend = smoothstep(HIGHWAY_HALF + 1.2, HIGHWAY_HALF + 30, roadDist);
     const y = lerp(roadY - 0.5, raw, blend);
 
     const dry = this.dryness(x, z);
@@ -100,11 +100,11 @@ export class Landscape {
     // a strip of beach at the water's edge, darker where the water's wet it
     c = mix(c, SAND, 1 - smoothstep(WATER_Y + 0.6, WATER_Y + 1.9, y));
     c = mix(c, WET_SAND, 1 - smoothstep(WATER_Y - 0.2, WATER_Y + 0.5, y));
-    c = mix(VERGE, c, smoothstep(ROAD_HALF + 0.5, ROAD_HALF + 5, roadDist));
+    c = mix(VERGE, c, smoothstep(HIGHWAY_HALF + 0.5, HIGHWAY_HALF + 5, roadDist));
 
     const forest = smoothstep(-0.15, 0.35, fbm(this.nForest, x / 520, z / 520, 2));
     let trees = forest * (1 - dry * 0.9) + (1 - dry) * 0.08;
-    trees *= smoothstep(ROAD_HALF + 4, ROAD_HALF + 9, roadDist); // keep the verge clear
+    trees *= smoothstep(HIGHWAY_HALF + 4, HIGHWAY_HALF + 9, roadDist); // keep the verge clear
     trees *= 1 - smoothstep(0.6, 1, slope); // nothing clings to cliffs
     trees *= smoothstep(WATER_Y + 2, WATER_Y + 4, y) * (1 - smoothstep(snowLine - 30, snowLine, y));
     return { y, color: c, trees: clamp(trees, 0, 1), dry };

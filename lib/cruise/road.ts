@@ -2,6 +2,15 @@ import { mulberry32, smoothstep } from "./noise";
 
 /** Half the road's width: two 3.6 m lanes and a strip of shoulder each side, m. */
 export const ROAD_HALF = 4.2;
+export const HIGHWAY_HALF = 7.8;
+
+/** Broad highway shoulders taper over 600 m at either end of each 18 km district. */
+export function highwayAt(s: number): number {
+  const u = Math.max(0, s) % 18000;
+  return smoothstep(7000, 7600, u) * (1 - smoothstep(17400, 18000, u));
+}
+
+export const roadHalfAt = (s: number): number => ROAD_HALF + (HIGHWAY_HALF - ROAD_HALF) * highwayAt(s);
 /** Where the middle of the right-hand lane is, from the centre line, m. */
 export const LANE_OFFSET = 1.9;
 /** Spacing of the road's samples along its length, m. */
@@ -27,6 +36,7 @@ export interface RoadPoint {
   curvature: number;
   /** Rise per metre. */
   grade: number;
+  halfWidth?: number;
 }
 
 /**
@@ -46,8 +56,8 @@ export const ROAD_SECTION: [number, number, number][] = [
 ];
 
 /** How far the road's edge has dropped `d` metres from the centre line (0 on the lanes). */
-export function sectionDrop(d: number): number {
-  const a = Math.abs(d);
+export function sectionDrop(d: number, halfWidth = ROAD_HALF): number {
+  const a = Math.abs(d) - halfWidth + ROAD_HALF;
   if (a <= ROAD_HALF) return 0;
   if (a <= ROAD_HALF + 0.6) return (-0.07 * (a - ROAD_HALF)) / 0.6;
   return -0.07 - (0.88 * Math.min(1, (a - ROAD_HALF - 0.6) / 1.2));
@@ -63,13 +73,9 @@ export const surfaceY = (p: RoadPoint, d: number): number => p.y - bankOf(p.curv
 export const rightOf = (heading: number): [number, number] => [-Math.sin(heading), Math.cos(heading)];
 
 /**
- * The road's corners, planned one after another the way a road over hill country runs: mostly
- * bend into bend (S-bends, sweepers, the odd hairpin-tight one), with a short straight between
- * some of them and only rarely a long one, so there's seldom room to hold the car flat out.
- * Each corner eases in and out over a transition, so the curvature never jumps. The road keeps
- * to a general direction that drifts slowly, turning back towards it whenever it has wandered,
- * so it never doubles back over itself. Planned in order from the seed, extended as asked, so
- * it is the same road however it is asked about.
+ * Districts alternate hill bends, open sweepers and a long highway. Corners ease in and
+ * out, with the heading kept near a slowly wandering aim so the route never folds back.
+ * Pieces are planned in seed order, independent of how far ahead the road is queried.
  */
 class Plan {
   /** Per piece: where it starts (m), its length, its full curvature (0 on a straight), its transition. */
@@ -100,29 +106,30 @@ class Plan {
 
   private next() {
     const r = this.rand;
-    // the general direction wanders a little with every corner
-    this.aim += (r() - 0.5) * 0.35;
+    const u = this.end % 18000;
+    const highway = u >= 7000;
+    const sweeper = u >= 4000 && !highway;
+    const remaining = (highway ? 18000 : sweeper ? 7000 : 4000) - u;
+    this.aim += (r() - 0.5) * 0.18;
+    // Enough uninterrupted room for the fast cars to stretch their legs.
+    if (highway && r() < 0.65) {
+      this.push(Math.min(remaining, 2800 + r() * 2200), 0, 0);
+      return;
+    }
     const pick = r();
-    const radius = pick < 0.2 ? MIN_RADIUS + r() * 45 : pick < 0.68 ? 115 + r() * 100 : 215 + r() * 170;
-    let angle = radius < 115 ? 0.7 + r() * 1.9 : radius < 225 ? 0.45 + r() * 1.3 : 0.25 + r() * 0.8;
-    // which way: back towards the general direction if the road has strayed, else mostly the
-    // other way from the last corner (an S), sometimes the same way again
+    const radius = highway ? 3500 + r() * 5000 : sweeper ? 450 + r() * 650 : pick < 0.25 ? MIN_RADIUS + r() * 60 : 150 + r() * 220;
+    let angle = highway ? 0.12 + r() * 0.22 : sweeper ? 0.35 + r() * 0.55 : 0.6 + r() * 1.3;
     const dev = this.heading - this.aim;
-    let sign = Math.abs(dev) > 0.6 && r() < 0.85 ? -Math.sign(dev) : r() < 0.68 ? -this.lastSign : this.lastSign;
-    // never more than 100 degrees off the general direction
-    const room = 1.75 - sign * dev;
-    if (room < 0.3) sign = -sign;
-    angle = Math.min(angle, 1.75 - sign * dev);
-    // eased in and out over a transition, never a sudden one: a corner too short for its full
-    // radius after that is taken gentler instead
-    const ease = 20 + radius * 0.12;
-    if (angle * radius >= ease) this.push(angle * radius + ease, sign / radius, ease);
-    else this.push(2 * ease, (sign * angle) / ease, ease);
+    let sign = Math.abs(dev) > 0.6 ? -Math.sign(dev) : r() < 0.7 ? -this.lastSign : this.lastSign;
+    if (1.4 - sign * dev < 0.3) sign = -sign;
+    angle = Math.min(angle, Math.max(0.05, 1.4 - sign * dev));
+    const length = Math.min(remaining, angle * radius + 30 + radius * 0.12);
+    const ease = Math.min(length / 2, 30 + radius * 0.12);
+    this.push(length, sign * Math.min(1 / radius, angle / (length - ease)), ease);
     this.lastSign = sign;
-    // then straight on into the next corner, or a short straight, or (seldom) a long one
-    const gap = r();
-    if (gap < 0.3) this.push(20 + r() * 70, 0, 0);
-    else if (gap < 0.34) this.push(150 + r() * 220, 0, 0);
+    if (!highway && remaining - length > 100 && r() < 0.35) {
+      this.push(Math.min(remaining - length, 50 + r() * (sweeper ? 300 : 100)), 0, 0);
+    }
   }
 
   /** The planned curvature at arc length s. */
@@ -201,7 +208,7 @@ export class Road {
   /** Curvature at arc length s: one corner after another, now and then a short straight between. */
   curvatureAt(s: number): number {
     let k = this.plan.at(s);
-    for (const w of this.wobble) k += w.amp * Math.sin(w.k * s + w.phase);
+    for (const w of this.wobble) k += w.amp * Math.sin(w.k * s + w.phase) * (1 - highwayAt(s) * 0.95);
     return Math.max(-1 / MIN_RADIUS, Math.min(1 / MIN_RADIUS, k));
   }
 
@@ -245,7 +252,8 @@ export class Road {
     let y = Math.max(WATER_Y + 1.6, sum / n);
     if (i > 0) {
       const prev = this.ys.data[i - 1];
-      y = Math.max(prev - MAX_GRADE * STEP, Math.min(prev + MAX_GRADE * STEP, y));
+      const maxGrade = MAX_GRADE + (0.025 - MAX_GRADE) * highwayAt(i * STEP);
+      y = Math.max(prev - maxGrade * STEP, Math.min(prev + maxGrade * STEP, y));
     }
     this.ys.push(y);
   }
@@ -274,6 +282,7 @@ export class Road {
     out.y = L(this.ys.data);
     out.heading = L(this.hs.data);
     out.curvature = this.curvatureAt(s);
+    out.halfWidth = roadHalfAt(s);
     out.grade = (this.ys.data[i + 1] - this.ys.data[i]) / STEP;
     return out;
   }

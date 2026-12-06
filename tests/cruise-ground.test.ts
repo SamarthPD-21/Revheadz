@@ -19,6 +19,20 @@ describe("cruise ground probe", () => {
     }
   });
 
+  it("supports both highway lanes and the widening shoulders on hills", () => {
+    for (const s of [7200, 7500, 9000, 12000, 17700]) {
+      const p = land.road.at(s);
+      const [rx, rz] = rightOf(p.heading);
+      for (const d of [-p.halfWidth! + 0.6, -1.9, 1.9, p.halfWidth! - 0.6]) {
+        const f = probe.at(p.x + rx * d, p.z + rz * d);
+        expect(f.road).toBe(true);
+        expect(f.y).toBeCloseTo(surfaceY(p, d), 2);
+      }
+      const f = probe.at(p.x + rx * (p.halfWidth! + 2), p.z + rz * (p.halfWidth! + 2));
+      expect(f.road).toBe(false);
+    }
+  });
+
   it("matches the ground mesh at its lattice points, and is off the road away from it", () => {
     const p = land.road.at(2000);
     const [rx, rz] = rightOf(p.heading);
