@@ -16,8 +16,8 @@ trap 'rm -rf "$TMP_CARDS"' EXIT
 render() {
   local id="$1"
   local accent
-  accent="$(node -e 'console.log(require("./public/vehicles/'"$id"'/config.json").ui.accent)')"
-  if ! "$BLENDER" --background --threads "${BLENDER_THREADS:-2}" --factory-startup --python-exit-code 1 --python scripts/blender/render_cards.py -- "public/vehicles/$id/model.glb" "$TMP_CARDS/$id.png" "$accent" > "$TMP_CARDS/$id.log" 2>&1; then
+  accent="$(node -e 'console.log(require("./scripts/blender/replacement-sources.json")[process.argv[1]]?.cardPaint ?? require("./public/vehicles/" + process.argv[1] + "/config.json").ui.accent)' "$id")"
+  if ! "$BLENDER" --disable-autoexec --background --threads "${BLENDER_THREADS:-2}" --factory-startup --python-exit-code 1 --python scripts/blender/render_cards.py -- "public/vehicles/$id/model.glb" "$TMP_CARDS/$id.png" "$accent" > "$TMP_CARDS/$id.log" 2>&1; then
     cat "$TMP_CARDS/$id.log"
     return 1
   fi

@@ -1,4 +1,4 @@
-"""Rebuild credited replacements from cached source GLBs, one Blender process at a time.
+"""Rebuild credited replacements from cached source models, one Blender process at a time.
 
 BLENDER=/path/to/blender python3 scripts/blender/rebuild_imports.py /path/to/downloads [ids...]
 Source filenames and attribution are recorded in replacement-sources.json.
@@ -33,7 +33,7 @@ def main():
             temp = Path(temp)
 
             def run(script, *args):
-                subprocess.run([blender, '-b', '-t', '2', '--python-exit-code', '1', '--python',
+                subprocess.run([blender, '--disable-autoexec', '-b', '-t', '2', '--python-exit-code', '1', '--python',
                                 str(SCRIPTS / script), '--', *map(str, args)],
                                cwd=ROOT, env=env, check=True)
 

@@ -81,4 +81,8 @@ if id=='ferrari_f40':
   for slot in ['Base Color','Normal','Metallic','Roughness']:
    for link in list(b.inputs[slot].links):m.node_tree.links.remove(link)
   b.inputs['Base Color'].default_value=(.12,.12,.12,1);b.inputs['Metallic'].default_value=.6;b.inputs['Roughness'].default_value=.45
+if id=='lexus_lfa':
+ sys.path.insert(0, str(pathlib.Path(__file__).parent))
+ from prepare_lfa import register_surfaces
+ register_surfaces()
 bpy.ops.export_scene.gltf(filepath=out,export_format='GLB',export_draco_mesh_compression_enable=True,export_draco_mesh_compression_level=10,export_image_format='WEBP')

@@ -2,10 +2,15 @@
 
 Blender --background --python scripts/blender/prepare_import.py -- <source.glb> <out.glb> <vehicle id>
 """
-import bpy,sys,re,math
+import bpy,sys,re,math,pathlib
 import numpy as np
 from mathutils import Vector,Matrix
 src,out,kind=sys.argv[-3:]
+if kind == 'lexus_lfa' and src.lower().endswith('.blend'):
+ sys.path.insert(0, str(pathlib.Path(__file__).parent))
+ from prepare_lfa import prepare
+ prepare(src, out)
+ raise SystemExit(0)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath=src);bpy.context.view_layer.update()
 objects=[o for o in bpy.context.scene.objects if o.type=='MESH']

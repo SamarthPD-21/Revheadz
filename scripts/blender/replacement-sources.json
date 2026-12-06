@@ -30,14 +30,19 @@
     "manualLamps": true
   },
   "lexus_lfa": {
-    "uid": "56c3a62e5bb645d8afaf1dcfa4b665ea",
-    "url": "https://sketchfab.com/3d-models/low-poly-lexus-lfa-56c3a62e5bb645d8afaf1dcfa4b665ea",
-    "license": "http://creativecommons.org/licenses/by/4.0/",
-    "author": "yokatann",
-    "sourceFile": "lexus_lfa.glb",
+    "uid": "71725",
+    "url": "https://blendswap.com/blend/11265",
+    "license": "https://creativecommons.org/licenses/by/3.0/",
+    "author": "ctdabomb",
+    "sourceFile": "2011_Lexus-LFA Blend_Swap/Lexus_LFA_cycles Blend_Swap.blend",
     "prepare": true,
     "flip": false,
-    "manualLamps": true
+    "manualLamps": true,
+    "maxTris": 100000,
+    "fanArt": true,
+    "usage": "non-commercial",
+    "cardPaint": "#f4f4f2",
+    "cardShadow": false
   },
   "ferrari_f40": {
     "uid": "ee082e412b0a4b2090e8492117841e95",
