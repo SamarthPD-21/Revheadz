@@ -1,38 +1,11 @@
 [
   {
-    "title": "Sports Car",
-    "author": "Quaternius",
-    "profile": "https://poly.pizza/u/Quaternius",
-    "url": "https://poly.pizza/m/Gzj704DXdr",
-    "license": "CC0 1.0",
-    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
-    "vehicle": "BMW M3 E46"
-  },
-  {
     "vehicle": "BMW S1000RR",
     "title": "2008 BMW S1000RR",
     "url": "https://sketchfab.com/3d-models/2008-bmw-s1000rr-bb6af20f81d1473ea9f064a6e41d352c",
     "author": "dragos12_",
     "profile": "https://sketchfab.com/dragos12_",
     "license": "CC BY 4.0"
-  },
-  {
-    "title": "Gray Sports Car",
-    "author": "Mint",
-    "profile": "https://mint.gg/free-3d-models",
-    "url": "https://mint.gg/free-3d-models/gray-sports-car",
-    "license": "CC0 1.0",
-    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
-    "vehicle": "Chevrolet Corvette Z06"
-  },
-  {
-    "title": "Modern Muscle Car",
-    "author": "Mint",
-    "profile": "https://mint.gg/free-3d-models",
-    "url": "https://mint.gg/free-3d-models/modern-muscle-car",
-    "license": "CC0 1.0",
-    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
-    "vehicle": "Dodge Challenger SRT Hellcat"
   },
   {
     "vehicle": "Ducati Panigale V4 R",
@@ -49,15 +22,6 @@
     "author": "Dave Love SketchFab",
     "profile": "https://sketchfab.com/Tyler_Dave",
     "license": "CC BY 4.0"
-  },
-  {
-    "vehicle": "Ferrari F40",
-    "title": "Ferrari F40",
-    "url": "https://poly.pizza/m/RTwim9bhNd",
-    "author": "PuKkBuMXDD",
-    "profile": "https://poly.pizza/u/PuKkBuMXDD",
-    "license": "CC BY 3.0",
-    "licenseUrl": "https://creativecommons.org/licenses/by/3.0/"
   },
   {
     "title": "Red Hot Hatchback",
@@ -93,15 +57,6 @@
     "license": "CC BY 4.0"
   },
   {
-    "title": "Grand Tourer Coupe",
-    "author": "Mint",
-    "profile": "https://mint.gg/free-3d-models",
-    "url": "https://mint.gg/free-3d-models/grand-tourer-coupe",
-    "license": "CC0 1.0",
-    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
-    "vehicle": "Lexus LFA"
-  },
-  {
     "vehicle": "Mazda 787B",
     "title": "1991 Mazda 787B",
     "url": "https://sketchfab.com/3d-models/1991-mazda-787b-1b68abbc96554baf8961b4c177393574",
@@ -118,24 +73,6 @@
     "license": "CC BY 4.0"
   },
   {
-    "title": "Mazda RX-7",
-    "author": "IvOfficial",
-    "profile": "https://poly.pizza/u/IvOfficial",
-    "url": "https://poly.pizza/m/SnIoWlh7S2",
-    "license": "CC BY 3.0",
-    "licenseUrl": "https://creativecommons.org/licenses/by/3.0/",
-    "vehicle": "Nissan 370Z"
-  },
-  {
-    "vehicle": "Pagani Zonda F",
-    "title": "Track Only Hypercar",
-    "url": "https://mint.gg/free-3d-models/track-only-hypercar",
-    "author": "Mint",
-    "profile": "https://mint.gg/free-3d-models",
-    "license": "CC0 1.0",
-    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/"
-  },
-  {
     "vehicle": "Plymouth Hemi 'Cuda",
     "title": "1970 Plymouth Hemi Cuda J-Blax",
     "url": "https://sketchfab.com/3d-models/1970-plymouth-hemi-cuda-j-blax-9b150d3d204f4f44960442de7d81d015",
@@ -144,30 +81,12 @@
     "license": "CC BY 4.0"
   },
   {
-    "vehicle": "Porsche 911 GT3 RS",
-    "title": "Green Sports Car",
-    "url": "https://mint.gg/free-3d-models/green-sports-car",
-    "author": "Mint",
-    "profile": "https://mint.gg/free-3d-models",
-    "license": "CC0 1.0",
-    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/"
-  },
-  {
     "vehicle": "Porsche 911 SC",
     "title": "FREE 1975 Porsche 911 (930) Turbo",
     "url": "https://sketchfab.com/3d-models/free-1975-porsche-911-930-turbo-8568d9d14a994b9cae59499f0dbed21e",
     "author": "Lionsharp Studios",
     "profile": "https://sketchfab.com/lionsharp",
     "license": "CC BY 4.0"
-  },
-  {
-    "title": "1990S Supercar",
-    "author": "Mint",
-    "profile": "https://mint.gg/free-3d-models",
-    "url": "https://mint.gg/free-3d-models/1990s-supercar",
-    "license": "CC0 1.0",
-    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
-    "vehicle": "Porsche Carrera GT"
   },
   {
     "vehicle": "Subaru Impreza WRC",
@@ -186,20 +105,110 @@
     "license": "CC BY 4.0"
   },
   {
-    "title": "Drift Sedan",
-    "author": "Mint",
-    "profile": "https://mint.gg/free-3d-models",
-    "url": "https://mint.gg/free-3d-models/drift-sedan",
-    "license": "CC0 1.0",
-    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
-    "vehicle": "Toyota Chaser JZX100 Tourer V"
-  },
-  {
     "vehicle": "Williams FW29",
     "title": "2006 Williams FW28",
     "url": "https://sketchfab.com/3d-models/2006-williams-fw28-9a92ae63616b41019b0059a428d8f6f5",
     "author": "Dave Love SketchFab",
     "profile": "https://sketchfab.com/Tyler_Dave",
     "license": "CC BY 4.0"
+  },
+  {
+    "vehicle": "BMW M3 E46",
+    "title": "BMW M3 E46",
+    "url": "https://sketchfab.com/3d-models/bmw-m3-e46-f1b00ff37d504629b10031da32bc7497",
+    "author": "MMC Works",
+    "profile": "https://sketchfab.com/mmcworks",
+    "license": "CC BY 4.0",
+    "licenseUrl": "http://creativecommons.org/licenses/by/4.0/"
+  },
+  {
+    "vehicle": "Dodge Challenger SRT Hellcat",
+    "title": "Dodge Challenger SRT Hellcat 2015",
+    "url": "https://sketchfab.com/3d-models/dodge-challenger-srt-hellcat-2015-94208b77d32a4934afd88f52615fd4b8",
+    "author": "preslav.petkov0606",
+    "profile": "https://sketchfab.com/preslav.petkov0606",
+    "license": "CC BY 4.0",
+    "licenseUrl": "http://creativecommons.org/licenses/by/4.0/"
+  },
+  {
+    "vehicle": "Pagani Zonda F",
+    "title": "Pagani Zonda R",
+    "url": "https://sketchfab.com/3d-models/pagani-zonda-r-6cf8c75a54794fdf895c2d005cbde426",
+    "author": "Govind B Raj",
+    "profile": "https://sketchfab.com/Govind_B_Raj",
+    "license": "CC BY 4.0",
+    "licenseUrl": "http://creativecommons.org/licenses/by/4.0/"
+  },
+  {
+    "vehicle": "Lexus LFA",
+    "title": "Low Poly Lexus LFA",
+    "url": "https://sketchfab.com/3d-models/low-poly-lexus-lfa-56c3a62e5bb645d8afaf1dcfa4b665ea",
+    "author": "yokatann",
+    "profile": "https://sketchfab.com/yokatann",
+    "license": "CC BY 4.0",
+    "licenseUrl": "http://creativecommons.org/licenses/by/4.0/"
+  },
+  {
+    "vehicle": "Ferrari F40",
+    "title": "Ferrari F40 | www.vecarz.com",
+    "url": "https://sketchfab.com/3d-models/ferrari-f40-wwwvecarzcom-ee082e412b0a4b2090e8492117841e95",
+    "author": "vecarz",
+    "profile": "https://sketchfab.com/heynic",
+    "license": "CC BY 4.0",
+    "licenseUrl": "http://creativecommons.org/licenses/by/4.0/"
+  },
+  {
+    "vehicle": "Nissan 370Z",
+    "title": "NISSAN_370Z_IMPROVED",
+    "url": "https://sketchfab.com/3d-models/nissan-370z-improved-7e0340261fea49318b55297f974a8200",
+    "author": "WolfGames36",
+    "profile": "https://sketchfab.com/WolfGames36",
+    "license": "CC BY 4.0",
+    "licenseUrl": "http://creativecommons.org/licenses/by/4.0/"
+  },
+  {
+    "vehicle": "Nissan 370Z — original mesh",
+    "title": "Nissan 370z",
+    "url": "https://sketchfab.com/3d-models/nissan-370z-63882e8fafd8408a92cc9fde76ef3ffe",
+    "author": "hasancarspro454",
+    "profile": "https://sketchfab.com/hasancarspro454",
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0/"
+  },
+  {
+    "vehicle": "Porsche Carrera GT",
+    "title": "2005 Porsche Carrera GT",
+    "url": "https://sketchfab.com/3d-models/2005-porsche-carrera-gt-0920bd50e34041269a6c5144eb1016e6",
+    "author": "koyd",
+    "profile": "https://sketchfab.com/koyd",
+    "license": "CC BY 4.0",
+    "licenseUrl": "http://creativecommons.org/licenses/by/4.0/"
+  },
+  {
+    "vehicle": "Porsche 911 GT3 RS",
+    "title": "TOON : Porsche 911 GT3 RS 2018",
+    "url": "https://sketchfab.com/3d-models/toon-porsche-911-gt3-rs-2018-ad3cb0c4f4f745ae9f5ff2fee0170d51",
+    "author": "LePoint_BAT",
+    "profile": "https://sketchfab.com/LePointBAT",
+    "license": "CC BY 4.0",
+    "licenseUrl": "http://creativecommons.org/licenses/by/4.0/"
+  },
+  {
+    "vehicle": "Chevrolet Corvette Z06",
+    "title": "(FREE) Chevrolet Corvette Z06 C7.R Edition '15",
+    "url": "https://sketchfab.com/3d-models/free-chevrolet-corvette-z06-c7r-edition-15-6f9ecf35cac5461fb7ec1410b9bf05a2",
+    "author": "dgknuldg",
+    "profile": "https://sketchfab.com/dgknuldg",
+    "license": "CC BY 4.0",
+    "licenseUrl": "http://creativecommons.org/licenses/by/4.0/"
+  },
+  {
+    "vehicle": "Toyota Chaser JZX100 Tourer V",
+    "title": "Toyota Chaser",
+    "url": "https://sketchfab.com/3d-models/toyota-chaser-7e856b85c32a40bea7a88b5852ded4a9",
+    "author": "Blue3D",
+    "profile": "https://sketchfab.com/Blueberry12",
+    "license": "CC BY 4.0",
+    "licenseUrl": "http://creativecommons.org/licenses/by/4.0/"
   }
 ]
