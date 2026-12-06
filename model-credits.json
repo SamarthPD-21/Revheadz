@@ -209,6 +209,17 @@
     "author": "Blue3D",
     "profile": "https://sketchfab.com/Blueberry12",
     "license": "CC BY 4.0",
-    "licenseUrl": "http://creativecommons.org/licenses/by/4.0/"
+    "licenseUrl": "http://creativecommons.org/licenses/by/4.0/",
+    "changes": "Separated and fitted wheels; repaired coincident surface vertices and panel normals; adjusted materials and lamp/exhaust calibration."
+  },
+  {
+    "vehicle": "Ferrari 458 Italia Straight Pipes",
+    "title": "Ferrari 458",
+    "url": "https://sketchfab.com/3d-models/ferrari-458-b2142894b941426d9335097fe45a0f87",
+    "author": "zairiq zairiq",
+    "profile": "https://sketchfab.com/zairiqzairiq",
+    "license": "CC BY 4.0",
+    "licenseUrl": "http://creativecommons.org/licenses/by/4.0/",
+    "changes": "Reduced mesh; separated and fitted wheels and calipers; adjusted paint, glass, rocker inserts, lamps and exhaust calibration."
   }
 ]
