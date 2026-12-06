@@ -278,7 +278,9 @@ export class Atmosphere {
     this.sun.intensity = 3.4 * day * (1 - cloudy * 0.7);
     this.sun.castShadow = this.shadows !== "off";
     // (the shadow pass stays compiled; with the sun down its map just stops being redrawn)
-    this.sun.shadow.autoUpdate = this.sun.castShadow && day > 0;
+    this.sun.shadow.autoUpdate = this.sun.castShadow && day > 0 && cloudy < 0.9;
+    // (no shadows under a full overcast: faded out rather than switched off)
+    this.sun.shadow.intensity = cloudy < 0.9 ? 1 : 0;
     // the sun's flare, when it's up and the sky's clear enough to see it
     this.flare ??= this.makeFlare();
     if (!this.flare.parent) this.group.add(this.flare);
@@ -361,8 +363,8 @@ export class Atmosphere {
       this.envScene.background = night > 0.5 ? ENV_NIGHT : null;
       next = this.pmrem.fromScene(this.envScene, 0, 1, 2000, { size: 128 });
       this.environments.set(key, next);
-      // a full day fits; old weather maps leave first
-      if (this.environments.size > 20) {
+      // two full days of sky fit (so a change of weather keeps the last one); the oldest leave first
+      if (this.environments.size > 36) {
         const oldest = this.environments.keys().next().value!;
         this.environments.get(oldest)!.dispose();
         this.environments.delete(oldest);

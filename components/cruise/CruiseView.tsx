@@ -413,7 +413,8 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       }
     };
     const reveal = async () => {
-      await scene.prepareLighting();
+      // (reflections too: a lost context must not hold the loading screen either)
+      await Promise.race([scene.prepareLighting().catch(() => {}), new Promise((resolve) => setTimeout(resolve, PRECOMPILE_WAIT_MS))]);
       if (cancelled) return;
       // (never wait on the GPU forever: a lost context must not leave the loading screen up)
       await Promise.race([scene.precompile(), new Promise((resolve) => setTimeout(resolve, PRECOMPILE_WAIT_MS))]);

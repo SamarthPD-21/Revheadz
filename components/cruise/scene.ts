@@ -1055,7 +1055,7 @@ export class CruiseScene {
     this.world.setLight(L.wet, L.night);
     const glow = THREE.MathUtils.smoothstep(L.night, 0, 0.3);
     this.bloom.strength = (0.2 + L.night * 0.22) * Math.max(glow, L.wet);
-    this.bloomOn = this.bloomAllowed && this.bloom.strength > 0;
+    this.bloomOn = this.bloomAllowed && this.bloom.strength > 0.02;
   }
 
   private placeCamera(dt: number, mode: CameraMode, v: number, snap: boolean) {
