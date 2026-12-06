@@ -1131,22 +1131,37 @@ button.menu-option:hover { background: #17171d; }
   .gas-pedal[data-on="1"] { transform: translateY(3px) scaleY(0.97); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 1px 0 #111114, 0 0 0 1px var(--accent); }
   .gas-pedal[data-on="1"] .gas-pedal-label { color: var(--accent); }
 }
-/* Cruise on a phone is landscape only: upright, it asks to be turned and covers the controls */
-@media (pointer: coarse) and (orientation: portrait) {
-  .cruise-rotate {
-    position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1rem;
-    background: #05060a; color: #e4e4e7; text-align: center; padding: 2rem;
+/* Keep the controls inside the live viewport, including fullscreen and display cutouts. */
+@media (pointer: coarse) {
+  .cruise {
+    --thumb: clamp(2.75rem, 15vmin, 5rem);
+    --foot: max(0.9rem, env(safe-area-inset-bottom));
+    --edge: max(1rem, env(safe-area-inset-left));
+    --edge-r: max(1rem, env(safe-area-inset-right));
+    min-height: 100svh;
+    height: 100dvh;
   }
-  .cruise-rotate svg { width: 4rem; height: 4rem; color: var(--accent); animation: cruise-turn 2.4s ease-in-out infinite; }
-  .cruise-rotate p { font-size: 0.95rem; font-weight: 600; }
-  .cruise-rotate-ways { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem; margin-top: 0.5rem; }
+  .cruise .drive-header { padding-top: max(0.6rem, env(safe-area-inset-top)); }
+  .cruise-touch { bottom: var(--foot); }
+  .cruise-steer { gap: 0.5rem; }
+  .cruise-steer .ctl { width: var(--thumb); height: var(--thumb); }
+  .cruise-pedals { width: max(9.25rem, calc(var(--thumb) * 2 + 0.5rem)); }
+  .cruise-touch .drive-touch-brake { height: var(--thumb); }
+  .cruise-touch .drive-touch-gas { height: calc(var(--thumb) * 1.35); }
+  .phone-dash { bottom: var(--foot); }
+  .cruise-map { width: clamp(3rem, 18vmin, 6rem); height: clamp(3rem, 18vmin, 6rem); }
+  .drag-hud {
+    inset: max(0.6rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) max(0.9rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+    --pads: clamp(5rem, 24vmin, 9rem);
+  }
+  .drag-pads { left: 0; right: 0; bottom: 0; height: var(--pads); }
+  .drag-bottom { left: 0; right: 0; bottom: calc(var(--pads) + 0.6rem); }
+  .drag-top { top: 0; right: 0; }
+  .drag-quit { top: 0; left: 0; min-width: 2.75rem; min-height: 2.75rem; }
 }
-@keyframes cruise-turn { 0%, 25% { transform: rotate(0); } 55%, 85% { transform: rotate(-90deg); } 100% { transform: rotate(0); } }
-@media (prefers-reduced-motion: reduce) { .cruise-rotate svg { animation: none; transform: rotate(-90deg); } }
-@media (pointer: coarse) and (orientation: landscape) and (min-height: 521px) {
-  .cruise-steer .ctl { width: 5.75rem; height: 5.75rem; }
-  .cruise-touch .drive-touch-brake { height: 6rem; }
-  .cruise-touch .drive-touch-gas { height: 8.75rem; }
+@media (pointer: coarse) and (orientation: portrait) {
+  .phone-dash { bottom: calc(var(--foot) + var(--thumb) * 1.35 + 4.5rem); }
+  .cruise-map { top: calc(var(--hud-top) + 0.75rem); }
 }
 /* cruise: what's under the tyres and how grippy it is, with a warning when they let go */
 .cruise-grip { align-self: flex-end; margin-right: 0.4rem; display: flex; gap: 0.5rem; align-items: center; font-family: var(--font-mono); font-size: 0.66rem; color: #a1a1aa; text-shadow: 0 1px 4px #000; }
