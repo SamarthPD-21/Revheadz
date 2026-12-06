@@ -12,14 +12,10 @@ const THROTTLE_TAU = 0.06;
 const LOAD_TAU = 0.08;
 const CRANK_S = 0.8;
 const CRANK_RPM = 250;
-/**
- * Soft-cut rev limiter, like a modern ECU: at the limiter most of the fuel is cut until the
- * revs fall back a little (or a maximum time passes), then it's restored and the engine climbs
- * back into the limiter again. That cycle is the familiar irregular "bounce".
- */
+/** Short ignition pulses; the pedal and clutch stay where the driver put them. */
 const CUT_MIN_S = 0.02;
-const CUT_MAX_S = 0.075; // plus up to 30 ms of random variation per cut
-const CUT_POWER = 0.15; // share of throttle that still fires during a cut
+const CUT_MAX_S = 0.075;
+const CUT_POWER = 0.15;
 const cutDrop = (limiterRpm: number) => Math.max(120, limiterRpm * 0.018);
 const BACKFIRE_WINDOW_S = 0.6;
 /** A lift only counts as "coasting" (and may pop) if the throttle stays shut this long without a gear change. */
@@ -92,6 +88,8 @@ export class Simulation {
    * of everything that spins. Unset on the strip, which keeps its own tuning.
    */
   model: RoadModel | null = null;
+  /** Staged races keep their calibrated two-step and shift-cue cut. */
+  raceLimiter = false;
   readonly store = new LowFreqStore();
 
   private readonly engine: Engine;
@@ -273,17 +271,23 @@ export class Simulation {
     }
     this.prevPedal = this.input.throttle;
 
+    const softLimiter = !this.raceLimiter && (s.gear !== 0 || Boolean(this.model));
     // fuel cut / limiter: hold the cut until the revs have dropped back (or time runs out)
     if (this.fuelCutTimer > 0) {
       this.fuelCutTimer -= dt;
       this.fuelCutElapsed += dt;
-      const droppedBack = this.engine.rpm <= eng.limiterRpm - cutDrop(eng.limiterRpm);
-      if (this.fuelCutElapsed >= CUT_MIN_S && droppedBack) this.fuelCutTimer = 0;
+      const droppedBack = this.engine.rpm <= eng.limiterRpm - (softLimiter ? 120 : cutDrop(eng.limiterRpm));
+      if (this.fuelCutElapsed >= (softLimiter ? 0.012 : CUT_MIN_S) && droppedBack) this.fuelCutTimer = 0;
     }
     const fuelCut = this.fuelCutTimer > 0;
     s.limiterActive = fuelCut;
     const inCut = Boolean(this.shift && this.shift.cut > 0);
-    const effThrottle = running && !inCut ? s.throttle * (fuelCut ? CUT_POWER : 1) : 0;
+    const coupled = softLimiter && s.gear !== 0 && !this.shift;
+    const band = 200;
+    const headroom = clamp((eng.limiterRpm - this.engine.rpm) / band, 0, 1);
+    const torqueShare = coupled ? smoothstep(headroom) * (fuelCut ? 0.85 : 1) : softLimiter && fuelCut ? CUT_POWER : 1;
+    const effThrottle = running && !inCut ? s.throttle * (!softLimiter && fuelCut ? CUT_POWER : 1) : 0;
+    const firingThrottle = effThrottle * torqueShare;
 
     const gear = s.gear;
     // spinning wheels turn the gearbox faster than the road speed says
@@ -335,7 +339,7 @@ export class Simulation {
         this.engageProgress = 1;
       }
     } else if (gear === 0) {
-      this.freeRpm += this.engine.freeRpmRate(this.freeRpm, effThrottle) * dt;
+      this.freeRpm += this.engine.freeRpmRate(this.freeRpm, firingThrottle) * dt;
       rpm = this.freeRpm;
     } else if (this.cfg.gearbox.type === "auto") {
       // In gear through a torque converter. It lets the engine run up towards its stall speed
@@ -389,8 +393,8 @@ export class Simulation {
       const nearIdle = Math.max(0, 1 - (rpm - eng.idleRpm) / (eng.idleRpm * 0.5));
       rpm += eng.idleRpm * 0.006 * (0.5 + 0.5 * this.idleNoise) * nearIdle;
       this.freeRpm = Math.min(this.freeRpm, eng.limiterRpm);
-      if (effThrottle > 0.05 && rpm >= eng.limiterRpm - 1 && this.fuelCutTimer <= 0) {
-        this.fuelCutTimer = CUT_MAX_S + this.rng() * 0.03;
+      if (effThrottle > 0.05 && rpm >= eng.limiterRpm - (coupled ? band : 1) && this.fuelCutTimer <= 0) {
+        this.fuelCutTimer = softLimiter ? 0.025 + this.rng() * 0.008 : CUT_MAX_S + this.rng() * 0.03;
         this.fuelCutElapsed = 0;
         s.limiterActive = true;
         this.emit({ type: "limiter" });
@@ -426,7 +430,7 @@ export class Simulation {
     }
     if (gear !== 0 && running && !inCut) {
       const clutch = engaging ? this.engageProgress : 1;
-      drive += toWheels(torque(rpm, effThrottle) * converterGain) * clutch;
+      drive += toWheels(torque(rpm, firingThrottle) * converterGain) * clutch;
       if (clutchLocked) {
         force -= toWheels(this.engine.brakingTorque(rpm)) * (1 - effThrottle);
       }

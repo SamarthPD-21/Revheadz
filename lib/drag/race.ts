@@ -169,6 +169,7 @@ export class DragRun {
     // shift late for free.)
     const limiterRpm = Math.min(cfg.engine.limiterRpm, Math.max(this.cue, cfg.engine.idleRpm * 2));
     this.sim = new Simulation({ ...cfg, engine: { ...cfg.engine, limiterRpm, peakTorqueNm: cfg.engine.peakTorqueNm * trim } }, seeded());
+    this.sim.raceLimiter = true;
     // canonical start: engine running and settled at idle in neutral (silent; not subscribed yet)
     this.sim.toggleIgnition();
     for (let i = 0; i < 1500; i++) this.sim.step(DT);
