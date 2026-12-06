@@ -345,12 +345,15 @@ export class Simulation {
       const stall = this.cfg.gearbox.stallRpm ?? eng.idleRpm + 0.3 * (eng.redlineRpm - eng.idleRpm);
       const launch = this.launchSlipRpm;
       const want = launch !== null && effThrottle > 0.5 ? Math.min(launch, stall) : eng.idleRpm + effThrottle * (stall - eng.idleRpm);
-      if (locked >= want) {
+      const lockRpm = launch !== null ? want : Math.max(eng.idleRpm * 1.15, want * 0.72);
+      const bite = smoothstep(clamp(locked / lockRpm, 0, 1));
+      const slipRpm = launch !== null ? want : want + (lockRpm - want) * bite;
+      if (locked >= lockRpm) {
         clutchLocked = true;
         this.freeRpm = locked;
         rpm = locked;
       } else {
-        this.freeRpm += (want - this.freeRpm) * Math.min(1, dt * 8);
+        this.freeRpm += (slipRpm - this.freeRpm) * Math.min(1, dt * 8);
         rpm = this.freeRpm;
         const ratio = rpm > 0 ? locked / rpm : 0;
         if (ratio < TC_COUPLING) converterGain = 1 + (TC_STALL_GAIN - 1) * (1 - ratio / TC_COUPLING);
@@ -362,13 +365,19 @@ export class Simulation {
       const roadLaunch = this.model && this.launchSlipRpm === null ? this.model.launchRpm : null;
       const launch = this.launchSlipRpm ?? roadLaunch;
       const desired = launch !== null && effThrottle > 0.5 ? eng.idleRpm + (launch - eng.idleRpm) * Math.min(1, (effThrottle - 0.5) * 2.5) : eng.idleRpm + effThrottle * 0.35 * (eng.redlineRpm - eng.idleRpm);
-      const lockRpm = launch !== null ? Math.max(eng.idleRpm * 1.15, Math.min(desired, launch)) : Math.max(eng.idleRpm * 1.15, Math.min(desired, eng.idleRpm * 2.2));
+      const lockRpm = this.launchSlipRpm !== null
+        ? Math.max(eng.idleRpm * 1.15, Math.min(desired, this.launchSlipRpm))
+        : Math.max(eng.idleRpm * 1.15, desired * 0.72);
+      // As the clutch bites, road load pulls the flare down towards lockup. A fixed
+      // launch target holds one note all the way out of a junction, especially in an F1.
+      const bite = smoothstep(clamp(locked / lockRpm, 0, 1));
+      const slipRpm = this.launchSlipRpm !== null ? desired : desired + (lockRpm - desired) * bite;
       if (locked >= lockRpm) {
         clutchLocked = true;
         this.freeRpm = locked;
         rpm = locked;
       } else {
-        this.freeRpm += (desired - this.freeRpm) * Math.min(1, dt * 10);
+        this.freeRpm += (slipRpm - this.freeRpm) * Math.min(1, dt * 10);
         rpm = this.freeRpm;
       }
     }

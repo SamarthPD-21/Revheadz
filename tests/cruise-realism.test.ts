@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { autoShift } from "../lib/cruise/autopilot";
 import { brakeLimit, chassisOf, tractionLimit } from "../lib/cruise/handling";
 import { roadModel, SPECS } from "../lib/cruise/specs";
+import { Gearbox } from "../lib/sim/Gearbox";
 import { Simulation } from "../lib/sim/Simulation";
 import { vehicles } from "../lib/vehicles";
 
@@ -107,5 +108,40 @@ describe("cruise: the real cars", () => {
 
   it("the Chiron stops pulling at its 420 km/h limiter", () => {
     expect(flatOut("bugatti_chiron").top).toBeLessThan(421);
+  });
+});
+
+
+describe("pulling away", () => {
+  it.each(vehicles.map((v) => v.id))("%s: flares, bites and follows first gear without holding one note", (id) => {
+    const cfg = vehicles.find((v) => v.id === id)!;
+    const sim = new Simulation(cfg, () => 0.5);
+    sim.model = roadModel(cfg);
+    const box = new Gearbox(cfg.gearbox);
+    sim.toggleIgnition();
+    for (let i = 0; i < 150; i++) sim.step(STEP);
+    sim.shiftUp();
+    for (let i = 0; i < 120; i++) sim.step(STEP);
+    sim.input.throttle = 1;
+    let peak = cfg.engine.idleRpm;
+    let fall = 0;
+    let flat = 0;
+    let longestFlat = 0;
+    let previous = sim.state.rpm;
+    let coupled = 0;
+    for (let i = 0; i < 1200 && sim.state.rpm < cfg.engine.redlineRpm * 0.9; i++) {
+      sim.step(STEP);
+      const { rpm, speedKmh } = sim.state;
+      peak = Math.max(peak, rpm);
+      fall = Math.max(fall, peak - rpm);
+      flat = speedKmh > 3 && Math.abs(rpm - previous) < cfg.engine.redlineRpm * STEP * 0.002 ? flat + STEP : 0;
+      longestFlat = Math.max(longestFlat, flat);
+      if (speedKmh > 20 && Math.abs(rpm - box.rpmFromSpeed(speedKmh, 1)) < 1) coupled++;
+      previous = rpm;
+    }
+    expect(peak).toBeGreaterThan(cfg.engine.idleRpm * 1.5);
+    expect(fall).toBeGreaterThan(cfg.engine.redlineRpm * 0.005);
+    expect(longestFlat).toBeLessThan(0.25);
+    expect(coupled).toBeGreaterThan(30);
   });
 });
