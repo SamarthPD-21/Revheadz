@@ -34,6 +34,16 @@ bpy.ops.import_scene.gltf(filepath=SRC)
 scene = bpy.context.scene
 bpy.context.view_layer.update()
 
+sys.path.insert(0, os.path.dirname(__file__))
+from model_fitment import fit
+
+# Existing wheel assemblies can be fitted without repeating material and part separation.
+if os.environ.get("FITMENT_ONLY") == "1":
+    fit(CAR or os.path.basename(os.path.dirname(OUT)))
+    bpy.ops.export_scene.gltf(filepath=OUT, export_format="GLB", export_draco_mesh_compression_enable=True,
+                              export_draco_mesh_compression_level=10, export_image_format="WEBP", export_yup=True)
+    sys.exit(0)
+
 
 def world_verts(o):
     mw = o.matrix_world
@@ -335,6 +345,8 @@ for p in me.polygons:
             counts["tail"] += 1
 print(f"LAMPS {CAR}: already named head {have['head']} tail {have['tail']}; now marked head {counts['head']} faces, tail {counts['tail']} faces")
 
+if CAR:
+    fit(CAR)
 bpy.ops.object.select_all(action="SELECT")
 bpy.ops.export_scene.gltf(filepath=OUT, export_format="GLB", export_draco_mesh_compression_enable=True,
                           export_draco_mesh_compression_level=10, export_image_format="WEBP", export_yup=True)

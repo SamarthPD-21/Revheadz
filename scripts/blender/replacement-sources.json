@@ -1,0 +1,105 @@
+{
+  "bmw_m3_e46": {
+    "uid": "f1b00ff37d504629b10031da32bc7497",
+    "url": "https://sketchfab.com/3d-models/bmw-m3-e46-f1b00ff37d504629b10031da32bc7497",
+    "license": "http://creativecommons.org/licenses/by/4.0/",
+    "author": "MMC Works",
+    "sourceFile": "bmw_m3_e46.glb",
+    "prepare": true,
+    "flip": false,
+    "manualLamps": true
+  },
+  "hellcat": {
+    "uid": "94208b77d32a4934afd88f52615fd4b8",
+    "url": "https://sketchfab.com/3d-models/dodge-challenger-srt-hellcat-2015-94208b77d32a4934afd88f52615fd4b8",
+    "license": "http://creativecommons.org/licenses/by/4.0/",
+    "author": "preslav.petkov0606",
+    "sourceFile": "hellcat.glb",
+    "prepare": true,
+    "flip": false,
+    "manualLamps": true
+  },
+  "pagani_zonda": {
+    "uid": "6cf8c75a54794fdf895c2d005cbde426",
+    "url": "https://sketchfab.com/3d-models/pagani-zonda-r-6cf8c75a54794fdf895c2d005cbde426",
+    "license": "http://creativecommons.org/licenses/by/4.0/",
+    "author": "Govind B Raj",
+    "sourceFile": "pagani_zonda.glb",
+    "prepare": true,
+    "flip": false,
+    "manualLamps": true
+  },
+  "lexus_lfa": {
+    "uid": "56c3a62e5bb645d8afaf1dcfa4b665ea",
+    "url": "https://sketchfab.com/3d-models/low-poly-lexus-lfa-56c3a62e5bb645d8afaf1dcfa4b665ea",
+    "license": "http://creativecommons.org/licenses/by/4.0/",
+    "author": "yokatann",
+    "sourceFile": "lexus_lfa.glb",
+    "prepare": true,
+    "flip": false,
+    "manualLamps": true
+  },
+  "ferrari_f40": {
+    "uid": "ee082e412b0a4b2090e8492117841e95",
+    "url": "https://sketchfab.com/3d-models/ferrari-f40-wwwvecarzcom-ee082e412b0a4b2090e8492117841e95",
+    "license": "http://creativecommons.org/licenses/by/4.0/",
+    "author": "vecarz",
+    "sourceFile": "ferrari_f40.glb",
+    "prepare": true,
+    "flip": false,
+    "manualLamps": true
+  },
+  "synth_v6": {
+    "uid": "7e0340261fea49318b55297f974a8200",
+    "url": "https://sketchfab.com/3d-models/nissan-370z-improved-7e0340261fea49318b55297f974a8200",
+    "license": "http://creativecommons.org/licenses/by/4.0/",
+    "author": "WolfGames36",
+    "sourceFile": "synth_v6-new.glb",
+    "prepare": false,
+    "flip": true,
+    "manualLamps": false
+  },
+  "v10_supercar": {
+    "uid": "0920bd50e34041269a6c5144eb1016e6",
+    "url": "https://sketchfab.com/3d-models/2005-porsche-carrera-gt-0920bd50e34041269a6c5144eb1016e6",
+    "license": "http://creativecommons.org/licenses/by/4.0/",
+    "author": "koyd",
+    "sourceFile": "v10_supercar.glb",
+    "prepare": false,
+    "flip": false,
+    "manualLamps": false
+  },
+  "porsche_gt3rs": {
+    "uid": "ad3cb0c4f4f745ae9f5ff2fee0170d51",
+    "url": "https://sketchfab.com/3d-models/toon-porsche-911-gt3-rs-2018-ad3cb0c4f4f745ae9f5ff2fee0170d51",
+    "license": "http://creativecommons.org/licenses/by/4.0/",
+    "author": "LePoint_BAT",
+    "sourceFile": "porsche-review.glb",
+    "prepare": false,
+    "flip": false,
+    "manualLamps": false,
+    "length": 4.557
+  },
+  "corvette_z06": {
+    "uid": "6f9ecf35cac5461fb7ec1410b9bf05a2",
+    "url": "https://sketchfab.com/3d-models/free-chevrolet-corvette-z06-c7r-edition-15-6f9ecf35cac5461fb7ec1410b9bf05a2",
+    "license": "http://creativecommons.org/licenses/by/4.0/",
+    "author": "dgknuldg",
+    "sourceFile": "corvette-z06-c7.glb",
+    "prepare": true,
+    "flip": true,
+    "manualLamps": true,
+    "length": 4.492
+  },
+  "jdm_i6_turbo": {
+    "uid": "7e856b85c32a40bea7a88b5852ded4a9",
+    "url": "https://sketchfab.com/3d-models/toyota-chaser-7e856b85c32a40bea7a88b5852ded4a9",
+    "license": "http://creativecommons.org/licenses/by/4.0/",
+    "author": "Blue3D",
+    "sourceFile": "chaser-review.glb",
+    "prepare": false,
+    "flip": true,
+    "manualLamps": false,
+    "length": 4.715
+  }
+}

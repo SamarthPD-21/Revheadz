@@ -2,7 +2,7 @@
 Renders each car's model.glb as the picture on its garage card: a three-quarter front view on a
 transparent background, lit like a studio shot. Run through build-cards.sh.
 """
-import sys, math, bpy
+import sys, math, os, bpy
 from mathutils import Vector
 
 argv = sys.argv[sys.argv.index("--") + 1:]
@@ -39,9 +39,10 @@ for backend in ("OPTIX", "CUDA", "HIP", "METAL", "ONEAPI"):
             scene.cycles.denoiser = "OPTIX"  # (denoise on the card too, not the processor)
         print("CYCLES on", backend, ", ".join(d.name for d in gpus))
         break
-scene.cycles.samples = 48
+scene.cycles.samples = int(os.environ.get("CARD_SAMPLES", "48"))
 scene.cycles.use_denoising = True
-scene.render.resolution_x, scene.render.resolution_y = 960, 480
+scene.render.resolution_x = int(os.environ.get("CARD_WIDTH", "960"))
+scene.render.resolution_y = scene.render.resolution_x // 2
 scene.render.film_transparent = True
 scene.render.image_settings.file_format = "PNG"
 scene.render.image_settings.color_mode = "RGBA"

@@ -65,11 +65,18 @@ for o in meshes():
 # wheels a prep script has already gathered and named wheelsrc_FL ... are kept track of through the
 # join in a vertex group each, and used as they are instead of being looked for
 PRESET = {}
+BRAKES = {}
 for o in meshes():
     m = re.match(r"wheelsrc_(FL|FR|RL|RR)", o.name)
     if m:
         PRESET[m.group(1)] = "wheelsrc_" + m.group(1)
         o.vertex_groups.new(name=PRESET[m.group(1)]).add(range(len(o.data.vertices)), 1.0, "REPLACE")
+for o in meshes():
+    m = re.match(r"brakesrc_(FL|FR|RL|RR)", o.name)
+    if m:
+        name = "brakesrc_" + m.group(1)
+        BRAKES[m.group(1)] = name
+        o.vertex_groups.new(name=name).add(range(len(o.data.vertices)), 1.0, "REPLACE")
 # exhaust exits a prep script marked with small meshes named exhaustsrc_<n>
 PIPES = []
 for o in meshes():
@@ -149,12 +156,14 @@ def islands(me):
 
 PRESET_OBJ = {}
 pipe_tips = []
-if PRESET or PIPES:
+if PRESET or PIPES or BRAKES:
     # named wheels and exhausts come off by their vertex groups, and the rest stays one body
-    for k, g in list(PRESET.items()) + [(n, n) for n in PIPES]:
+    for k, g in list(PRESET.items()) + [(n, n) for n in PIPES] + [("brake_" + k, g) for k, g in BRAKES.items()]:
         vs = in_group(car, g)
         keep = [all(i in vs for i in f.vertices) for f in car.data.polygons]
-        if k in PRESET:
+        if k.startswith("brake_"):
+            split_faces(car, keep, k)
+        elif k in PRESET:
             PRESET_OBJ[k] = split_faces(car, keep, "wheelpart_" + k)
         else:
             tip = split_faces(car, keep, g)
@@ -164,6 +173,15 @@ if PRESET or PIPES:
 if PRESET:
     parts = [car] + list(PRESET_OBJ.values())
 else:
+    # Weld coincident positions from glTF seams before finding connected parts.
+    # UVs remain per face corner, so texture seams keep their coordinates.
+    bpy.ops.object.select_all(action="DESELECT")
+    car.select_set(True)
+    bpy.context.view_layer.objects.active = car
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.mesh.remove_doubles(threshold=0.00001)
+    bpy.ops.object.mode_set(mode="OBJECT")
     n = islands(car.data)
     print("PARTS %d loose pieces" % n)
     if n > MAX_PARTS:
@@ -248,6 +266,11 @@ else:
             if off + max(s.x, s.z) / 2 <= r * 1.03 and abs(c.y - hub.y) < 0.2:
                 wheel_parts[k].append(p)
                 break
+
+
+expected_wheels = 2 if BIKE else 4
+if len(hubs) != expected_wheels or any(not parts for parts in wheel_parts.values()):
+    raise ValueError(f"Expected {expected_wheels} wheel assemblies, found {sorted(hubs)}")
 
 
 def join(objs, name):
@@ -412,6 +435,11 @@ for m in bpy.data.materials:
 
 tris = sum(sum(len(f.vertices) - 2 for f in o.data.polygons) for o in meshes())
 print("OUT %s %.2fx%.2fx%.2f m, %d tris, wheels %s" % (OUT, L, W, H, tris, sorted(k for k, v in wheel_parts.items() if v)))
+sys.path.insert(0, os.path.dirname(__file__))
+from model_fitment import fit
+car_id = os.environ.get("VEHICLE_ID", os.path.basename(os.path.dirname(OUT)))
+if os.path.exists(os.path.join(os.path.dirname(__file__), "../../public/vehicles", car_id, "config.json")):
+    fit(car_id)
 bpy.ops.export_scene.gltf(filepath=OUT, export_format="GLB", export_draco_mesh_compression_enable=True,
                           export_draco_mesh_compression_level=10, export_image_format="WEBP", export_yup=True)
 

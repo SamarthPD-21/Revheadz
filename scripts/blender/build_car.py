@@ -1707,6 +1707,9 @@ for parent, parts in assemblies.items():
     bpy.ops.object.join()
 
 
+sys.path.insert(0, os.path.dirname(__file__))
+from model_fitment import fit
+fit(CAR_ID)
 bpy.ops.export_scene.gltf(
     filepath=OUT,
     export_format="GLB",

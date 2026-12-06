@@ -1,0 +1,173 @@
+"""Prepare dense source meshes and named wheel/brake assemblies before import.
+
+Blender --background --python scripts/blender/prepare_import.py -- <source.glb> <out.glb> <vehicle id>
+"""
+import bpy,sys,re,math
+import numpy as np
+from mathutils import Vector,Matrix
+src,out,kind=sys.argv[-3:]
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.import_scene.gltf(filepath=src);bpy.context.view_layer.update()
+objects=[o for o in bpy.context.scene.objects if o.type=='MESH']
+# Reduce the dense Corvette before copying or combining its meshes.
+source_wheels=set();source_brakes=set()
+if kind=='corvette_z06':
+ for o in list(objects):
+  if o.name.startswith('Roof_1_'):
+   objects.remove(o);bpy.data.objects.remove(o,do_unlink=True)
+ for o in objects:
+  parent=o.parent;names=[]
+  while parent:
+   names.append(parent.name.lower());parent=parent.parent
+  if 'wheels' in names:source_wheels.add(o)
+  if any(n=='caliper' for n in names):source_brakes.add(o)
+  if len(o.data.polygons)>200:
+   bpy.context.view_layer.objects.active=o
+   mod=o.modifiers.new('surface reduction','DECIMATE');mod.ratio=max(.025,min(1,100/len(o.data.polygons)))
+   bpy.ops.object.modifier_apply(modifier=mod.name)
+ for image in bpy.data.images:
+  if image.size[0] and max(image.size)>512:
+   ratio=512/max(image.size);image.scale(max(1,round(image.size[0]*ratio)),max(1,round(image.size[1]*ratio)))
+
+# Bake transforms before separating the paired axle meshes.
+for o in objects:
+ o.data=o.data.copy();o.data.transform(o.matrix_world);o.parent=None;o.matrix_world=Matrix.Identity(4)
+for o in list(bpy.context.scene.objects):
+ if o.type!='MESH':bpy.data.objects.remove(o,do_unlink=True)
+def box(o):
+ a=np.array([tuple(v.co) for v in o.data.vertices]);return a.min(0),a.max(0)
+boxes={o:box(o) for o in objects}
+wheel_parts={k:[] for k in ['FL','FR','RL','RR']}
+brake_parts={k:[] for k in wheel_parts}
+if kind=='corvette_z06':
+ tyres=[o for o in objects if any(m and m.name=='Tire' for m in o.data.materials)]
+ centres={o:(boxes[o][0]+boxes[o][1])/2 for o in tyres}
+ for o in source_wheels:
+  c=(boxes[o][0]+boxes[o][1])/2
+  tyre=min(tyres,key=lambda t:(centres[t]-c).dot(centres[t]-c))
+  hub=centres[tyre];key=('F' if hub[1]<0 else 'R')+('L' if hub[0]>0 else 'R')
+  (brake_parts if o in source_brakes else wheel_parts)[key].append(o)
+ # Separate front and rear emitters which share the source material.
+ lamp_materials={}
+ for o in objects:
+  for slot in o.material_slots:
+   m=slot.material
+   if m and m.name=='Light_Source':
+    name='head_lamp' if (boxes[o][0][1]+boxes[o][1][1])/2<0 else 'tail_lamp'
+    if name not in lamp_materials:
+     lamp_materials[name]=m.copy();lamp_materials[name].name=name
+    slot.material=lamp_materials[name]
+ for m in bpy.data.materials:
+  if m.name=='Corvette_Yellow':
+   m.name='paint_body'
+   if m.use_nodes:
+    shader=m.node_tree.nodes.get('Principled BSDF');shader.inputs['Roughness'].default_value=.32;shader.inputs['Metallic'].default_value=.35
+if kind=='bmw_m3_e46':
+ for tyre in [o for o in objects if any(m and m.name=='tire-low' for m in o.data.materials)]:
+  a,b=boxes[tyre];c=(a+b)/2;key=('F' if c[1]<0 else 'R')+('L' if c[0]>0 else 'R')
+  for o,(lo,hi) in boxes.items():
+   mid=(lo+hi)/2;s=hi-lo
+   if abs(mid[0]-c[0])<.25 and abs(mid[1]-c[1])<.28 and abs(mid[2]-c[2])<.25 and max(s)<.85:
+    (brake_parts if any('caliper' in m.name.lower() for m in o.data.materials if m) else wheel_parts)[key].append(o)
+  if key[0]=='F':
+   xy=np.array([tuple(v.co)[:2] for v in tyre.data.vertices]);ev,axes=np.linalg.eigh(np.cov(xy.T));axis=axes[:,0];angle=math.atan2(axis[1],axis[0]);angle=(angle+math.pi/2)%math.pi-math.pi/2
+   t=Matrix.Translation(Vector(c))@Matrix.Rotation(-angle,4,'Z')@Matrix.Translation(-Vector(c))
+   for o in wheel_parts[key]:o.data.transform(t)
+elif kind=='hellcat':
+ for o,(lo,hi) in boxes.items():
+  c=(lo+hi)/2;s=hi-lo
+  n=int(o.name.split('_')[1])
+  if 100<=n<=130:
+   key=('F' if c[1]<0 else 'R')+('L' if c[0]>0 else 'R');wheel_parts[key].append(o)
+elif kind=='pagani_zonda':
+ import bmesh
+ for o in objects:
+  if not any(x in o.name.lower() for x in ['tires','wheels','disk brake','disc brake','brake screws','brake calipers']):continue
+  lo,hi=boxes[o];middle=(lo[0]+hi[0])/2
+  for positive in [True,False]:
+   cp=o.copy();cp.data=o.data.copy();bpy.context.scene.collection.objects.link(cp)
+   bm=bmesh.new();bm.from_mesh(cp.data)
+   bmesh.ops.delete(bm,geom=[v for v in bm.verts if (v.co.x>middle)!=positive],context='VERTS');bm.to_mesh(cp.data);bm.free()
+   if len(cp.data.vertices):(brake_parts if 'caliper' in o.name.lower() else wheel_parts)[('F' if 'Front' in o.name else 'R')+('L' if positive else 'R')].append(cp)
+  bpy.data.objects.remove(o,do_unlink=True)
+if kind=='ferrari_f40':
+ tyres=[]
+ for o,(lo,hi) in boxes.items():
+  c=(lo+hi)/2;size=hi-lo
+  if abs(c[0])>.55 and .55<size[2]<.8 and size[0]<.45 and abs(size[1]-size[2])<.06:
+   tyres.append((o,c,size[2]/2))
+ for tyre,c,r in tyres:
+  key=('F' if c[1]<0 else 'R')+('L' if c[0]>0 else 'R')
+  if wheel_parts[key]:continue
+  for o,(lo,hi) in boxes.items():
+   mid=(lo+hi)/2;size=hi-lo
+   if abs(mid[0]-c[0])<.2 and math.hypot(mid[1]-c[1],mid[2]-c[2])+max(size[1],size[2])/2<r*1.04:wheel_parts[key].append(o)
+if kind=='lexus_lfa':
+ import bmesh
+ for o in objects:
+  if not o.name.startswith('Circle'):continue
+  lo,hi=boxes[o];middle=(lo[1]+hi[1])/2
+  for positive in [True,False]:
+   cp=o.copy();cp.data=o.data.copy();bpy.context.scene.collection.objects.link(cp)
+   bm=bmesh.new();bm.from_mesh(cp.data)
+   bmesh.ops.delete(bm,geom=[v for v in bm.verts if (v.co.y>middle)!=positive],context='VERTS');bm.to_mesh(cp.data);bm.free()
+   if len(cp.data.vertices):wheel_parts[('F' if (lo[0]+hi[0])/2<0 else 'R')+('R' if positive else 'L')].append(cp)
+  bpy.data.objects.remove(o,do_unlink=True)
+if kind=='hellcat':
+ import bmesh
+ for o in objects:
+  if not 18<=int(o.name.split('_')[1])<=32:continue
+  lo,hi=boxes[o];middle=(lo[0]+hi[0])/2
+  for positive in [True,False]:
+   cp=o.copy();cp.data=o.data.copy();bpy.context.scene.collection.objects.link(cp)
+   bm=bmesh.new();bm.from_mesh(cp.data)
+   bmesh.ops.delete(bm,geom=[v for v in bm.verts if (v.co.x>middle)!=positive],context='VERTS');bm.to_mesh(cp.data);bm.free()
+   if len(cp.data.vertices):brake_parts[('F' if (lo[1]+hi[1])/2<0 else 'R')+('L' if positive else 'R')].append(cp)
+  bpy.data.objects.remove(o,do_unlink=True)
+for key,parts in brake_parts.items():
+ if not parts:continue
+ bpy.ops.object.select_all(action='DESELECT')
+ for o in parts:o.select_set(True)
+ bpy.context.view_layer.objects.active=parts[0];bpy.ops.object.join();bpy.context.object.name='brakesrc_'+key
+for key,parts in wheel_parts.items():
+ if not parts:raise ValueError('missing '+key)
+ bpy.ops.object.select_all(action='DESELECT')
+ for o in parts:o.select_set(True)
+ bpy.context.view_layer.objects.active=parts[0];bpy.ops.object.join();bpy.context.object.name='wheelsrc_'+key
+# Reduce each mesh while it is small; joining the original dense parts can exhaust memory.
+objects=[o for o in bpy.context.scene.objects if o.type=='MESH'];total=sum(len(o.data.polygons) for o in objects)
+ratio=min(1,110000/total)
+for o in objects:
+ import bmesh
+ bm=bmesh.new();bm.from_mesh(o.data);bmesh.ops.remove_doubles(bm,verts=list(bm.verts),dist=0.00001);bmesh.ops.recalc_face_normals(bm,faces=list(bm.faces));bm.to_mesh(o.data);bm.free()
+ if len(o.data.polygons)>250:
+  bpy.context.view_layer.objects.active=o;mod=o.modifiers.new('surface reduction','DECIMATE');mod.ratio=max(ratio,min(1,100/len(o.data.polygons)));bpy.ops.object.modifier_apply(modifier=mod.name)
+ bpy.context.view_layer.objects.active=o
+ if o.data.has_custom_normals:bpy.ops.mesh.customdata_custom_splitnormals_clear()
+ for f in o.data.polygons:f.use_smooth=True
+ o.data.set_sharp_from_angle(angle=math.radians(50))
+for m in bpy.data.materials:
+ if kind=='lexus_lfa' and m.name=='Material.126':m.name='head_lamp'
+ if kind=='lexus_lfa' and m.name=='Material.125':m.name='tail_lamp'
+ if kind=='lexus_lfa' and m.name=='Material.127':m.name='paint_body'
+ if kind=='bmw_m3_e46' and m.name in ['Glass_-_Red_-_Bump','Glass_ext-red','Glass_-_Red_-_Rough_0.4']:m.name='tail_lamp'
+ if kind=='bmw_m3_e46' and m.name=='Headlight_Metal':m.name='head_lamp'
+ if kind=='ferrari_f40' and m.name=='Headlight_Glass':m.name='head_lamp'
+ if kind=='ferrari_f40' and m.name=='material_7':m.name='tail_lamp'
+ if kind=='ferrari_f40' and m.name=='material_9':
+  m.use_nodes=True;b=m.node_tree.nodes.get('Principled BSDF')
+  for slot in ['Base Color','Metallic','Roughness']:
+   for link in list(b.inputs[slot].links):m.node_tree.links.remove(link)
+  b.inputs['Base Color'].default_value=(.012,.012,.012,1);b.inputs['Metallic'].default_value=0;b.inputs['Roughness'].default_value=.8
+ if (kind=='bmw_m3_e46' and m.name=='Car_Paint_-_All_Colors') or (kind=='ferrari_f40' and m.name in ['Body_Paint','Metallic','material_2']):
+  m.name='paint_body';m.use_nodes=True;b=m.node_tree.nodes.get('Principled BSDF')
+  for slot in ['Normal','Base Color','Metallic','Roughness']:
+   for link in list(b.inputs[slot].links):m.node_tree.links.remove(link)
+  b.inputs['Base Color'].default_value=(.32,.38,.46,1) if kind=='bmw_m3_e46' else (.65,.012,.018,1);b.inputs['Metallic'].default_value=.45;b.inputs['Roughness'].default_value=.3
+ if kind=='hellcat' and m.name in ['EmissionWhite']:m.name='head_lamp'
+ if kind=='hellcat' and m.name in ['Material.002','ClearRed']:m.name='tail_lamp'
+ if kind=='pagani_zonda' and m.name=='lighting':m.name='head_lamp'
+ if kind=='pagani_zonda' and m.name=='Tailight':m.name='tail_lamp'
+# A baked, reduced intermediate keeps the main import step below the memory limit.
+bpy.ops.export_scene.gltf(filepath=out,export_format='GLB')
+print('PREPARED',kind,flush=True)
