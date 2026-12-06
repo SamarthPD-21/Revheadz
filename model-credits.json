@@ -141,12 +141,13 @@
   },
   {
     "vehicle": "Lexus LFA",
-    "title": "Low Poly Lexus LFA",
-    "url": "https://sketchfab.com/3d-models/low-poly-lexus-lfa-56c3a62e5bb645d8afaf1dcfa4b665ea",
-    "author": "yokatann",
-    "profile": "https://sketchfab.com/yokatann",
-    "license": "CC BY 4.0",
-    "licenseUrl": "http://creativecommons.org/licenses/by/4.0/"
+    "title": "Lexus LFA",
+    "author": "ctdabomb",
+    "url": "https://blendswap.com/blend/11265",
+    "license": "CC BY 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/3.0/",
+    "fanArt": true,
+    "usage": "non-commercial"
   },
   {
     "vehicle": "Ferrari F40",
