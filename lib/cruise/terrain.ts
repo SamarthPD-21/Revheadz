@@ -5,7 +5,7 @@ export type RGB = [number, number, number];
 
 /** Past this distance from the road the ground is left wild (mountains at full height), m. */
 export const WILD_M = 420;
-export const TERRAIN_VERSION = 3;
+export const TERRAIN_VERSION = 4;
 export const ROAD_MARGIN = 0.3;
 export const SHOULDER_M = 1.8;
 
@@ -91,7 +91,8 @@ export class Landscape {
     const cut = HIGHWAY_HALF + SHOULDER_M + pad;
     const blend = smoothstep(cut, cut + earthwork, roadDist);
     const floor = roadY - ROAD_MARGIN - 0.95 - 0.05 * (HIGHWAY_HALF + SHOULDER_M) - 0.08 * pad;
-    const y = lerp(floor, raw, blend);
+    const filled = lerp(floor, raw, blend);
+    const y = lerp(filled, Math.min(raw, filled), smoothstep(8, 12, roadY - raw));
 
     const dry = this.dryness(x, z);
     const tint = fbm(this.nTint, x / 90, z / 90, 2);

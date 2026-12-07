@@ -1,5 +1,5 @@
 import { hash2 } from "./noise";
-import { ROAD_HALF, roadHalfAt, rightOf, type RoadPoint } from "./road";
+import { ROAD_HALF, highwayAt, roadHalfAt, rightOf, type RoadPoint } from "./road";
 import type { Landscape } from "./terrain";
 
 /** How far out from the centre line the guardrail stands, m (on the edge of the shoulder). */
@@ -22,6 +22,8 @@ const DROP_M = 4;
  * a run. Worked out in 10 m cells from the seed alone, so the same road always has the same
  * rails, and the scene and its collisions agree.
  */
+export type BarrierKind = "none" | "steel" | "jersey" | "stone" | "timber";
+
 export class Barriers {
   private readonly raw = new Map<number, number>();
   private readonly fin = new Map<number, number>();
@@ -33,6 +35,17 @@ export class Barriers {
   has(s: number, side: 1 | -1): boolean {
     if (s < 0) return false;
     return (this.cell(Math.floor(s / CELL)) & (side === 1 ? 2 : 1)) !== 0;
+  }
+
+  kind(s: number, side: 1 | -1): BarrierKind {
+    if (!this.has(s, side)) return "none";
+    if (highwayAt(s) > 0.8) return "jersey";
+    const p = this.land.road.at(s);
+    const [rx, rz] = rightOf(p.heading);
+    const d = side * (p.halfWidth! + 14);
+    const drop = p.y - this.land.hills(p.x + rx * d, p.z + rz * d);
+    if (drop > DROP_M || Math.abs(p.curvature) > 1 / 180) return "steel";
+    return hash2(Math.floor(s / 1200), 19, this.land.seed) & 1 ? "stone" : "timber";
   }
 
   /** Both sides of a cell: bit 1 left, bit 2 right. */

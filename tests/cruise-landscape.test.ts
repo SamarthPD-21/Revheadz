@@ -12,12 +12,15 @@ describe("cruise landscape", () => {
         const [rx, rz] = rightOf(p.heading);
         for (const side of [-1, 1]) {
           let previous = land.ground(p.x, p.z, 0, p.y).y;
+          let previousRaised = p.y - land.hills(p.x, p.z) > 8;
           for (let d = 8; d <= 180; d += 2) {
             const g = land.ground(p.x + rx * d * side, p.z + rz * d * side, d, p.y);
             expect(Number.isFinite(g.y)).toBe(true);
-            // Earthworks return to the hillside gradually, rather than forming a wall at the verge.
-            if (d <= 30) expect(Math.abs(g.y - previous)).toBeLessThan(1);
+            const raised = p.y - land.hills(p.x + rx * d * side, p.z + rz * d * side) > 8;
+            // High spans leave natural ground below the deck; graded banks stay gentle.
+            if (d <= 30 && !raised && !previousRaised) expect(Math.abs(g.y - previous)).toBeLessThan(1);
             previous = g.y;
+            previousRaised = raised;
           }
         }
       }

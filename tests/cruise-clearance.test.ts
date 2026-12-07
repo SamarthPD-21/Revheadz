@@ -113,7 +113,7 @@ describe("road clearance", () => {
       dist.prepare(p.x - 200, p.z - 200, p.x + 200, p.z + 200, WILD_M);
       const chunk = built.buildChunk(Math.floor(s / 100));
       chunk.traverse((o) => {
-        if (!(o instanceof THREE.InstancedMesh)) return;
+        if (!(o instanceof THREE.InstancedMesh) || o.name === "bridge piers") return;
         const vertices = o.geometry.getAttribute("position");
         let radius = 0;
         for (let i = 0; i < vertices.count; i++) radius = Math.max(radius, Math.hypot(vertices.getX(i), vertices.getZ(i)));
@@ -165,7 +165,15 @@ describe("road clearance", () => {
     const b = built.tiles.get(`${ix + 1},${iz}`)!.mesh.geometry.getAttribute("position");
     for (let j = 0; j < 41; j++) expect(a.getY(j * 41 + 40)).toBe(b.getY(j * 41));
     expect(a.count).toBe(41 * 41 + 160);
-    for (let i = 41 * 41; i < a.count; i++) expect(Number.isFinite(a.getY(i))).toBe(true);
+    const dist = new RoadDistance(land.road);
+    dist.prepare(ix * 160 - 100, iz * 160 - 100, (ix + 1) * 160 + 100, (iz + 1) * 160 + 100, WILD_M);
+    for (let i = 41 * 41; i < a.count; i++) {
+      expect(Number.isFinite(a.getY(i))).toBe(true);
+      const x = a.getX(i), z = a.getZ(i);
+      expect(x <= -16 || x >= 176 || z <= -16 || z >= 176).toBe(true);
+      const terrain = triangleHeight(land, dist, ix * 160 + x, iz * 160 + z, 50) - 0.6;
+      expect(a.getY(i) - terrain).toBeLessThan(0.001);
+    }
     world.dispose();
   });
 
@@ -187,4 +195,59 @@ describe("road clearance", () => {
     expect(built.tiles.has(key)).toBe(false);
     world.dispose();
   });
+});
+
+describe("roadside earthwork meshes", () => {
+  it("plants barrier posts on the same verge that supports the car", () => {
+    const land = new Landscape(21);
+    land.road.ensure(12000);
+    const world = worldFor(land);
+    const built = world as unknown as BuiltWorld;
+    const probe = new GroundProbe(land);
+    const matrix = new THREE.Matrix4();
+    let count = 0;
+    for (const s of [1500, 3300, 9200]) {
+      const chunk = built.buildChunk(Math.floor(s / 100));
+      const posts = chunk.getObjectByName("barrier posts") as THREE.InstancedMesh;
+      for (let i = 0; i < posts.count; i++) {
+        posts.getMatrixAt(i, matrix);
+        const x = matrix.elements[12] + chunk.position.x;
+        const z = matrix.elements[14] + chunk.position.z;
+        const y = matrix.elements[13] + chunk.position.y;
+        expect(Math.abs(y - probe.at(x, z).y)).toBeLessThan(0.03);
+        count++;
+      }
+      const bank = chunk.getObjectByName("road earthwork") as THREE.Mesh;
+      const deck = chunk.getObjectByName("bridge deck") as THREE.Mesh | undefined;
+      expect(bank.geometry.getAttribute("position").count + (deck?.geometry.getAttribute("position").count ?? 0)).toBeGreaterThanOrEqual(1200);
+    }
+    expect(count).toBeGreaterThan(0);
+    world.dispose();
+  });
+});
+
+it("supports high decks with piers that end at the terrain triangles", () => {
+  const land = new Landscape(1);
+  land.road.ensure(18000);
+  let at = 0;
+  for (let s = 200; s < 18000; s += 100) {
+    const p = land.road.at(s);
+    if (p.y - land.hills(p.x, p.z) > 15) { at = s; break; }
+  }
+  expect(at).toBeGreaterThan(0);
+  const world = worldFor(land);
+  const chunk = (world as unknown as BuiltWorld).buildChunk(Math.floor(at / 100));
+  expect(chunk.getObjectByName("bridge deck")).toBeTruthy();
+  const piers = chunk.getObjectByName("bridge piers") as THREE.InstancedMesh;
+  expect(piers.count).toBeGreaterThan(0);
+  const probe = new GroundProbe(land);
+  const matrix = new THREE.Matrix4();
+  for (let i = 0; i < piers.count; i++) {
+    piers.getMatrixAt(i, matrix);
+    const x = matrix.elements[12] + chunk.position.x;
+    const z = matrix.elements[14] + chunk.position.z;
+    const bottom = matrix.elements[13] + chunk.position.y - matrix.elements[5] / 2;
+    expect(Math.abs(bottom - probe.groundY(x, z).y)).toBeLessThan(0.01);
+  }
+  world.dispose();
 });

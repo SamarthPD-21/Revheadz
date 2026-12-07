@@ -50,7 +50,7 @@ export interface RoadPoint {
  * texture u. Flat across the lanes, then a gravel shoulder falling away to the verge.
  */
 export const ROAD_SECTION: [number, number, number][] = [
-  [-(ROAD_HALF + 1.8), -0.95, 0],
+  [-(ROAD_HALF + 1.8), -0.18, 0],
   [-(ROAD_HALF + 0.6), -0.07, 0.07],
   [-ROAD_HALF, 0, 0.1],
   [-ROAD_HALF / 2, 0, 0.3],
@@ -58,7 +58,7 @@ export const ROAD_SECTION: [number, number, number][] = [
   [ROAD_HALF / 2, 0, 0.7],
   [ROAD_HALF, 0, 0.9],
   [ROAD_HALF + 0.6, -0.07, 0.93],
-  [ROAD_HALF + 1.8, -0.95, 1],
+  [ROAD_HALF + 1.8, -0.18, 1],
 ];
 
 /** How far the road's edge has dropped `d` metres from the centre line (0 on the lanes). */
@@ -66,7 +66,7 @@ export function sectionDrop(d: number, halfWidth = ROAD_HALF): number {
   const a = Math.abs(d) - halfWidth + ROAD_HALF;
   if (a <= ROAD_HALF) return 0;
   if (a <= ROAD_HALF + 0.6) return (-0.07 * (a - ROAD_HALF)) / 0.6;
-  return -0.07 - (0.88 * Math.min(1, (a - ROAD_HALF - 0.6) / 1.2));
+  return -0.07 - (0.11 * Math.min(1, (a - ROAD_HALF - 0.6) / 1.2));
 }
 
 /** How much the road leans into a bend: how far it drops per metre towards the inside of it. */
