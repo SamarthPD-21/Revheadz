@@ -160,30 +160,19 @@
   },
   {
     "vehicle": "Nissan 370Z",
-    "title": "NISSAN_370Z_IMPROVED",
-    "url": "https://sketchfab.com/3d-models/nissan-370z-improved-7e0340261fea49318b55297f974a8200",
-    "author": "WolfGames36",
-    "profile": "https://sketchfab.com/WolfGames36",
-    "license": "CC BY 4.0",
-    "licenseUrl": "http://creativecommons.org/licenses/by/4.0/"
-  },
-  {
-    "vehicle": "Nissan 370Z — original mesh",
-    "title": "Nissan 370z",
-    "url": "https://sketchfab.com/3d-models/nissan-370z-63882e8fafd8408a92cc9fde76ef3ffe",
-    "author": "hasancarspro454",
-    "profile": "https://sketchfab.com/hasancarspro454",
-    "license": "CC BY 4.0",
-    "licenseUrl": "https://creativecommons.org/licenses/by/4.0/"
+    "title": "Nissan 370Z Nismo 2009",
+    "url": "https://sketchfab.com/3d-models/nissan-370z-nismo-2009-fd07f3373c9d49128e6c508339e2a726",
+    "author": "Nieve5677",
+    "profile": "https://sketchfab.com/niev",
+    "license": "CC BY 4.0"
   },
   {
     "vehicle": "Porsche Carrera GT",
-    "title": "2005 Porsche Carrera GT",
-    "url": "https://sketchfab.com/3d-models/2005-porsche-carrera-gt-0920bd50e34041269a6c5144eb1016e6",
-    "author": "koyd",
-    "profile": "https://sketchfab.com/koyd",
-    "license": "CC BY 4.0",
-    "licenseUrl": "http://creativecommons.org/licenses/by/4.0/"
+    "title": "Porsche Carrara GT",
+    "url": "https://sketchfab.com/3d-models/porsche-carrara-gt-90d32f48d4964bc9b5a9df88fcc3aa3d",
+    "author": "No Limits",
+    "profile": "https://sketchfab.com/nolimitsofficial",
+    "license": "CC BY 4.0"
   },
   {
     "vehicle": "Porsche 911 GT3 RS",
@@ -222,5 +211,13 @@
     "license": "CC BY 4.0",
     "licenseUrl": "http://creativecommons.org/licenses/by/4.0/",
     "changes": "Reduced mesh; separated and fitted wheels and calipers; adjusted paint, glass, rocker inserts, lamps and exhaust calibration."
+  },
+  {
+    "vehicle": "BMW M4 (F82)",
+    "title": "Bmw M4 F82",
+    "url": "https://sketchfab.com/3d-models/bmw-m4-f82-5d392c37794441d19c65fb1a5acbb19e",
+    "author": "3D Cars Studio",
+    "profile": "https://sketchfab.com/3DC_STUDIO",
+    "license": "CC BY 4.0"
   }
 ]
