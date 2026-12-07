@@ -387,17 +387,8 @@ export class Atmosphere {
     }
   }
 
-  /** Filter the whole day behind the loading screen, one sky per frame. */
+  /** Prepare the requested sky before the first draw, without changing the live hour. */
   async warmEnvironments(hour: number, weather: Weather, scene: THREE.Scene): Promise<void> {
-    this.set(hour, weather, scene);
-    for (let elevation = -20; elevation <= 55; elevation += 5) {
-      if (this.disposed) return;
-      const sample = elevation < 0
-        ? 19.5 + Math.asin(-elevation / 20) / Math.PI * 10.5
-        : 6 + Math.asin(elevation / 55) / Math.PI * 13.5;
-      this.set(sample % 24, weather, scene);
-      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-    }
     if (!this.disposed) this.set(hour, weather, scene);
   }
 

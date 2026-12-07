@@ -14,7 +14,7 @@ import { Landscape } from "../../lib/cruise/terrain";
 import type { VehicleConfig } from "../../lib/vehicles/types";
 import { Atmosphere, type Weather } from "./atmosphere";
 import { buildCar, type CarModel } from "./carModel";
-import { CarReflections, loadCarEnvironment } from "./carEnvironment";
+import { CarReflections } from "./carEnvironment";
 import { Puffs } from "./particles";
 import { World, type Range } from "./world";
 import { ExhaustFlames, SkidMarks } from "./effects";
@@ -105,7 +105,6 @@ export class CruiseScene {
   private readonly atmo: Atmosphere;
   private car: CarModel;
   private readonly reflections = new CarReflections();
-  private carEnv: THREE.Texture | null = null;
   private readonly carRoot = new THREE.Group();
   // (a dipped beam: a narrow cone with a soft edge, so the road a few metres ahead isn't floodlit)
   private readonly beams = Array.from({ length: 2 }, () => new THREE.SpotLight(0xfff1dc, 0, 140, 0.31, 0.75, 1.3));
@@ -226,10 +225,6 @@ export class CruiseScene {
     this.chassis = chassisOf(cfg, this.car.length);
     this.formula = cfg.ui.silhouette === "formula";
     this.mountCar();
-    void loadCarEnvironment(this.renderer).then((env) => {
-      this.carEnv = env;
-      if (env) this.reflections.attach(this.car.root, env);
-    });
     this.scene.add(this.skids.mesh);
     this.putOnRoad(this.s, LANE_OFFSET);
     this.progress = new Progress(this.land.road, this.s);
@@ -389,13 +384,13 @@ export class CruiseScene {
     this.car.dispose();
     this.car = next;
     this.mountCar();
-    if (this.carEnv) this.reflections.attach(next.root, this.carEnv);
   }
 
   private mountCar() {
     const inner = this.car.root;
     inner.position.x = -this.car.length / 2; // the car's middle sits on the road point
     this.carRoot.add(inner);
+    this.reflections.attach(inner);
     this.flames?.dispose();
     this.flames = new ExhaustFlames(this.car.exhausts);
     this.car.body.add(this.flames.group);
@@ -531,7 +526,6 @@ export class CruiseScene {
     const heading = this.yaw;
     this.world.update(this.camera.position.x, this.camera.position.z, this.s);
     this.updateLights(drive);
-    this.reflections.setDaylight(1 - this.atmo.light.night);
     this.placeCamera(dt, look.camera, v, false);
     this.updateRain(look.weather === "rain", v, heading);
     this.world.animate(this.time, look.weather === "rain" ? 1 : look.weather === "fog" ? 0.25 : 0);
@@ -1041,6 +1035,7 @@ export class CruiseScene {
     this.lastWeather = look.weather;
     this.atmo.set(this.shownHour, look.weather, this.scene);
     const L = this.atmo.light;
+    this.reflections.setLight(L.elevation, this.atmo.hemi.color);
     this.world.setLight(L.wet, L.night);
     const glow = THREE.MathUtils.smoothstep(L.night, 0, 0.3);
     this.bloom.strength = (0.2 + L.night * 0.22) * Math.max(glow, L.wet);
