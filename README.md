@@ -47,8 +47,9 @@ road in **Cruise**. No install, no account, no server.
   so their whine is locked to the revs: it climbs with every rev, drops on every upshift and keeps singing, softer,
   when you lift, with no blow-off
 - **Physics-based engine and gearbox**: inertia, torque curve, turbo lag, clutch slip at pull-away, drag and braking
-- **Realistic shifting**: torque cut, a rev-matching blip on downshifts, and clutch engagement, heard through the
-  engine note itself
+- **Realistic shifting**: torque cut, a rev-matching blip on downshifts, clutch engagement heard through the engine
+  note itself, and when pulling away the revs flare and settle into first gear instead of holding one note until the
+  clutch catches up
 - **Each car's real gearbox**: the factory gear count, ratios, final drive, tyre size and gearbox type for every
   machine, and each type behaves like the real thing. A torque-converter automatic (Hellcat, C63, DB9) slips and
   multiplies torque pulling away, slurs its shifts and kicks down when you floor it; a dual-clutch (GT-R, PDK,
@@ -57,7 +58,8 @@ road in **Cruise**. No install, no account, no server.
   quickshifter. Automated boxes change down on their own as you slow
 - **Realistic deceleration**: engine braking that pulls harder in low gears, progressive brakes that ease off as you
   stop, and overrun crackle when you coast at high revs
-- **Rev limiter, backfire pops and turbo blow-off**, which only fire when you actually coast, never on a gear change
+- **Rev limiter, backfire pops and turbo blow-off**, which only fire when you actually coast, never on a gear change.
+  The rev limiter trims torque near redline so cars hold their top speed instead of surging and dropping
 - **Smooth sound**: loops are pitched together and crossfade at constant loudness, so revving doesn't click or warble
 - **An endless drag strip to drive on**: the drive screen is the strip itself, edge to edge, in the same 2.5D
   scene as the drag race, at night under the floodlights or at dusk with the sun going down (the moon/sun button
@@ -71,9 +73,12 @@ road in **Cruise**. No install, no account, no server.
 - **Shift log**: a running time slip of every shift and split in the run, with each upshift rated Perfect, Great,
   Good, Late or Early against the shift light, just like in a drag race (switch it off from the timing panel)
 - **Works on phones, with multitouch**: see-through pads over the strip, so you hold the gas with one thumb while you
-  shift or brake with the other, in portrait or landscape. On a keyboard, one quiet line of key hints instead
+  shift or brake with the other, in portrait or landscape. Steering ramps in with speed and unwinds faster on keys and
+  touch. On tall phones in fullscreen, the driving HUD and touch controls stay inside the screen. On a keyboard, one
+  quiet line of key hints instead
 - **Installable**: add it to your home screen and it opens full-screen like an app, with its own icon
-- **Playground** with search (`/`), filters, sorting, favourites, "Jump back in" for recently driven machines, a
+- **Playground** with search (`/`), filters, sorting, favourites, "Jump back in" for recently driven machines, evenly
+  sized garage cards with each car's picture when a 3D model is available (including bikes and single-seaters), a
   **Hear it** rev preview on every card and a "Surprise me" button
 - **Quick vehicle switcher** in the drive screen (`V`): search the whole garage without leaving the cockpit
 - **Drag racing**: heads-up quarter-mile racing against a friend online (4-letter room code) or the CPU (Easy, Club
@@ -107,6 +112,12 @@ An endless road you never drive the same way twice. Pick a machine at `/cruise`,
 
 - **Grown from a seed as you drive**: rolling hills, forest, meadow and dry gold country, lakes, and mountain
   ranges whose slopes rise close beside the road, so it threads the valleys between them
+- **A road worth driving**: twisty climbs through the hills, fast sweepers in the valleys and long four-lane
+  highways where you can reach top speed. Bends flow into each other, and crests and dips follow real vertical
+  curves, so a fast car stays planted instead of launching off them. The road is set into the land, with the
+  terrain, trees and rocks kept clear of the tarmac and its shoulders
+- **Country that looks lived in**: mixed forest on the hillsides, ground that shifts between lush and dry grass,
+  bushes along the verges, grass and flowers close to the road, and distant hills fading blue into the haze
 - **Guardrails where a road would have them**: round the outside of the bends (both sides of the tight ones) and
   along drops and embankments, on steel posts with reflectors. The straights are left open, with the odd field gate,
   so there's plenty of room to run off into the country. Brush a rail and you slide along it in a shower of sparks;
@@ -140,10 +151,13 @@ An endless road you never drive the same way twice. Pick a machine at `/cruise`,
 
 ### The cars
 
-- **Modelled to the real thing**: each car is lofted into a smooth body at its real length, width, height and
-  wheelbase, sitting on its real wheels, with its own touches: ducktails, lips, swan-neck and rally wings; bonnet
-  scoops and vents; pop-up, round or slim headlights; the four round taillights of the GT-Rs and the F40; intakes in
-  the flanks of the mid-engined cars; exhausts in the middle, at the corners or in fours
+- **Drawn from real shapes**: many cars use detailed downloaded models placed on their real wheelbase and stance, with
+  wheels tucked inside the arches and resting on the ground, lamps and exhausts lined up. Where a model is not used,
+  each body is lofted from the real proportions with its own touches: ducktails, lips, swan-neck and rally wings;
+  bonnet scoops and vents; pop-up, round or slim headlights; the four round taillights of the GT-Rs and the F40;
+  intakes in the flanks of the mid-engined cars; exhausts in the middle, at the corners or in fours
+- **Light and paint**: car paint and glass reflect the live sky, headlamps glow evenly on every car, and brake lights
+  wash the road red at night
 - **Fire and smoke**: flames from the exhaust on backfires, overrun pops, the limiter and hard upshifts; tyre smoke
   pouring off a drift or a burnout; black rubber laid on the road and ruts torn in the grass
 - **Felt and heard**: the engine's own recordings, plus wind that builds with speed, the drone of the road, a crunch
@@ -277,39 +291,37 @@ flowchart LR
   (`components/drag/scene25d.ts`): an isometric camera, models lofted from cross-sections and lit per face, and a
   painter's sort. It is built to hold 60 fps: if a device falls behind for two seconds running, the canvas drops its
   resolution a step until it keeps up.
-- **The cars are modelled, not imported.** Each body style's side profile (the same one the strip draws) is
-  stretched to the real car's length, height and wheelbase, its arches on the real wheel centres
-  (`components/cruise/carShapes.ts`, which also lists each car's wings, scoops, lamps, intakes and exhausts), then
-  lofted into a smooth skin through 150 cross-sections (`components/cruise/carBody.ts`): sills tucked under,
-  flanks fullest low down, a shoulder at the beltline, a glasshouse leaning in to a crowned roof, the nose and tail
-  rounded in plan and arches opened round each wheel. The glass is laid over it (the side windows follow the
-  window outline, the screens are shaped panes inside their pillars), with lens headlights, light bars, mirrors, a
-  diffuser, lathe-turned tyres, dished spoked rims with discs and calipers, and a soft contact shadow. The car stands
-  on the ground under each of its tyres, never below the highest, and its body dives and rolls about its middle.
+- **The cars are drawn from real shapes.** Many cars use detailed downloaded models placed on their real wheelbase and
+  stance, with wheels tucked inside the arches and resting on the ground, their lamps and exhausts lined up. Where a
+  model is not used, each body style's side profile is stretched to the real car's length, height and wheelbase, then
+  lofted into a smooth skin with glass, lights, aero and wheels built around it, standing under each tyre and rolling
+  about its middle.
 - **Cruise is real 3D.** It uses three.js, loaded only on the cruise screen. The road (`lib/cruise/road.ts`) is a
   seeded curve: its bend is a sum of slow sine waves with straights mixed in, and its height is the land averaged
   along it with an 8% grade limit, so it rides the hills like a real road. The ground (`lib/cruise/terrain.ts`) is
-  fractal noise, flattened into a verge under the road and banked up or down to it. It is drawn as 160 m tiles that
-  are built a few per frame around the camera, plus a coarse far layer out to the horizon. The simulation still
-  only knows speed along a line (plus gravity on a slope); the scene places the car on the road from it and adds the
-  lane, body roll and pitch. Each machine's real figures (`lib/cruise/specs.ts`: power and torque with their revs,
-  weight and its spread, drag area, drive layout, skidpad grip, aids, and the road tests to check against) give the
-  simulation a road model: a monotone torque curve through the figures, drivetrain losses, rotating inertia and
-  grip-limited brakes (`tests/cruise-realism.test.ts` holds every car to its 0-100 and top speed). It steers with a
-  dynamic bicycle model (`lib/cruise/handling.ts`): slip angles at each axle into a "magic formula" tyre curve with a
-  peak and a fall-off, axle loads that shift with braking and power, and a friction circle, so accelerating or
-  braking leaves less grip for cornering; the cornering forces' drag goes back to the simulation as lost speed. The autopilot steers it by pure pursuit; in the air it flies on its own momentum. It stands on the ground
-  through a probe (`lib/cruise/ground.ts`) that rebuilds the very triangles the ground is drawn with. Built map
-  tiles are kept in IndexedDB (`lib/cruise/tileCache.ts`) and loaded back on the next visit. The simulation takes
-  optional extras for the cruise, all off on the strip so drag races and replays are untouched: the road model, a
-  traction limit (traction control trims the drive to it; without, drive past it becomes wheelspin, the revs flare
-  and a spinning tyre grips less), a braking limit (ABS holds it; without, the wheels lock) and stalling. Clouds,
-  rippling water, wind in the trees and grass, the dust and spray, and the exhaust flames are small shaders; skid marks
-  are a ring of quads laid behind each sliding tyre (`components/cruise/effects.ts`). The guardrails are planned in
-  10 m cells from the seed alone (`lib/cruise/barriers.ts`: the bends and drops that want one, short gaps closed,
-  stubs dropped, the odd gate cut in), so the road always has the same rails and the scene, its collisions and the
-  map (`components/cruise/minimap.ts`) agree. The resolution adapts to hold the chosen frame rate
-  (`lib/cruise/frameGate.ts` paces the frames and measures the screen's refresh).
+  fractal noise, flattened into a verge under the road and banked up or down to it, with grass, dirt and rock textures
+  from Poly Haven (credited on the credits page). It is drawn as 160 m tiles that are built a few per frame around the
+  camera, plus a coarse far layer out to the horizon. The simulation still only knows speed along a line (plus gravity
+  on a slope); the scene places the car on the road from it and adds the lane, body roll and pitch. Each machine's
+  real figures (`lib/cruise/specs.ts`: power and torque with their revs, weight and its spread, drag area, drive
+  layout, skidpad grip, aids, and the road tests to check against) give the simulation a road model: a monotone torque
+  curve through the figures, drivetrain losses, rotating inertia and grip-limited brakes
+  (`tests/cruise-realism.test.ts` holds every car to its 0-100 and top speed). It steers with a dynamic bicycle model
+  (`lib/cruise/handling.ts`): slip angles at each axle into a "magic formula" tyre curve with a peak and a fall-off,
+  axle loads that shift with braking and power, and a friction circle, so accelerating or braking leaves less grip for
+  cornering; the cornering forces' drag goes back to the simulation as lost speed. The autopilot steers it by pure
+  pursuit; in the air it flies on its own momentum. It stands on the ground through a probe (`lib/cruise/ground.ts`)
+  that rebuilds the very triangles the ground is drawn with. Built map tiles are kept in IndexedDB
+  (`lib/cruise/tileCache.ts`) and loaded back on the next visit. The simulation takes optional extras for the cruise,
+  all off on the strip so drag races and replays are untouched: the road model, a traction limit (traction control trims
+  the drive to it; without, drive past it becomes wheelspin, the revs flare and a spinning tyre grips less), a braking
+  limit (ABS holds it; without, the wheels lock) and stalling. Clouds, rippling water, wind in the trees and grass,
+  the dust and spray, and the exhaust flames are small shaders; skid marks are a ring of quads laid behind each sliding
+  tyre (`components/cruise/effects.ts`). The guardrails are planned in 10 m cells from the seed alone
+  (`lib/cruise/barriers.ts`: the bends and drops that want one, short gaps closed, stubs dropped, the odd gate cut in),
+  so the road always has the same rails and the scene, its collisions and the map (`components/cruise/minimap.ts`)
+  agree. The resolution adapts to hold the chosen frame rate (`lib/cruise/frameGate.ts` paces the frames and measures
+  the screen's refresh).
 - **Splits to the millisecond.** The page samples the car once a frame, and every split, and the moment the revs
   reach the shift light, is interpolated between samples, so timing doesn't depend on the frame rate.
 - **Sample blending.** Each vehicle has looping recordings at several RPMs, for on-load (accelerating) and overrun.
@@ -421,15 +433,17 @@ the loudest loop at any RPM would be pitched too far from its recording.
 
 ## Car models (Blender)
 
-Every car in Cruise (not the single-seaters or the bikes) has a model built in Blender by a script, from the car's
-real length, width, height and wheelbase, its side profile and window outline, and the details listed for it in
-`components/cruise/carShapes.ts` (wings, grilles, lamps, intakes, exhausts and so on). The body is lofted into a
-cage and subdivided into smooth panels; glass, shut lines, lamps, grilles, mirrors, handles and aero are laid onto
-the finished surface, and each wheel (tyre, spoked rim, disc, caliper) is built at its real size. They're exported
-as Draco-compressed `.glb`s, about 300 KB each, to `public/vehicles/<id>/model.glb` and listed in
-`lib/cruise/models.ts`; the game loads them over its built-in bodies (`components/cruise/carGltf.ts`).
+Many cars use detailed downloaded models credited in `model-credits.json`, placed on their real wheelbase and stance
+with wheels tucked inside the arches, lamps and exhausts lined up, and materials adjusted for the game. Others are
+built in Blender by a script from each car's real length, width, height and wheelbase, its side profile and window
+outline, and the details listed in `components/cruise/carShapes.ts` (wings, grilles, lamps, intakes, exhausts and so
+on). The body is lofted into a cage and subdivided into smooth panels; glass, shut lines, lamps, grilles, mirrors,
+handles and aero are laid onto the finished surface, and each wheel is built at its real size. Models are exported
+as Draco-compressed `.glb`s to `public/vehicles/<id>/model.glb` and listed in `lib/cruise/models.ts`; the game loads
+them over its built-in bodies (`components/cruise/carGltf.ts`). A Blender import pipeline can also bring in a
+scene with older materials turned into ones the game can draw.
 
-To change a car and rebuild its model:
+To change a Blender-built car and rebuild its model:
 
 ```bash
 JITI_JSX=1 npx jiti scripts/blender/export-cars.ts        # the cars' data -> scripts/blender/cars.json
@@ -482,5 +496,7 @@ ffmpeg for the sound pipelines
 - Generated sounds, the Blender-built car models and code: Revheadz. The models are made by our own script in
   [Blender](https://www.blender.org) (GPL; Blender's licence doesn't extend to what you make with it); the Draco
   decoder in `public/draco/` is Google's (Apache 2.0), as shipped with three.js.
+- Scenery textures: ground textures from **Poly Haven** (CC0 1.0), credited in `environment-credits.json`.
+- Vehicle models: credited in `model-credits.json`.
 
-The in-app **Credits** page lists every recording used.
+The in-app **Credits** page lists every recording, model and scenery texture used.
