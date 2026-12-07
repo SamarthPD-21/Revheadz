@@ -31,6 +31,12 @@ describe("cruise frame pacing", () => {
     for (const [hz, fps] of [[60, 90], [60, 120], [144, 0], [90, 90]]) expect(Math.round(screen(hz, fps).fps)).toBe(hz);
   });
 
+  it("does not mistake sustained missed frames for a slower display", () => {
+    const gate = screen(60, 60).gate;
+    for (let i = 0; i < 300; i++) gate.tick(5000 + i * 1000 / 30, 60);
+    expect(gate.targetMs(60)).toBeCloseTo(1000 / 60, 0);
+  });
+
   it("tunes the picture for whichever is slower: the cap or the screen", () => {
     expect(screen(144, 90).gate.targetMs(90)).toBeCloseTo(1000 / 90, 5);
     expect(screen(60, 90).gate.targetMs(90)).toBeCloseTo(1000 / 60, 0);

@@ -9,6 +9,7 @@ import { GroundProbe, type Footing } from "../../lib/cruise/ground";
 import { UNDERSTEER, brakeLimit, chassisOf, stepHandling, steerLock, tractionLimit, type Aids, type Chassis, type Motion } from "../../lib/cruise/handling";
 import { barrierAt } from "../../lib/cruise/barriers";
 import { ROAD_VERSION, LANE_OFFSET, roadHalfAt, WATER_Y, rightOf, type RoadPoint } from "../../lib/cruise/road";
+import { ResolutionGovernor } from "../../lib/cruise/resolution";
 import { Landscape } from "../../lib/cruise/terrain";
 import type { VehicleConfig } from "../../lib/vehicles/types";
 import { Atmosphere, type Weather } from "./atmosphere";
@@ -26,6 +27,7 @@ export type { Weather };
 export interface Graphics {
   /** Share of the screen's resolution to draw at, or "auto" to adapt it to hold the frame rate. */
   scale: "auto" | number;
+  adaptiveResolution: boolean;
   range: Range;
   shadows: "off" | "on" | "high";
   bloom: boolean;
@@ -142,6 +144,8 @@ export class CruiseScene {
   /** A knock's jolt through the camera, 0-1, dying away. */
   private jolt = 0;
   private readonly rubberFwd = new THREE.Vector3();
+  private readonly puffFwd = new THREE.Vector3();
+  private readonly puffAt = new THREE.Vector3();
   private readonly turned = new THREE.Vector3();
   /** Driver aids in use; null: the car's own. */
   aids: Aids | null = null;
@@ -186,19 +190,11 @@ export class CruiseScene {
   private readonly cameraPosition = new THREE.Vector3();
   private readonly lastCarPos = new THREE.Vector3();
   private quality = 1;
-  private qualityAt = 0;
-  private steady = 0;
-  private ceiling = 1;
-  /** Bloom only earns its cost at night and in the wet (lamps, reflectors); by day it's skipped. */
+  private readonly resolution = new ResolutionGovernor();
+  private shadowAt = -Infinity;
+  private shadowInterval = 1 / 20;
+  /** Bloom only earns its cost at night and in the wet. */
   private bloomOn = false;
-  private frameMs = 16;
-  /**
-   * The frame time the resolution is tuned to hold, ms: the frame-rate target, or the screen's
-   * own refresh if that's slower (nothing draws faster than the screen refreshes).
-   */
-  targetMs = 1000 / 60;
-  /** A fixed share of the screen's resolution, or null to adapt it to hold the frame rate. */
-  private fixedScale: number | null = null;
   /** Glow round lights at night and in the wet. */
   private bloomAllowed = true;
   /** Field of view of the chase camera at a standstill, degrees. */
@@ -216,6 +212,7 @@ export class CruiseScene {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
 
     this.land = new Landscape(seed);
     this.world = new World(this.land, this.renderer.capabilities.getMaxAnisotropy());
@@ -423,7 +420,7 @@ export class CruiseScene {
   }
 
   private applySize() {
-    const pr = this.dpr * this.quality;
+    const pr = Math.min(1.5, this.dpr * this.quality);
     this.renderer.setPixelRatio(pr);
     this.renderer.setSize(this.size.w, this.size.h, false);
     this.composer.setPixelRatio(pr);
@@ -433,15 +430,13 @@ export class CruiseScene {
 
   /** The graphics settings: resolution, how far out the world is built, shadows, glow, clouds, field of view. */
   setGraphics(g: Graphics): void {
-    this.fixedScale = g.scale === "auto" ? null : g.scale;
-    if (this.fixedScale !== null && this.fixedScale !== this.quality) {
-      this.quality = this.fixedScale;
+    this.resolution.configure(g.scale === "auto" ? 1 : g.scale, g.adaptiveResolution);
+    if (this.quality !== this.resolution.scale) {
+      this.quality = this.resolution.scale;
       this.applySize();
     }
-    if (this.fixedScale === null && this.quality > 1) {
-      this.quality = 1;
-      this.applySize();
-    }
+    this.shadowInterval = g.shadows === "high" ? 1 / 30 : 1 / 20;
+    this.shadowAt = -Infinity;
     this.world.setRange(g.range);
     this.atmo.setQuality(g.shadows, g.clouds);
     this.bloomAllowed = g.bloom;
@@ -450,9 +445,17 @@ export class CruiseScene {
     this.lastHour = NaN;
   }
 
+  /** Uses the actual drawn-frame interval, before the simulation clamps a long step. */
+  pace(frameMs: number, targetMs: number): void {
+    const next = this.resolution.sample(frameMs, targetMs);
+    if (next === this.quality) return;
+    this.quality = next;
+    this.applySize();
+  }
+
   /** The share of full resolution being drawn right now. */
   get renderScale(): number {
-    return this.quality;
+    return this.renderer.getPixelRatio() / this.dpr;
   }
 
   /** Turns the chase camera round the car (a mouse or finger drag, in pixels). */
@@ -510,30 +513,6 @@ export class CruiseScene {
   frame(dt: number, drive: Drive, look: Look): void {
     dt = Math.min(Math.max(dt, 0), 0.1);
     this.time += dt;
-    // adaptive resolution, held to the target frame rate: frames are capped (at the screen's rate
-    // or the chosen frame rate), so "room to spare" can't be
-    // seen directly. Step down when frames are missed; after a few steady seconds try a step
-    // up, but not back to a level that missed recently (that ceiling relaxes over time).
-    this.frameMs = this.frameMs * 0.9 + dt * 1000 * 0.1;
-    const target = this.targetMs;
-    this.steady = this.frameMs < target * 1.08 ? this.steady + dt : 0;
-    this.ceiling = Math.min(1, this.ceiling + dt * 0.004);
-    let next = this.quality;
-    if (this.fixedScale !== null) next = this.fixedScale;
-    else if (this.frameMs > target * 1.25 && this.time - this.qualityAt > 0.5) {
-      this.ceiling = this.quality - 0.05;
-      next = Math.max(0.5, this.quality - 0.1);
-    } else if (this.steady > 3 && this.quality < Math.min(1, this.ceiling)) {
-      next = Math.min(this.ceiling, this.quality + 0.05);
-      this.steady = 0;
-    }
-    if (next !== this.quality) {
-      this.quality = next;
-      this.qualityAt = this.time;
-      this.frameMs = target;
-      this.applySize();
-    }
-
     const v = drive.speedKmh / 3.6;
     this.distance += Math.abs(v) * dt;
     this.spin = drive.wheelspin;
@@ -562,6 +541,10 @@ export class CruiseScene {
     this.followProgress(dt, v, drive.reverse ? -1 : 1);
     this.puffs.update(dt, 0.3 + 0.7 * (1 - this.atmo.light.night), this.size.h * this.renderer.getPixelRatio(), this.camera.fov);
     this.atmo.follow(this.camera.position, this.carRoot.position, this.time);
+    if (this.time - this.shadowAt >= this.shadowInterval) {
+      this.renderer.shadowMap.needsUpdate = true;
+      this.shadowAt = this.time;
+    }
     if (this.bloomOn) this.composer.render(dt);
     else this.renderer.render(this.scene, this.camera);
   }
@@ -999,8 +982,8 @@ export class CruiseScene {
     const [life, size, opacity, lift] =
       kind === "dust" ? [1.7, 0.7, 0.35 + 0.3 * (f?.dry ?? 0.5), 1.4] : kind === "spray" ? [0.9, 0.5, 0.6, 3] : kind === "smoke" ? [3.2, 1.3, 0.38, 0.7] : [0.8, 0.9, 0.16, 0.6];
     this.carRoot.updateMatrixWorld(true);
-    const fwd = tmpV.set(1, 0, 0).transformDirection(this.carRoot.matrixWorld).clone();
-    const at = new THREE.Vector3();
+    const fwd = this.puffFwd.set(1, 0, 0).transformDirection(this.carRoot.matrixWorld);
+    const at = this.puffAt;
     while (this.puffDue >= 1) {
       this.puffDue -= 1;
       for (const w of this.car.wheels) {

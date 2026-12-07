@@ -20,7 +20,9 @@ export interface Settings {
   steering: "buttons" | "tilt";
 
   // display and graphics
-  /** Resolution: adapt to hold the frame rate, or a fixed share of the screen's (in %). */
+  /** Lower the picture resolution under load, then recover slowly. */
+  adaptiveResolution: boolean;
+  /** Upper resolution limit, as a share of the screen (in %). */
   scale: "auto" | "50" | "75" | "100" | "150";
   /** How far out the world is built. */
   distance: keyof typeof RANGES;
@@ -47,10 +49,11 @@ export const DEFAULTS: Settings = {
   camera: "chase",
   autopilot: false,
   gears: "auto",
-  fps: "90",
+  fps: "60",
   aidsAsBuilt: true,
   aids: { abs: true, tc: true, esc: true },
   steering: "buttons",
+  adaptiveResolution: true,
   scale: "auto",
   distance: "medium",
   vegetation: "high",
@@ -63,14 +66,14 @@ export const DEFAULTS: Settings = {
   worldVolume: 0.8,
 };
 
-type Quality = Pick<Settings, "distance" | "vegetation" | "shadows" | "bloom" | "clouds">;
+type Quality = Pick<Settings, "scale" | "distance" | "vegetation" | "shadows" | "bloom" | "clouds">;
 
 /** One click for the lot, from easy on a laptop to everything out to the horizon. */
 export const PRESETS: { id: string; label: string; title: string; q: Quality }[] = [
-  { id: "low", label: "Low", title: "Near view, fewer trees, no shadows or glow: for older or battery-powered machines", q: { distance: "near", vegetation: "low", shadows: "off", bloom: false, clouds: true } },
-  { id: "medium", label: "Medium", title: "The standard view", q: { distance: "medium", vegetation: "high", shadows: "on", bloom: true, clouds: true } },
-  { id: "high", label: "High", title: "Further view and more trees out to it", q: { distance: "far", vegetation: "high", shadows: "on", bloom: true, clouds: true } },
-  { id: "ultra", label: "Ultra", title: "Everything out to the horizon, with finer shadows: for a strong graphics card", q: { distance: "extreme", vegetation: "high", shadows: "high", bloom: true, clouds: true } },
+  { id: "low", label: "Low", title: "Textured scenery and distant trees, without realtime shadows or glow", q: { scale: "75", distance: "near", vegetation: "low", shadows: "off", bloom: false, clouds: true } },
+  { id: "medium", label: "Medium", title: "The standard view", q: { scale: "auto", distance: "medium", vegetation: "high", shadows: "on", bloom: true, clouds: true } },
+  { id: "high", label: "High", title: "Further view with lighter distant foliage", q: { scale: "auto", distance: "far", vegetation: "high", shadows: "on", bloom: true, clouds: true } },
+  { id: "ultra", label: "Ultra", title: "Everything out to the horizon, with finer shadows: for a strong graphics card", q: { scale: "100", distance: "extreme", vegetation: "high", shadows: "high", bloom: true, clouds: true } },
 ];
 
 /** The preset these settings match, if any. */
@@ -85,6 +88,7 @@ const DENSITY = { low: 0.45, medium: 0.7, high: 1 };
 export function graphicsOf(s: Settings): Graphics {
   return {
     scale: s.scale === "auto" ? "auto" : Number(s.scale) / 100,
+    adaptiveResolution: s.adaptiveResolution,
     range: { ...RANGES[s.distance], density: DENSITY[s.vegetation] },
     shadows: s.shadows,
     bloom: s.bloom,

@@ -138,8 +138,9 @@ export function SettingsPanel({ settings: s, update, fps, renderScale, accent, c
 
       {tab === "display" && (
         <>
-          <Row label="Resolution" hint={`drawing at ${Math.round(renderScale * 100)}%`} />
-          <Segmented label="Resolution" options={SCALES} value={s.scale} onPick={(scale) => update({ scale })} />
+          <Row label="Resolution limit" hint={`drawing at ${Math.round(renderScale * 100)}%`} />
+          <Segmented label="Resolution" options={SCALES} value={s.scale} onPick={(scale) => update({ scale, ...(scale === "auto" ? { adaptiveResolution: true } : {}) })} />
+          <Toggle label="Adaptive resolution" on={s.adaptiveResolution} onToggle={() => update({ adaptiveResolution: !s.adaptiveResolution })} />
           <Row label="Frame rate" hint={`${fps.now} fps on a ${fps.screen} Hz screen`} />
           <Segmented
             label="Frame rate"

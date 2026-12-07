@@ -9,6 +9,7 @@ export class FrameGate {
   screenMs = 1000 / 60;
   private readonly gaps: number[] = [];
   private lastCall = -1;
+  private measureAt = 0;
   private due = -Infinity;
 
   /** Call on every refresh with its timestamp; true to draw this one. `fps` 0 draws them all. */
@@ -19,7 +20,10 @@ export class FrameGate {
       if (gap > 2 && gap < 50) {
         this.gaps.push(gap);
         if (this.gaps.length > 90) this.gaps.shift();
-        if (this.gaps.length >= 20) this.screenMs = [...this.gaps].sort((a, b) => a - b)[Math.floor(this.gaps.length / 2)];
+        if (this.gaps.length >= 20 && ++this.measureAt % 30 === 1) {
+          const measured = [...this.gaps].sort((a, b) => a - b)[Math.floor(this.gaps.length / 2)];
+          if (measured <= this.screenMs * 1.05) this.screenMs = measured;
+        }
       }
     }
     this.lastCall = now;
