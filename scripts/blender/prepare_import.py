@@ -37,6 +37,7 @@ if kind=='corvette_z06':
 # Bake transforms before separating the paired axle meshes.
 for o in objects:
  o.data=o.data.copy();o.data.transform(o.matrix_world);o.parent=None;o.matrix_world=Matrix.Identity(4)
+ if kind=='synth_v6':o.data.transform(Matrix.Scale(.01,4)@Matrix.Rotation(-math.pi/2,4,'X'))
 for o in list(bpy.context.scene.objects):
  if o.type!='MESH':bpy.data.objects.remove(o,do_unlink=True)
 def box(o):
@@ -44,6 +45,110 @@ def box(o):
 boxes={o:box(o) for o in objects}
 wheel_parts={k:[] for k in ['FL','FR','RL','RR']}
 brake_parts={k:[] for k in wheel_parts}
+if kind=='v10_supercar':
+ import bmesh
+ for o in objects:
+  names={m.name for m in o.data.materials if m}
+  if not names.intersection({'31Mtl','Tire1Mtl'}):continue
+  for front in [True,False]:
+   for left in [True,False]:
+    cp=o.copy();cp.data=o.data.copy();bpy.context.scene.collection.objects.link(cp)
+    bm=bmesh.new();bm.from_mesh(cp.data)
+    bmesh.ops.delete(bm,geom=[v for v in bm.verts if (v.co.y<61)!=front or (v.co.x>-106.8)!=left],context='VERTS')
+    bm.to_mesh(cp.data);bm.free()
+    if len(cp.data.vertices):wheel_parts[('F' if front else 'R')+('L' if left else 'R')].append(cp)
+    else:bpy.data.objects.remove(cp,do_unlink=True)
+  bpy.data.objects.remove(o,do_unlink=True)
+ head=bpy.data.materials.new('head_lamp')
+ for o in bpy.context.scene.objects:
+  if o.type!='MESH':continue
+  slots={i for i,m in enumerate(o.data.materials) if m and m.name=='L1Mtl'}
+  if not slots:continue
+  index=len(o.data.materials);o.data.materials.append(head)
+  for face in o.data.polygons:
+   if face.material_index in slots and face.center.y<56.5:face.material_index=index
+ for m in bpy.data.materials:
+  if m.name=='11Mtl':m.name='paint_body'
+  if m.name=='L4Mtl':m.name='tail_lamp'
+  if not m.use_nodes:continue
+  shader=m.node_tree.nodes.get('Principled BSDF')
+  if m.name=='paint_body':
+   shader.inputs['Base Color'].default_value=(.38,.4,.42,1)
+   shader.inputs['Metallic'].default_value=.35;shader.inputs['Roughness'].default_value=.32
+  if m.name in ['31Mtl','F2Mtl','Meshpart2Mtl']:
+   shader.inputs['Metallic'].default_value=.65;shader.inputs['Roughness'].default_value=.3
+  if m.name=='Meshpart1Mtl':
+   shader.inputs['Base Color'].default_value=(.10,.14,.18,1);shader.inputs['Alpha'].default_value=.18
+   shader.inputs['Roughness'].default_value=.12;m.surface_render_method='DITHERED'
+if kind=='synth_v6':
+ import bmesh
+ for o in objects:
+  names={m.name for m in o.data.materials if m}
+  if not names.intersection({'tire','material','brakedisk'}):continue
+  for front in [True,False]:
+   for left in [True,False]:
+    cp=o.copy();cp.data=o.data.copy();bpy.context.scene.collection.objects.link(cp)
+    bm=bmesh.new();bm.from_mesh(cp.data)
+    bmesh.ops.delete(bm,geom=[v for v in bm.verts if (v.co.y<0)!=front or (v.co.x>0)!=left],context='VERTS')
+    bm.to_mesh(cp.data);bm.free()
+    if len(cp.data.vertices):(brake_parts if 'brakedisk' in names else wheel_parts)[('F' if front else 'R')+('L' if left else 'R')].append(cp)
+    else:bpy.data.objects.remove(cp,do_unlink=True)
+  bpy.data.objects.remove(o,do_unlink=True)
+ head=bpy.data.materials.new('head_lamp')
+ for o in bpy.context.scene.objects:
+  if o.type!='MESH':continue
+  lo,hi=box(o)
+  if (lo[1]+hi[1])/2<-1.35 and lo[2]>.5:
+   for slot in o.material_slots:
+    if slot.material and slot.material.name=='clearglass':slot.material=head
+ for m in bpy.data.materials:
+  if m.name=='redglass':m.name='tail_lamp'
+  if m.name=='carpaint':m.name='paint_body'
+  if not m.use_nodes:continue
+  shader=m.node_tree.nodes.get('Principled BSDF')
+  if m.name=='paint_body':
+   shader.inputs['Base Color'].default_value=(.3,.32,.34,1)
+   shader.inputs['Metallic'].default_value=.35;shader.inputs['Roughness'].default_value=.32
+  if m.name in ['tire','black']:
+   shader.inputs['Base Color'].default_value=(.018,.02,.022,1)
+   shader.inputs['Metallic'].default_value=0;shader.inputs['Roughness'].default_value=.8
+  if m.name in ['material','chrome']:
+   shader.inputs['Metallic'].default_value=.7;shader.inputs['Roughness'].default_value=.28
+  if m.name=='windowglass':
+   shader.inputs['Base Color'].default_value=(.08,.11,.14,1);shader.inputs['Alpha'].default_value=.25
+   shader.inputs['Roughness'].default_value=.12;m.surface_render_method='DITHERED'
+if kind=='twin_turbo_i6':
+ for o,(lo,hi) in boxes.items():
+  n=int(o.name.split('_')[1])
+  c=(lo+hi)/2
+  if 170<=n<=227 or 229<=n<=235:
+   key=('F' if c[1]<0 else 'R')+('L' if c[0]>.06 else 'R')
+   (brake_parts if 229<=n<=235 else wheel_parts)[key].append(o)
+ for m in bpy.data.materials:
+  if m.name in ['chrome_010.001','chrome_010.006']:m.name='head_lamp' if m.name=='chrome_010.001' else 'head_lamp_drl'
+  if m.name=='r_glass_001':m.name='tail_lamp'
+  if m.name=='body_001':m.name='paint_body'
+  if not m.use_nodes:continue
+  shader=m.node_tree.nodes.get('Principled BSDF')
+  if m.name in ['glass_001','d_glass_002']:
+   shader.inputs['Base Color'].default_value=(.10,.14,.18,1)
+   shader.inputs['Alpha'].default_value=.15 if m.name=='glass_001' else .28
+   shader.inputs['Roughness'].default_value=.12
+   m.surface_render_method='DITHERED'
+  if m.name=='paint_body':
+   for slot in ['Normal','Base Color','Metallic','Roughness']:
+    for link in list(shader.inputs[slot].links):m.node_tree.links.remove(link)
+   shader.inputs['Base Color'].default_value=(.32,.38,.46,1)
+   shader.inputs['Metallic'].default_value=.4;shader.inputs['Roughness'].default_value=.3
+  if m.name in ['black_m_003','silver_002','silver_003']:
+   for slot in ['Normal','Base Color','Metallic','Roughness']:
+    for link in list(shader.inputs[slot].links):m.node_tree.links.remove(link)
+   shader.inputs['Base Color'].default_value=(.16,.17,.18,1)
+   shader.inputs['Metallic'].default_value=.65;shader.inputs['Roughness'].default_value=.3
+ head=bpy.data.materials['head_lamp']
+ for o in objects:
+  for slot in o.material_slots:
+   if slot.material and slot.material.name=='head_lamp_drl':slot.material=head
 if kind=='corvette_z06':
  tyres=[o for o in objects if any(m and m.name=='Tire' for m in o.data.materials)]
  centres={o:(boxes[o][0]+boxes[o][1])/2 for o in tyres}
@@ -180,12 +285,34 @@ for key,parts in wheel_parts.items():
  bpy.ops.object.select_all(action='DESELECT')
  for o in parts:o.select_set(True)
  bpy.context.view_layer.objects.active=parts[0];bpy.ops.object.join();bpy.context.object.name='wheelsrc_'+key
+if kind=='synth_v6':
+ import bmesh
+ panels=[o for o in bpy.context.scene.objects if o.type=='MESH' and any(m and m.name=='paint_body' for m in o.data.materials)]
+ bpy.ops.object.select_all(action='DESELECT')
+ for o in panels:o.select_set(True)
+ bpy.context.view_layer.objects.active=panels[0];bpy.ops.object.join()
+ panel=bpy.context.object
+ bm=bmesh.new();bm.from_mesh(panel.data)
+ bmesh.ops.remove_doubles(bm,verts=list(bm.verts),dist=.00001)
+ bmesh.ops.recalc_face_normals(bm,faces=list(bm.faces));bm.to_mesh(panel.data);bm.free()
+ if panel.data.has_custom_normals:bpy.ops.mesh.customdata_custom_splitnormals_clear()
+ for face in panel.data.polygons:face.use_smooth=True
+ panel.data.set_sharp_from_angle(angle=math.radians(50))
 # Reduce each mesh while it is small; joining the original dense parts can exhaust memory.
 objects=[o for o in bpy.context.scene.objects if o.type=='MESH'];total=sum(len(o.data.polygons) for o in objects)
 ratio=min(1,110000/total)
 for o in objects:
  # Keep the 458's authored split normals; its final reduction happens during import.
- if kind=='gt_racer':continue
+ if kind in ['gt_racer','v10_supercar']:continue
+ if kind in ['twin_turbo_i6','synth_v6']:
+  if len(o.data.polygons)>250:
+   bpy.context.view_layer.objects.active=o
+   mod=o.modifiers.new('surface reduction','DECIMATE');mod.ratio=.16 if kind=='twin_turbo_i6' else .22
+   bpy.ops.object.modifier_apply(modifier=mod.name)
+  if kind=='synth_v6' and any(m and m.name=='paint_body' for m in o.data.materials):
+   mod=o.modifiers.new('panel normals','WEIGHTED_NORMAL');mod.keep_sharp=True;mod.weight=50
+   bpy.ops.object.modifier_apply(modifier=mod.name)
+  continue
  import bmesh
  bm=bmesh.new();bm.from_mesh(o.data);bmesh.ops.remove_doubles(bm,verts=list(bm.verts),dist=0.00001);bmesh.ops.recalc_face_normals(bm,faces=list(bm.faces));bm.to_mesh(o.data);bm.free()
  if len(o.data.polygons)>250:

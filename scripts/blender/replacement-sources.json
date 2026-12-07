@@ -55,24 +55,28 @@
     "manualLamps": true
   },
   "synth_v6": {
-    "uid": "7e0340261fea49318b55297f974a8200",
-    "url": "https://sketchfab.com/3d-models/nissan-370z-improved-7e0340261fea49318b55297f974a8200",
+    "uid": "fd07f3373c9d49128e6c508339e2a726",
+    "url": "https://sketchfab.com/3d-models/nissan-370z-nismo-2009-fd07f3373c9d49128e6c508339e2a726",
     "license": "http://creativecommons.org/licenses/by/4.0/",
-    "author": "WolfGames36",
-    "sourceFile": "synth_v6-new.glb",
-    "prepare": false,
-    "flip": true,
-    "manualLamps": false
+    "author": "Nieve5677",
+    "sourceFile": "370z-nismo.glb",
+    "prepare": true,
+    "flip": false,
+    "manualLamps": true,
+    "length": 4.405,
+    "maxTris": 220000
   },
   "v10_supercar": {
-    "uid": "0920bd50e34041269a6c5144eb1016e6",
-    "url": "https://sketchfab.com/3d-models/2005-porsche-carrera-gt-0920bd50e34041269a6c5144eb1016e6",
+    "uid": "90d32f48d4964bc9b5a9df88fcc3aa3d",
+    "url": "https://sketchfab.com/3d-models/porsche-carrara-gt-90d32f48d4964bc9b5a9df88fcc3aa3d",
     "license": "http://creativecommons.org/licenses/by/4.0/",
-    "author": "koyd",
-    "sourceFile": "v10_supercar.glb",
-    "prepare": false,
+    "author": "No Limits",
+    "sourceFile": "carrera.glb",
+    "prepare": true,
     "flip": false,
-    "manualLamps": false
+    "manualLamps": true,
+    "length": 4.61,
+    "maxTris": 180000
   },
   "porsche_gt3rs": {
     "uid": "ad3cb0c4f4f745ae9f5ff2fee0170d51",
@@ -120,5 +124,17 @@
     "manualLamps": true,
     "maxTris": 180000,
     "cardShadow": false
+  },
+  "twin_turbo_i6": {
+    "uid": "5d392c37794441d19c65fb1a5acbb19e",
+    "url": "https://sketchfab.com/3d-models/bmw-m4-f82-5d392c37794441d19c65fb1a5acbb19e",
+    "license": "http://creativecommons.org/licenses/by/4.0/",
+    "author": "3D Cars Studio",
+    "sourceFile": "m4-detail.glb",
+    "prepare": true,
+    "flip": false,
+    "manualLamps": true,
+    "length": 4.671,
+    "maxTris": 350000
   }
 }

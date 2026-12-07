@@ -85,4 +85,50 @@ if id=='lexus_lfa':
  sys.path.insert(0, str(pathlib.Path(__file__).parent))
  from prepare_lfa import register_surfaces
  register_surfaces()
+if id=='twin_turbo_i6':
+ import json
+ pipes={key:[] for key in [(1,False),(1,True),(-1,False),(-1,True)]}
+ for obj in bpy.context.scene.objects:
+  if obj.type!='MESH':continue
+  slots={i for i,m in enumerate(obj.data.materials) if m and m.name=='chrome_010.005'}
+  vertices={v for face in obj.data.polygons if face.material_index in slots for v in face.vertices}
+  for v in vertices:
+   point=obj.matrix_world@obj.data.vertices[v].co
+   pipes[(1 if point.y>0 else -1,abs(point.y)>.337)].append(point)
+ outlets=[]
+ for points in pipes.values():
+  if not points:raise ValueError('missing exhaust mouth')
+  lo=[min(p[i] for p in points) for i in range(3)];hi=[max(p[i] for p in points) for i in range(3)]
+  outlets.append(dict(position=[round(lo[0]-.001,5),round((lo[2]+hi[2])/2,5),round(-(lo[1]+hi[1])/2,5)],radius=round((hi[2]-lo[2])*.42,5)))
+ registry=pathlib.Path(__file__).resolve().parents[2]/'lib/cruise/exhaust-outlets.json'
+ data=json.loads(registry.read_text());data[id]=outlets;registry.write_text(json.dumps(data,indent=2)+'\n')
+if id in ['synth_v6','v10_supercar']:
+ import json
+ material='chrome' if id=='synth_v6' else 'Meshpart2Mtl'
+ mouths=[]
+ for obj in bpy.context.scene.objects:
+  if obj.type!='MESH':continue
+  slots={i for i,m in enumerate(obj.data.materials) if m and m.name==material}
+  adjacency={}
+  for face in obj.data.polygons:
+   if face.material_index not in slots:continue
+   for vertex in face.vertices:adjacency.setdefault(vertex,set()).update(face.vertices)
+  while adjacency:
+   todo=[next(iter(adjacency))];seen=set()
+   while todo:
+    vertex=todo.pop()
+    if vertex in seen:continue
+    seen.add(vertex);todo.extend(adjacency.pop(vertex,()))
+   points=[obj.matrix_world@obj.data.vertices[v].co for v in seen]
+   lo=[min(p[i] for p in points) for i in range(3)];hi=[max(p[i] for p in points) for i in range(3)]
+   if lo[0]<-1.9 and hi[2]<.55 and .04<hi[1]-lo[1]<.2 and .04<hi[2]-lo[2]<.2:
+    mouths.append((lo,hi))
+ outlets=[]
+ for side in [-1,1]:
+  candidates=[(lo,hi) for lo,hi in mouths if (lo[1]+hi[1])*side>0]
+  if not candidates:raise ValueError('missing exhaust mouth')
+  lo,hi=min(candidates,key=lambda bounds:bounds[0][0])
+  outlets.append(dict(position=[round(lo[0]-.001,5),round((lo[2]+hi[2])/2,5),round(-(lo[1]+hi[1])/2,5)],radius=round((hi[2]-lo[2])*.42,5)))
+ registry=pathlib.Path(__file__).resolve().parents[2]/'lib/cruise/exhaust-outlets.json'
+ data=json.loads(registry.read_text());data[id]=outlets;registry.write_text(json.dumps(data,indent=2)+'\n')
 bpy.ops.export_scene.gltf(filepath=out,export_format='GLB',export_draco_mesh_compression_enable=True,export_draco_mesh_compression_level=10,export_image_format='WEBP')

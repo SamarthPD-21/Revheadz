@@ -52,6 +52,23 @@ describe("vehicle models and garage renders", () => {
     }
   });
 
+  it("keeps the M4 and 370Z calipers separate from their spinning wheels", () => {
+    for (const id of ["twin_turbo_i6", "synth_v6"]) {
+      const model = readFileSync(join(root, "public/vehicles", id, MODELS[id].file));
+      const { nodes } = JSON.parse(model.toString("utf8", 20, 20 + model.readUInt32LE(12))) as {
+        nodes: { name?: string; children?: number[] }[];
+      };
+      const descendants = (index: number): number[] => (nodes[index].children ?? []).flatMap((child) => [child, ...descendants(child)]);
+      for (const corner of ["FL", "FR", "RL", "RR"]) {
+        const wheel = nodes.findIndex(({ name }) => name === `wheel_${corner}`);
+        const brake = nodes.findIndex(({ name }) => name === `brake_${corner}`);
+        expect(wheel, `${id} ${corner} wheel`).toBeGreaterThanOrEqual(0);
+        expect(brake, `${id} ${corner} caliper`).toBeGreaterThanOrEqual(0);
+        expect(descendants(wheel), `${id} ${corner} caliper must not spin`).not.toContain(brake);
+      }
+    }
+  });
+
   it("every GLB has independent axles and working lamp geometry or fitted lens surfaces", () => {
     const fitted: Partial<Record<string, { head?: number[][]; tail?: number[][] }>> = lampSurfaces;
     for (const vehicle of vehicles) {
