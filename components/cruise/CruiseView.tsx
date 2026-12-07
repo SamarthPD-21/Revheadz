@@ -208,6 +208,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   const [pending, setPending] = useState(false);
   const [panel, setPanel] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [instrumentsOpen, setInstrumentsOpen] = useState(false);
   const [renderScale, setRenderScale] = useState(1);
   const [idle, setIdle] = useState(false);
   const [hidden, setHidden] = useState(false);
@@ -295,8 +296,12 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       else if (e.code === "KeyO") {
         setSettingsOpen((o) => !o);
         setPanel(false);
-      } else if (e.code === "Escape") setSettingsOpen(false);
-      else if (e.code === "KeyM") toggleMute();
+        setInstrumentsOpen(false);
+      } else if (e.code === "Escape") {
+        setSettingsOpen(false);
+        setPanel(false);
+        setInstrumentsOpen(false);
+      } else if (e.code === "KeyM") toggleMute();
       else if (e.code === "KeyF") toggleFullscreen();
       else if (e.code === "BracketLeft") router.push(`/cruise/${prev.id}`);
       else if (e.code === "BracketRight") router.push(`/cruise/${next.id}`);
@@ -465,7 +470,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       // the chosen frame rate: on a screen faster than it, some refreshes are skipped
       const cap = s.fps === "max" ? 0 : Number(s.fps);
       if (!gate.tick(now, cap)) return;
-      scene.targetMs = gate.targetMs(cap);
+      scene.pace(now - last, gate.targetMs(cap));
       // clamped at 0: a frame's timestamp can be a little before the performance.now() it started from
       const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
       last = now;
@@ -661,7 +666,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     "grid h-9 w-9 shrink-0 place-items-center rounded-full border border-white/10 bg-white/5 text-zinc-300 transition hover:border-white/25 hover:text-white active:scale-90";
 
   return (
-    <main ref={mainRef} className="drive cruise" onContextMenu={blockTouchMenu} data-idle={idle && !panel ? "1" : undefined} data-hidden={hidden ? "1" : undefined} style={{ "--accent": accent } as React.CSSProperties}>
+    <main ref={mainRef} className="drive cruise" onContextMenu={blockTouchMenu} data-idle={idle && !panel && !settingsOpen && !instrumentsOpen ? "1" : undefined} data-hidden={hidden ? "1" : undefined} style={{ "--accent": accent } as React.CSSProperties}>
       <canvas ref={canvasRef} className="cruise-canvas" aria-label={`Driving the ${vehicle.name} down an endless road`} />
       <div className="cruise-vignette" aria-hidden />
 
@@ -710,6 +715,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
             onClick={() => {
               setPanel((p) => !p);
               setSettingsOpen(false);
+              setInstrumentsOpen(false);
             }}
             aria-expanded={panel}
             aria-label="Time, weather and camera"
@@ -724,6 +730,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
             onClick={() => {
               setSettingsOpen((o) => !o);
               setPanel(false);
+              setInstrumentsOpen(false);
             }}
             aria-expanded={settingsOpen}
             aria-label="Settings (O)"
@@ -731,6 +738,16 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
           >
             <GearIcon />
             <span className="cruise-btn-label">Settings</span>
+          </button>
+          <button type="button" className={iconBtn} aria-expanded={instrumentsOpen} onClick={() => {
+            setInstrumentsOpen((o) => !o);
+            setSettingsOpen(false);
+            setPanel(false);
+          }}>
+            <svg viewBox="0 0 20 20" className="h-4 w-4" aria-hidden>
+              <path d="M3 14a8 8 0 1114 0M10 10l4-4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+            </svg>
+            <span className="drive-more-label">Instruments and controls</span>
           </button>
           <button type="button" className={iconBtn} onClick={toggleMute} aria-pressed={muted} aria-label={muted ? "Unmute (M)" : "Mute (M)"} title={muted ? "Unmute (M)" : "Mute (M)"}>
             <SpeakerIcon muted={muted} />
@@ -753,6 +770,10 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
 
       {panel && (
         <section className="cruise-panel" aria-label="Time, weather and camera">
+          <div className="cruise-row">
+            <span className="cruise-label">Time, weather and camera</span>
+            <button type="button" className="cruise-close" aria-label="Close world settings" onClick={() => setPanel(false)}>×</button>
+          </div>
           <div className="cruise-row">
             <span className="cruise-label">Time</span>
             <b className="cruise-clock">{clock(hourShown)}</b>
@@ -843,22 +864,13 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         <span />
       </div>
 
-      <PhoneDash state={sim.state} redlineRpm={vehicle.engine.redlineRpm} accent={accent} />
-      <div className="track-cluster cruise-cluster">
-        <div className="track-lights">
-          <ShiftLights state={sim.state} redlineRpm={vehicle.engine.redlineRpm} />
-        </div>
-        <div className="track-dials">
-          <div className="track-gauge">
-            <Tachometer state={sim.state} redlineRpm={vehicle.engine.redlineRpm} limiterRpm={vehicle.engine.limiterRpm} accent={accent} subscribe={subscribe} />
-          </div>
-          <div className="track-gauge track-boost">
-            <BoostGauge state={sim.state} redlineRpm={vehicle.engine.redlineRpm} turbo={Boolean(vehicle.turbo)} accent={accent} />
-          </div>
-          <div className="track-gauge">
-            <Speedometer state={sim.state} accent={accent} maxKmh={maxKmh} />
-          </div>
-        </div>
+      <aside className="cruise-journey cruise-fade" aria-label="Journey">
+        <b>{clock(hourShown)}</b>
+        <span>{WEATHERS.find((w) => w.id === settings.weather)?.label}</span>
+        <span>{(trip.m / 1000).toFixed(1)} km</span>
+      </aside>
+      <div className="cruise-instruments cruise-cluster">
+        <PhoneDash state={sim.state} redlineRpm={vehicle.engine.redlineRpm} accent={accent} />
         <p ref={gripRef} className="cruise-grip" aria-live="off">
           <span>Tarmac grip ×1.00</span>
           <b />
@@ -868,31 +880,52 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
             <i>ESC</i>
           </span>
         </p>
-        <Odometer km={odo} tripKm={trip.m / 1000} />
-        <p className="cruise-trip" title="This trip: distance, time on the move and average speed">
-          <span>{(trip.m / 1000).toFixed(1)} km</span>
-          <span>{duration(trip.s)}</span>
-          <span>avg {trip.s > 5 ? Math.round((trip.m / trip.s) * 3.6) : 0} km/h</span>
-          <span>{settings.gears === "auto" ? "Auto" : "Manual"}</span>
-        </p>
       </div>
-
-      <dl className="drive-keys cruise-keys cruise-fade">
-        {[
-          ["W / S", "Gas / brake"],
-          ["A / D", "Steer"],
-          ["B", "Back to road"],
-          ["E / Q", "Shift, and Q from N for reverse"],
-          ["C", "Camera"],
-          ["T", "Autopilot"],
-          ["H", "Hide HUD"],
-        ].map(([k, what]) => (
-          <div key={k}>
-            <kbd className="keycap">{k}</kbd>
-            <span>{what}</span>
+      {instrumentsOpen && (
+        <section className="cruise-panel cruise-telemetry" aria-label="Instruments and controls">
+          <div className="cruise-row">
+            <span className="cruise-label">Instruments and controls</span>
+            <button type="button" className="cruise-close" aria-label="Close instruments" onClick={() => setInstrumentsOpen(false)}>×</button>
           </div>
-        ))}
-      </dl>
+          <div className="track-lights">
+            <ShiftLights state={sim.state} redlineRpm={vehicle.engine.redlineRpm} />
+          </div>
+          <div className="track-dials">
+            <div className="track-gauge">
+              <Tachometer state={sim.state} redlineRpm={vehicle.engine.redlineRpm} limiterRpm={vehicle.engine.limiterRpm} accent={accent} subscribe={subscribe} />
+            </div>
+            <div className="track-gauge track-boost">
+              <BoostGauge state={sim.state} redlineRpm={vehicle.engine.redlineRpm} turbo={Boolean(vehicle.turbo)} accent={accent} />
+            </div>
+            <div className="track-gauge">
+              <Speedometer state={sim.state} accent={accent} maxKmh={maxKmh} />
+            </div>
+          </div>
+          <Odometer km={odo} tripKm={trip.m / 1000} />
+          <p className="cruise-trip" title="This trip: distance, time on the move and average speed">
+            <span>{(trip.m / 1000).toFixed(1)} km</span>
+            <span>{duration(trip.s)}</span>
+            <span>avg {trip.s > 5 ? Math.round((trip.m / trip.s) * 3.6) : 0} km/h</span>
+            <span>{settings.gears === "auto" ? "Auto" : "Manual"}</span>
+          </p>
+          <dl className="cruise-control-help">
+            {[
+              ["W / S", "Gas / brake"],
+              ["A / D", "Steer"],
+              ["B", "Back to road"],
+              ["E / Q", "Shift, and Q from N for reverse"],
+              ["C", "Camera"],
+              ["T", "Autopilot"],
+              ["H", "Hide HUD"],
+            ].map(([k, what]) => (
+              <div key={k}>
+                <kbd className="keycap">{k}</kbd>
+                <span>{what}</span>
+              </div>
+            ))}
+          </dl>
+        </section>
+      )}
 
       {/* phones: left thumb steers, right thumb has the pedals with the gears above them */}
       <div className="drive-touch cruise-touch" data-tilt={settings.steering === "tilt" ? "1" : undefined}>
@@ -942,9 +975,9 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   );
 }
 
-/** Phones draw the road at up to 1.5 device pixels: past that their dense screens cost frames, not sharpness. */
+/** Dense screens keep a modest pixel budget for the road; the HUD stays at native resolution. */
 function maxPixelRatio(): number {
-  return window.matchMedia("(pointer: coarse)").matches ? 1.5 : 2;
+  return 1.25;
 }
 
 function RoadIcon() {
