@@ -72,8 +72,20 @@ export class Atmosphere {
   shadows: "off" | "on" | "high" = "on";
   readonly light: Light = { elevation: 30, night: 0, fog: DAY_FOG.clone(), wet: 0 };
   private readonly sunDir = new THREE.Vector3();
+  private readonly cloudNoise: THREE.DataTexture;
 
   constructor(private readonly renderer: THREE.WebGLRenderer) {
+    const noise = new Uint8Array(256 * 256);
+    for (let y = 0; y < 256; y++) {
+      for (let x = 0; x < 256; x++) {
+        const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
+        noise[y * 256 + x] = Math.floor((n - Math.floor(n)) * 255);
+      }
+    }
+    this.cloudNoise = new THREE.DataTexture(noise, 256, 256, THREE.RedFormat);
+    this.cloudNoise.wrapS = this.cloudNoise.wrapT = THREE.RepeatWrapping;
+    this.cloudNoise.minFilter = this.cloudNoise.magFilter = THREE.LinearFilter;
+    this.cloudNoise.needsUpdate = true;
     this.sky.scale.setScalar(4500);
     const u = this.sky.material.uniforms;
     u.mieDirectionalG.value = 0.8;
@@ -165,6 +177,7 @@ export class Atmosphere {
         uniforms: {
           uTime: { value: 0 },
           uCoverage: { value: 0.4 },
+          uNoise: { value: this.cloudNoise },
           uSunDir: { value: new THREE.Vector3(0, 1, 0) },
           uSunColor: { value: new THREE.Color(1, 1, 1) },
           uSky: { value: new THREE.Color(0.5, 0.6, 0.8) },
@@ -181,11 +194,11 @@ export class Atmosphere {
           uniform float uTime, uCoverage, uDark;
           uniform vec3 uSunDir, uSunColor, uSky;
           varying vec3 vWorld;
-          float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+          uniform sampler2D uNoise;
           float noise(vec2 p) {
             vec2 i = floor(p), f = fract(p);
             vec2 u = f * f * (3.0 - 2.0 * f);
-            return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
+            return texture2D(uNoise, (i + u + 0.5) / 256.0).r;
           }
           float fbm(vec2 p, int octaves) {
             float s = 0.0, a = 0.5;
@@ -491,6 +504,7 @@ export class Atmosphere {
     this.haze.material.dispose();
     this.clouds.geometry.dispose();
     this.clouds.material.dispose();
+    this.cloudNoise.dispose();
     this.moonDisc.material.dispose();
   }
 }

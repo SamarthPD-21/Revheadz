@@ -453,6 +453,7 @@ export class World {
   private readonly plants = {} as Record<TreeKind, THREE.InstancedMesh>;
   private readonly distantPlants: Partial<Record<TreeKind, THREE.InstancedMesh>> = {};
   private plantsDirty = false;
+  private tilesPending = true;
   private readonly plantCentre = new THREE.Vector2(Infinity, Infinity);
   private readonly groundQuality = { value: 1 };
   private readonly surfaces: THREE.Texture[] = [];
@@ -515,7 +516,7 @@ export class World {
       m.name = kind;
       m.count = 0;
       m.castShadow = kind === "pine" || kind === "broad";
-      m.frustumCulled = false;
+      m.frustumCulled = true;
       m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(CAP[kind] * 3), 3);
       this.plants[kind] = m;
       this.group.add(m);
@@ -526,7 +527,7 @@ export class World {
         const far = new THREE.InstancedMesh(card, cardMat, CAP[kind]);
         far.name = `${kind} distant`;
         far.count = 0;
-        far.frustumCulled = false;
+        far.frustumCulled = true;
         far.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(CAP[kind] * 3), 3);
         this.distantPlants[kind] = far;
         this.group.add(far);
@@ -691,6 +692,7 @@ export class World {
     }
     this.farCentre = "";
     this.plantsDirty = true;
+    this.tilesPending = true;
   }
 
   /**
@@ -777,6 +779,7 @@ export class World {
       this.plantCentre.set(camX, camZ);
       this.plantsDirty = true;
     }
+    if (tx === this.camTile.x && tz === this.camTile.z && !this.plantsDirty && !this.tilesPending) return 0;
     this.camTile.x = tx;
     this.camTile.z = tz;
     this.water.position.x = Math.round(camX / 100) * 100;
@@ -823,6 +826,7 @@ export class World {
     const left = want.length - built + (farPending ? 1 : 0);
     // while warming up in slices, the plants are placed once, when the last tile is in
     if (this.plantsDirty && !(warming && left > 0)) this.fillPlants();
+    this.tilesPending = left > 0;
     return left;
   }
 
@@ -1098,7 +1102,7 @@ export class World {
           const src = tile.ready[kind];
           const count = src.cols.length / 3;
           const meadow = kind === "grass" || kind === "flower";
-          const stride = 1 / this.range.density;
+          const stride = (distant ? Math.max(1, ring * 0.65) : 1) / this.range.density;
           for (let f = 0; f < count && n < cap; f += stride) {
             const i = Math.floor(f);
             const x = src.mats[i * 16 + 12] - this.plantCentre.x;
@@ -1113,6 +1117,8 @@ export class World {
           }
         }
         mesh.count = n;
+        mesh.computeBoundingSphere();
+        if (mesh.boundingSphere) mesh.boundingSphere.radius += 2;
         // upload only what's drawn
         mesh.instanceMatrix.clearUpdateRanges();
         mesh.instanceMatrix.addUpdateRange(0, n * 16);

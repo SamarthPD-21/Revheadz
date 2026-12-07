@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { InstancedMesh, Matrix4, MeshStandardMaterial, Texture, TextureLoader } from "three";
+import { InstancedMesh, Matrix4, MeshStandardMaterial, Texture, TextureLoader, Vector3 } from "three";
 import { RANGES, World } from "../components/cruise/world";
 import { Landscape } from "../lib/cruise/terrain";
 
@@ -58,6 +58,21 @@ describe("Cruise vegetation", () => {
       }
     }
     expect(mesh("grass").count).toBeLessThan(5000);
+  });
+
+  it("keeps culling bounds around the planted instances, including wind", () => {
+    const matrix = new Matrix4();
+    const point = new Vector3();
+    for (const child of world.group.children) {
+      if (!(child instanceof InstancedMesh) || !child.name) continue;
+      expect(child.frustumCulled).toBe(true);
+      expect(child.boundingSphere).toBeTruthy();
+      for (let i = 0; i < child.count; i++) {
+        child.getMatrixAt(i, matrix);
+        point.setFromMatrixPosition(matrix);
+        expect(child.boundingSphere!.containsPoint(point)).toBe(true);
+      }
+    }
   });
 
   it("reduces forest and meadow work for a touch device even at the largest range", () => {
