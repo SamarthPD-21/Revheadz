@@ -1,10 +1,12 @@
 import * as THREE from "three";
+import { IMPOSTOR_SIZE, SCENERY_PADDING, impostorMaterial, sceneryLod, sceneryTransition } from "./impostors";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { gradientNoise, hash2, mulberry32, smoothstep } from "../../lib/cruise/noise";
 import { barrierAt, Barriers } from "../../lib/cruise/barriers";
 import type { Progress } from "../../lib/cruise/progress";
-import { HIGHWAY_HALF, ROAD_HALF, ROAD_SECTION, STEP, WATER_Y, rightOf, surfaceY, sectionDrop, type RoadPoint } from "../../lib/cruise/road";
-import { GRID_M } from "../../lib/cruise/ground";
+import { HIGHWAY_HALF, ROAD_HALF, ROAD_SECTION, STEP, WATER_Y, rightOf, surfaceY, type RoadPoint } from "../../lib/cruise/road";
+import { bridgeAt, vergeSection, vergeHeight } from "../../lib/cruise/verge";
+import { GroundProbe, GRID_M } from "../../lib/cruise/ground";
 import { Landscape, RoadDistance, WILD_M, TERRAIN_VERSION, roadsideClearance } from "../../lib/cruise/terrain";
 
 /** Near ground comes in square tiles this wide, m, with this many quads a side (4 m apart). */
@@ -42,11 +44,7 @@ const CHUNK = 50;
 /** One dash and gap of the centre line, m (the road texture's length). */
 const DASH_PERIOD = 12;
 
-const SECTION: typeof ROAD_SECTION = [
-  [-(ROAD_HALF + 1.8), -3, 0],
-  ...ROAD_SECTION,
-  [ROAD_HALF + 1.8, -3, 1],
-];
+const SECTION = ROAD_SECTION;
 
 type TreeKind = "pine" | "broad" | "bush" | "rock" | "grass" | "flower";
 
@@ -377,35 +375,6 @@ function plantGeometry(kind: TreeKind): THREE.BufferGeometry {
   return g;
 }
 
-function treeCard(kind: "pine" | "broad"): THREE.CanvasTexture {
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 256;
-  const ctx = canvas.getContext("2d")!;
-  const rand = mulberry32(kind === "pine" ? 41 : 57);
-  ctx.fillStyle = "#63513b";
-  ctx.fillRect(121, 94, 13, 162);
-  for (let i = 0; i < 240; i++) {
-    const y = rand();
-    const width = kind === "pine" ? 96 * (1 - y) : 82 * Math.sqrt(Math.max(0, 1 - (y * 2 - 1) ** 2));
-    const x = 128 + (rand() * 2 - 1) * width;
-    const py = kind === "pine" ? 211 - y * 204 : 159 - y * 147;
-    const light = rand();
-    const radius = 9 + rand() * 17;
-    const gradient = ctx.createRadialGradient(x - radius * 0.3, py - radius * 0.4, 0, x, py, radius);
-    const shade = 0.65 + light * 0.25 + (1 - py / 256) * 0.2;
-    const color = kind === "pine" ? [48, 76, 38] : [80, 104, 40];
-    gradient.addColorStop(0, `rgb(${color.map((c) => c * shade * 1.18).join(",")})`);
-    gradient.addColorStop(1, `rgb(${color.map((c) => c * shade * 0.46).join(",")})`);
-    ctx.fillStyle = gradient;
-    ctx.beginPath();
-    ctx.ellipse(x, py, radius, radius * 0.7, rand() * 3, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
 /**
  * Everything around the car that isn't the sky: the near ground in tiles that grow and fall
  * away as you drive, a coarse far ground out to the mountains, the road in 100 m pieces, posts
@@ -416,6 +385,7 @@ export class World {
   private readonly tiles = new Map<string, Tile>();
   private readonly chunks = new Map<number, THREE.Group>();
   private readonly dist: RoadDistance;
+  private readonly footing: GroundProbe;
   private readonly farDist: RoadDistance;
   private readonly woodland: ReturnType<typeof gradientNoise>;
   private readonly terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0, envMapIntensity: 0.35 });
@@ -435,10 +405,14 @@ export class World {
   private readonly postMat = new THREE.MeshStandardMaterial({ color: 0xe8e8e2, roughness: 0.6 });
   private readonly reflectorMat = new THREE.MeshStandardMaterial({ color: 0x6a3a08, emissive: 0xff8a1a, emissiveIntensity: 0.2, roughness: 0.3 });
   private readonly postGeo = new THREE.BoxGeometry(0.1, 1.05, 0.1).translate(0, 0.52, 0);
-  /** The guardrail's back, seen from the fields. */
-  private readonly railBackMat = new THREE.MeshStandardMaterial({ color: 0x8c9198, metalness: 0.6, roughness: 0.5, side: THREE.BackSide });
   /** Galvanised steel for the guardrails. */
-  private readonly railMat = new THREE.MeshStandardMaterial({ color: 0xb8bdc4, metalness: 0.7, roughness: 0.42, envMapIntensity: 0.8 });
+  private readonly railMat = new THREE.MeshStandardMaterial({ color: 0xb8bdc4, metalness: 0.7, roughness: 0.42, envMapIntensity: 0.8, side: THREE.DoubleSide });
+  private readonly wallMats = {
+    jersey: new THREE.MeshStandardMaterial({ color: 0x9c9a90, roughness: 0.92, side: THREE.DoubleSide }),
+    stone: new THREE.MeshStandardMaterial({ color: 0x777467, roughness: 1, side: THREE.DoubleSide }),
+    timber: new THREE.MeshStandardMaterial({ color: 0x71563a, roughness: 0.94, side: THREE.DoubleSide }),
+  };
+  private readonly pierGeo = new THREE.BoxGeometry(1, 1, 1);
   private readonly railPostGeo = new THREE.BoxGeometry(0.1, 1, 0.14).translate(0, 0.2, 0);
   /**
    * How far along the road has been reached: the world more than a little way behind it is
@@ -455,6 +429,7 @@ export class World {
   private plantsDirty = false;
   private tilesPending = true;
   private readonly plantCentre = new THREE.Vector2(Infinity, Infinity);
+  private readonly sceneryCentre = { value: new THREE.Vector2() };
   private readonly groundQuality = { value: 1 };
   private readonly surfaces: THREE.Texture[] = [];
   /** Wind for every swaying plant: time, and how hard it's blowing. */
@@ -481,6 +456,7 @@ export class World {
   constructor(private readonly land: Landscape, maxAnisotropy: number) {
     this.woodland = gradientNoise(land.seed + 401);
     this.dist = new RoadDistance(land.road);
+    this.footing = new GroundProbe(land);
     this.barriers = new Barriers(land);
     this.farDist = new RoadDistance(land.road);
     const highwayTex = roadTexture(false, true);
@@ -512,6 +488,7 @@ export class World {
     for (const kind of KINDS) {
       const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: kind === "rock", roughness: 0.92, envMapIntensity: 0.3, side: kind === "grass" || kind === "flower" ? THREE.DoubleSide : THREE.FrontSide });
       if (kind !== "rock") this.sway(mat, kind === "grass" || kind === "flower" ? 0 : 0.8, kind === "grass" || kind === "flower" ? 0.16 : 0.035, kind === "grass" || kind === "flower");
+      if (kind in IMPOSTOR_SIZE) sceneryTransition(mat, this.groundQuality, false, this.sceneryCentre);
       const m = new THREE.InstancedMesh(plantGeometry(kind), mat, CAP[kind]);
       m.name = kind;
       m.count = 0;
@@ -520,10 +497,13 @@ export class World {
       m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(CAP[kind] * 3), 3);
       this.plants[kind] = m;
       this.group.add(m);
-      if (kind === "pine" || kind === "broad") {
-        const cardMat = new THREE.MeshStandardMaterial({ map: treeCard(kind), alphaTest: 0.45, roughness: 1, side: THREE.DoubleSide, vertexColors: false });
-        this.sway(cardMat, 0.8, 0.035, false, true);
-        const card = new THREE.PlaneGeometry(kind === "pine" ? 4.5 : 6.2, kind === "pine" ? 7 : 6).translate(0, kind === "pine" ? 3.5 : 3, 0);
+      if (kind in IMPOSTOR_SIZE) {
+        const cardKind = kind as keyof typeof IMPOSTOR_SIZE;
+        const cardMat = impostorMaterial(cardKind);
+        this.sway(cardMat, 0.8, kind === "rock" ? 0 : 0.035, false, true);
+        sceneryTransition(cardMat, this.groundQuality, true, this.sceneryCentre);
+        const [width, height, bottom] = IMPOSTOR_SIZE[cardKind];
+        const card = new THREE.PlaneGeometry(width, height).translate(0, bottom + height / 2, 0);
         const far = new THREE.InstancedMesh(card, cardMat, CAP[kind]);
         far.name = `${kind} distant`;
         far.count = 0;
@@ -705,7 +685,7 @@ export class World {
       shader.uniforms.uTime = this.wind.uTime;
       shader.uniforms.uWind = this.wind.uWind;
       shader.vertexShader = shader.vertexShader
-        .replace("#include <beginnormal_vertex>", `#include <beginnormal_vertex>\n${billboard ? "objectNormal = vec3(0.0, 1.0, 0.0);" : ""}`)
+        .replace("#include <beginnormal_vertex>", `#include <beginnormal_vertex>\n${billboard ? "vec2 normalEye = cameraPosition.xz - instanceMatrix[3].xz; objectNormal = vec3(normalize(mat2(instanceMatrix[0].x, instanceMatrix[2].x, instanceMatrix[0].z, instanceMatrix[2].z) * normalEye).x, 0.0, normalize(mat2(instanceMatrix[0].x, instanceMatrix[2].x, instanceMatrix[0].z, instanceMatrix[2].z) * normalEye).y);" : ""}`)
         .replace("#include <common>", "#include <common>\nuniform float uTime;\nuniform float uWind;")
         .replace(
           "#include <begin_vertex>",
@@ -758,6 +738,7 @@ export class World {
    * Returns how many tiles (and the far ground) are still to build.
    */
   update(camX: number, camZ: number, carS: number, budgetMs = 5, warming = budgetMs === Infinity): number {
+    this.sceneryCentre.value.set(camX, camZ);
     const road = this.land.road;
     const before = road.samples;
     // lay the road out a kilometre at a time, well ahead (not a sample every frame)
@@ -772,6 +753,7 @@ export class World {
       road.ensure(road.length + 1000);
     }
     if (road.samples !== before) this.roadGrew(before);
+    if (road.samples !== before) this.footing.reset();
     this.updateRoad(carS);
     const tx = Math.floor(camX / TILE);
     const tz = Math.floor(camZ / TILE);
@@ -976,12 +958,35 @@ export class World {
         nor[k + 2] = nz / l;
       }
     }
-    // Skirts close the gap to the coarser ground while neighbouring tiles come and go.
+    // Sloped collars meet the coarse terrain; neighbouring tiles cover their inner joins.
+    const coarse = new Map<string, number>();
+    const coarseY = (x: number, z: number) => {
+      const ix = Math.floor(x / FAR_STEP), iz = Math.floor(z / FAR_STEP);
+      const u = x / FAR_STEP - ix, v = z / FAR_STEP - iz;
+      const h = (a: number, b: number) => {
+        const key = `${ix + a},${iz + b}`;
+        let y = coarse.get(key);
+        if (y === undefined) {
+          const x = (ix + a) * FAR_STEP, z = (iz + b) * FAR_STEP;
+          const [d, roadY] = this.dist.query(x, z);
+          y = this.land.ground(x, z, d, roadY, FAR_STEP).y;
+          coarse.set(key, y);
+        }
+        return y;
+      };
+      return (u + v <= 1 ? h(0, 0) + u * (h(1, 0) - h(0, 0)) + v * (h(0, 1) - h(0, 0))
+        : h(1, 1) + (1 - u) * (h(0, 1) - h(1, 1)) + (1 - v) * (h(1, 0) - h(1, 1))) - 0.6;
+    };
     const indices = Array.from(this.tileIndex);
     for (let i = 0; i < border.length; i++) {
       const top = border[i], bottom = N * N + i;
       pos.set(pos.subarray(top * 3, top * 3 + 3), bottom * 3);
-      pos[bottom * 3 + 1] -= 32;
+      const x = pos[top * 3], z = pos[top * 3 + 2];
+      const bx = x + (x === 0 ? -16 : x === TILE ? 16 : 0);
+      const bz = z + (z === 0 ? -16 : z === TILE ? 16 : 0);
+      pos[bottom * 3] = bx;
+      pos[bottom * 3 + 1] = Math.min(this.footing.groundY(x0 + bx, z0 + bz).y, coarseY(x0 + bx, z0 + bz)) - 0.08;
+      pos[bottom * 3 + 2] = bz;
       nor.set(nor.subarray(top * 3, top * 3 + 3), bottom * 3);
       colors.set(cols.subarray(top * 3, top * 3 + 3), bottom * 3);
       verge[bottom] = verge[top];
@@ -1109,8 +1114,8 @@ export class World {
             const z = src.mats[i * 16 + 14] - this.plantCentre.y;
             const d2 = x * x + z * z;
             if (meadow && d2 > 70 * 70) continue;
-            const solidRange = this.groundQuality.value > 0.5 ? 95 : 75;
-            if (this.distantPlants[kind] && (d2 > solidRange * solidRange) !== distant) continue;
+            const [start, end] = sceneryLod(this.groundQuality.value > 0.5);
+            if (this.distantPlants[kind] && (distant ? d2 < (start - SCENERY_PADDING) ** 2 : d2 > (end + SCENERY_PADDING) ** 2)) continue;
             mats.set(src.mats.subarray(i * 16, i * 16 + 16), n * 16);
             cols.set(src.cols.subarray(i * 3, i * 3 + 3), n * 3);
             n++;
@@ -1244,9 +1249,93 @@ export class World {
     mesh.receiveShadow = true;
     group.add(mesh);
 
+    const earth: number[] = [];
+    const deck: number[] = [];
+    const elevated = (p: RoadPoint) => bridgeAt(p, (x, z) => this.land.hills(x, z));
+    for (const side of [-1, 1] as const) {
+      let previous: number[][] | null = null;
+      for (let i = 0; i <= CHUNK; i++) {
+        const p = road.at((i0 + i) * STEP);
+        const [rx, rz] = rightOf(p.heading);
+        const ring = vergeSection(p, side, (x, z) => this.footing.groundY(x, z).y, elevated(p))
+          .map(([d, y]) => [p.x + rx * d - ox, y - oy, p.z + rz * d - oz]);
+        const surface = elevated(p) ? deck : earth;
+        if (previous) for (let k = 0; k < ring.length - 1; k++) {
+          const a = previous[k], b = previous[k + 1], e = ring[k], f = ring[k + 1];
+          if (side === 1) surface.push(...a, ...b, ...e, ...b, ...f, ...e);
+          else surface.push(...a, ...e, ...b, ...b, ...e, ...f);
+        }
+        previous = ring;
+      }
+    }
+    const eg = new THREE.BufferGeometry();
+    eg.setAttribute("position", new THREE.Float32BufferAttribute(earth, 3));
+    const earthColors: number[] = [], earthVerge: number[] = [];
+    const colors = new Map<string, { color: number[]; verge: number }>();
+    for (let i = 0; i < earth.length; i += 3) {
+      const x = earth[i] + ox, z = earth[i + 2] + oz;
+      const key = `${x},${z}`;
+      let sample = colors.get(key);
+      if (!sample) {
+        const [d, y] = this.dist.query(x, z);
+        sample = { color: this.land.ground(x, z, d, y).color.map(lin), verge: d - this.dist.halfWidth };
+        colors.set(key, sample);
+      }
+      earthColors.push(...sample.color);
+      earthVerge.push(sample.verge);
+    }
+    eg.setAttribute("color", new THREE.Float32BufferAttribute(earthColors, 3));
+    eg.setAttribute("verge", new THREE.Float32BufferAttribute(earthVerge, 1));
+    eg.computeVertexNormals();
+    const bank = new THREE.Mesh(eg, this.terrainMat);
+    bank.name = "road earthwork";
+    bank.receiveShadow = true;
+    group.add(bank);
+    for (let i = 0; i < CHUNK; i++) {
+      const a = road.at((i0 + i) * STEP), b = road.at((i0 + i + 1) * STEP);
+      if (!elevated(a) || !elevated(b)) continue;
+      const underside = (p: RoadPoint, side: number) => {
+        const [rx, rz] = rightOf(p.heading);
+        const d = side * (p.halfWidth! + 3.4);
+        return [p.x + rx * d - ox, surfaceY(p, d) - 0.9 - oy, p.z + rz * d - oz];
+      };
+      const al = underside(a, -1), ar = underside(a, 1), bl = underside(b, -1), br = underside(b, 1);
+      deck.push(...al, ...bl, ...ar, ...ar, ...bl, ...br);
+    }
+    if (deck.length) {
+      const dg = new THREE.BufferGeometry();
+      dg.setAttribute("position", new THREE.Float32BufferAttribute(deck, 3));
+      dg.computeVertexNormals();
+      const edge = new THREE.Mesh(dg, this.wallMats.jersey);
+      edge.name = "bridge deck";
+      edge.receiveShadow = true;
+      group.add(edge);
+    }
+    const piers = new THREE.InstancedMesh(this.pierGeo, this.wallMats.jersey, 5);
+    piers.name = "bridge piers";
+    const pierMatrix = new THREE.Matrix4();
+    let pierCount = 0;
+    for (let i = 0; i < CHUNK; i++) {
+      if ((i0 + i) % 12 !== 0) continue;
+      const p = road.at((i0 + i) * STEP);
+      if (!elevated(p)) continue;
+      const base = this.footing.groundY(p.x, p.z).y;
+      const height = p.y - 0.75 - base;
+      pierMatrix.makeRotationY(-p.heading);
+      pierMatrix.scale(new THREE.Vector3(2, height, 2));
+      pierMatrix.setPosition(p.x - ox, base + height / 2 - oy, p.z - oz);
+      piers.setMatrixAt(pierCount++, pierMatrix);
+    }
+    piers.count = pierCount;
+    group.add(piers);
+    const groundAt = (p: RoadPoint, d: number) => {
+      const side = d < 0 ? -1 : 1;
+      return vergeHeight(vergeSection(p, side, (x, z) => this.footing.groundY(x, z).y, elevated(p)), d);
+    };
+
     // guardrails where they're planned: a corrugated steel beam on posts
     const rails = this.barriers;
-    const beam: number[] = [];
+    const beams: Record<string, number[]> = { steel: [], jersey: [], stone: [], timber: [] };
     const railPosts = new THREE.InstancedMesh(this.railPostGeo, this.railMat, CHUNK + 2);
     const railRefl = new THREE.InstancedMesh(this.reflectorGeo, this.reflectorMat, CHUNK / 5 + 4);
     let np = 0;
@@ -1258,7 +1347,8 @@ export class World {
       let prev: number[][] | null = null;
       for (let i = 0; i <= CHUNK; i++) {
         const s = (i0 + i) * STEP;
-        const on = rails.has(s, side);
+        const kind = rails.kind(s, side);
+        const on = kind !== "none";
         if (!on) {
           prev = null;
           continue;
@@ -1266,14 +1356,18 @@ export class World {
         const p = road.at(s, this.pt);
         const [rx, rz] = rightOf(p.heading);
         const d = side * barrierAt(s);
-        const base = surfaceY(p, d) + sectionDrop(d, p.halfWidth) - oy;
-        const ring = W.map(([out, h]) => {
+        const base = groundAt(p, d) - oy;
+        const profile: [number, number][] = kind === "jersey" ? [[0.32, 0], [0.32, 0.2], [0.12, 0.58], [0.12, 0.95], [-0.12, 0.95], [-0.12, 0.58], [-0.32, 0.2], [-0.32, 0]]
+          : kind === "stone" ? [[0.22, 0], [0.2, 0.75], [-0.2, 0.75], [-0.22, 0]]
+          : kind === "timber" ? [[0.08, 0.44], [0.08, 0.7], [-0.08, 0.7], [-0.08, 0.44]] : W;
+        const beam = beams[kind];
+        const ring = profile.map(([out, h]) => {
           const dd = d + side * out;
           return [p.x + rx * dd - ox, base + h, p.z + rz * dd - oz];
         });
         if (prev) {
-          for (let k = 0; k + 1 < W.length; k++) {
-            const a = prev[k], b = prev[k + 1], c2 = ring[k + 1], e = ring[k];
+          for (let k = 0; k + 1 < profile.length; k++) {
+            const a = prev[Math.round(k * (prev.length - 1) / (profile.length - 1))], b = prev[Math.round((k + 1) * (prev.length - 1) / (profile.length - 1))], c2 = ring[k + 1], e = ring[k];
             // facing the road: the quad's winding depends on which side it's on
             if (side === 1) beam.push(...a, ...b, ...c2, ...a, ...c2, ...e);
             else beam.push(...a, ...c2, ...b, ...a, ...e, ...c2);
@@ -1281,7 +1375,7 @@ export class World {
         }
         prev = ring;
         // a post every 4 m behind the beam, a reflector on every fifth
-        if ((i0 + i) % 2 === 0) {
+        if ((i0 + i) % 2 === 0 && (kind === "steel" || kind === "timber")) {
           m4r.makeRotationY(-p.heading);
           const pd = d + side * 0.14;
           m4r.setPosition(p.x + rx * pd - ox, base, p.z + rz * pd - oz);
@@ -1293,14 +1387,16 @@ export class World {
         }
       }
     }
-    if (beam.length) {
+    for (const [kind, beam] of Object.entries(beams)) if (beam.length) {
       const bg = new THREE.BufferGeometry();
       bg.setAttribute("position", new THREE.Float32BufferAttribute(beam, 3));
       bg.computeVertexNormals();
-      const bm = new THREE.Mesh(bg, this.railMat);
-      const back = new THREE.Mesh(bg, this.railBackMat);
-      group.add(bm, back);
+      const material = kind === "steel" ? this.railMat : this.wallMats[kind as "jersey" | "stone" | "timber"];
+      const bm = new THREE.Mesh(bg, material);
+      bm.name = `${kind} barrier`;
+      group.add(bm);
     }
+    railPosts.name = "barrier posts";
     railPosts.count = np;
     railRefl.count = nr;
     group.add(railPosts, railRefl);
@@ -1322,7 +1418,7 @@ export class World {
       const [rx, rz] = rightOf(p.heading);
       const d = outside * (p.halfWidth! + 3);
       if (!clear(p.x + rx * d, p.z + rz * d, 0.75)) continue;
-      const base = surfaceY(p, d) + sectionDrop(d, p.halfWidth) - oy;
+      const base = groundAt(p, d) - oy;
       // facing back down the road (towards the car coming), turned a little towards the lane
       m4s.makeRotationY(-p.heading - Math.PI / 2 + outside * 0.25);
       m4s.setPosition(p.x + rx * d - ox, base, p.z + rz * d - oz);
@@ -1345,8 +1441,7 @@ export class World {
       const x = p.x + rx * d;
       const z = p.z + rz * d;
       if (!clear(x, z, 1)) return null;
-      const [distance, height] = this.dist.query(x, z);
-      const y = this.land.ground(x, z, distance, height).y;
+      const y = this.footing.at(x, z).y;
       // not in water, and not hanging off a cliff
       if (y < WATER_Y + 0.5 || Math.abs(y - p.y) > 7) return null;
       return { x, y, z, heading: p.heading, side };
@@ -1399,7 +1494,7 @@ export class World {
         const d = side * (p.halfWidth! + 2.5);
         if (!clear(p.x + rx * d, p.z + rz * d, 0.15)) continue;
         m4.makeRotationY(-p.heading);
-        m4.setPosition(p.x + rx * d - ox, surfaceY(p, d) - 0.12 - oy, p.z + rz * d - oz);
+        m4.setPosition(p.x + rx * d - ox, groundAt(p, d) - oy, p.z + rz * d - oz);
         posts.setMatrixAt(n, m4);
         refl.setMatrixAt(n, m4);
         n++;
@@ -1419,8 +1514,9 @@ export class World {
     this.postGeo.dispose();
     this.reflectorGeo.dispose();
     this.railPostGeo.dispose();
+    this.pierGeo.dispose();
     for (const g of [this.signGeo, this.signPostGeo, this.poleGeo]) g.dispose();
-    for (const m of [this.terrainMat, this.roadMat, this.roadMatSolid, this.highwayMat, this.postMat, this.reflectorMat, this.railMat, this.railBackMat, ...this.chevronMats, this.signPostMat, this.poleMat, this.wireMat]) {
+    for (const m of [this.terrainMat, this.roadMat, this.roadMatSolid, this.highwayMat, this.postMat, this.reflectorMat, this.railMat, ...this.chevronMats, ...Object.values(this.wallMats), this.signPostMat, this.poleMat, this.wireMat]) {
       if ("map" in m && m.map) m.map.dispose();
       m.dispose();
     }
@@ -1429,6 +1525,7 @@ export class World {
     for (const mesh of Object.values(this.distantPlants)) {
       const mat = mesh.material as THREE.MeshStandardMaterial;
       mat.map?.dispose();
+      mat.normalMap?.dispose();
       mat.dispose();
     }
     (this.water.material as THREE.Material).dispose();

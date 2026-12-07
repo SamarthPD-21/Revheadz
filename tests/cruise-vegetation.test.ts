@@ -35,10 +35,11 @@ describe("Cruise vegetation", () => {
     const plants = world.group.children.filter((m): m is InstancedMesh => m instanceof InstancedMesh);
     const triangles = plants.reduce((n, m) => n + m.count * (m.geometry.index?.count ?? m.geometry.getAttribute("position").count) / 3, 0);
     expect(triangles).toBeLessThan(200000);
-    for (const name of ["pine distant", "broad distant"]) {
+    for (const name of ["pine distant", "broad distant", "bush distant", "rock distant"]) {
       const m = mesh(name);
       expect(m.geometry.index!.count).toBe(6);
       expect((m.material as MeshStandardMaterial).map).toBeTruthy();
+      expect((m.material as MeshStandardMaterial).normalMap).toBeTruthy();
       expect((m.material as MeshStandardMaterial).alphaTest).toBeGreaterThan(0);
       expect(m.castShadow).toBe(false);
     }
@@ -46,15 +47,15 @@ describe("Cruise vegetation", () => {
 
   it("keeps meadow detail local and uses solid trees only near the camera", () => {
     const matrix = new Matrix4();
-    for (const name of ["grass", "flower", "pine", "broad", "pine distant", "broad distant"]) {
+    for (const name of ["grass", "flower", "pine", "broad", "bush", "rock", "pine distant", "broad distant", "bush distant", "rock distant"]) {
       const m = mesh(name);
-      expect(m.count).toBeGreaterThan(0);
+      if (name !== "bush" && name !== "rock") expect(m.count).toBeGreaterThan(0);
       for (let i = 0; i < m.count; i++) {
         m.getMatrixAt(i, matrix);
         const distance = Math.hypot(matrix.elements[12] - x, matrix.elements[14] - z);
         if (name === "grass" || name === "flower") expect(distance).toBeLessThan(70.01);
-        else if (name.endsWith(" distant")) expect(distance).toBeGreaterThan(94.99);
-        else expect(distance).toBeLessThan(95.01);
+        else if (name.endsWith(" distant")) expect(distance).toBeGreaterThan(70.99);
+        else expect(distance).toBeLessThan(107.01);
       }
     }
     expect(mesh("grass").count).toBeLessThan(5000);
@@ -88,7 +89,7 @@ describe("Cruise vegetation", () => {
       const m = mesh(name);
       for (let i = 0; i < m.count; i++) {
         m.getMatrixAt(i, matrix);
-        expect(Math.hypot(matrix.elements[12] - x, matrix.elements[14] - z)).toBeLessThan(75.01);
+        expect(Math.hypot(matrix.elements[12] - x, matrix.elements[14] - z)).toBeLessThan(87.01);
       }
     }
   });
