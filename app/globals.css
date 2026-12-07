@@ -307,7 +307,7 @@ button.menu-option:active { transform: scale(0.99); }
   100% { transform: scaleX(var(--idle)); }
 }
 @media (prefers-reduced-motion: reduce) { .card-revs::after { animation: none; transform: scaleX(1); } }
-.vehicle-render { width: 100%; height: 100%; object-fit: contain; transition: transform 300ms ease-out; }
+.vehicle-render { width: 100%; height: 100%; padding: 6% 17% 13%; object-fit: contain; transition: transform 300ms ease-out; }
 .vehicle-card:hover .vehicle-render { transform: scale(1.03); }
 /* engine, power and redline, read like a spec sheet */
 .spec-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 1.1rem; margin-top: 1rem; padding-top: 0.75rem; border-top: 1px solid #222228; }
