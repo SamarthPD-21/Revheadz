@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import { IMPOSTOR_SIZE, SCENERY_PADDING, impostorMaterial, sceneryLod, sceneryTransition } from "./impostors";
+import { IMPOSTOR_SIZE, impostorMaterial, sceneryLod, sceneryTexture, sceneryTransition } from "./impostors";
+import { runSlice, sceneryBand, SCENERY_CELL, SCENERY_LOOKAHEAD } from "../../lib/cruise/streaming";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { gradientNoise, hash2, mulberry32, smoothstep } from "../../lib/cruise/noise";
 import { barrierAt, Barriers } from "../../lib/cruise/barriers";
@@ -71,6 +72,14 @@ export interface TileData {
   roadSamples: number;
 }
 
+interface PlantBand {
+  x: number;
+  z: number;
+  mats: Float32Array;
+  cols: Float32Array;
+  fraction: number;
+}
+
 interface Tile {
   ix: number;
   iz: number;
@@ -78,24 +87,31 @@ interface Tile {
   /** Per kind: x, y, z, yaw, scale, r, g, b for each plant or rock. */
   plants: Record<TreeKind, number[]>;
   /** The same, ready to copy straight into the instanced meshes: 16-float matrices and linear colours. */
-  ready?: Record<TreeKind, { mats: Float32Array; cols: Float32Array }>;
+  ready?: Record<TreeKind, PlantBand[]>;
 }
 
 /** Works out a tile's plant matrices and colours once, so refilling the instances is just copying. */
-function readyPlants(plants: Tile["plants"]): NonNullable<Tile["ready"]> {
+function *readyPlants(list: number[], seed: number): Generator<void, PlantBand[]> {
+  const cells = new Map<string, number[]>();
+  for (let i = 0; i < list.length; i += 8) {
+    const key = `${Math.floor(list[i] / SCENERY_CELL)},${Math.floor(list[i + 2] / SCENERY_CELL)}`;
+    let cell = cells.get(key);
+    if (!cell) cells.set(key, cell = []);
+    cell.push(i);
+    if (i % 1024 === 0) yield;
+  }
   const m4 = new THREE.Matrix4();
   const qn = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
   const p = new THREE.Vector3();
   const sc = new THREE.Vector3();
-  const out = {} as NonNullable<Tile["ready"]>;
-  for (const kind of KINDS) {
-    const list = plants[kind];
-    const n = list.length / 8;
-    const mats = new Float32Array(n * 16);
-    const cols = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) {
-      const k = i * 8;
+  const bands: PlantBand[] = [];
+  for (const [key, cell] of cells) {
+    const [x, z] = key.split(",").map(Number);
+    const mats = new Float32Array(cell.length * 16);
+    const cols = new Float32Array(cell.length * 3);
+    for (let i = 0; i < cell.length; i++) {
+      const k = cell[i];
       qn.setFromAxisAngle(up, list[k + 3]);
       p.set(list[k], list[k + 1], list[k + 2]);
       sc.setScalar(list[k + 4]);
@@ -104,9 +120,10 @@ function readyPlants(plants: Tile["plants"]): NonNullable<Tile["ready"]> {
       cols[i * 3 + 1] = lin(list[k + 6]);
       cols[i * 3 + 2] = lin(list[k + 7]);
     }
-    out[kind] = { mats, cols };
+    bands.push({ x: (x + 0.5) * SCENERY_CELL, z: (z + 0.5) * SCENERY_CELL, mats, cols, fraction: hash2(x, z, seed) / 4294967296 });
+    yield;
   }
-  return out;
+  return bands;
 }
 
 /** The road's surface; `solid`: an unbroken centre line (no overtaking), as painted through bends. */
@@ -328,7 +345,7 @@ function plantGeometry(kind: TreeKind): THREE.BufferGeometry {
   } else if (kind === "broad") {
     parts = [part(new THREE.CylinderGeometry(0.12, 0.23, 3.2, 6), trunk, 1.6)];
     const rand = mulberry32(17);
-    const lobes = 5;
+    const lobes = 4;
     for (let k = 0; k < lobes; k++) {
       const a = k * 2.4;
       const r = k === 0 ? 0 : 0.85 + rand() * 0.6;
@@ -342,8 +359,8 @@ function plantGeometry(kind: TreeKind): THREE.BufferGeometry {
     }
   } else if (kind === "grass") {
     // Curved blades, dark at the root and catching the light at the tips.
-    parts = [0, 1, 2, 3, 4, 5].map((k) => {
-      const a = (k / 6) * Math.PI + 0.3;
+    parts = [0, 1, 2].map((k) => {
+      const a = (k / 3) * Math.PI + 0.3;
       const g = new THREE.BufferGeometry();
       const w = 0.035;
       const c = Math.cos(a) * w;
@@ -383,8 +400,8 @@ function plantGeometry(kind: TreeKind): THREE.BufferGeometry {
 export class World {
   readonly group = new THREE.Group();
   private readonly tiles = new Map<string, Tile>();
+  private readonly staleTiles = new Set<string>();
   private readonly chunks = new Map<number, THREE.Group>();
-  private readonly dist: RoadDistance;
   private readonly footing: GroundProbe;
   private readonly farDist: RoadDistance;
   private readonly woodland: ReturnType<typeof gradientNoise>;
@@ -427,10 +444,14 @@ export class World {
   private readonly plants = {} as Record<TreeKind, THREE.InstancedMesh>;
   private readonly distantPlants: Partial<Record<TreeKind, THREE.InstancedMesh>> = {};
   private plantsDirty = false;
+  private distantDirty = true;
   private tilesPending = true;
+  private chunkWork: { index: number; work: Generator } | null = null;
+  private tileWork: { key: string; work: Generator } | null = null;
+  private farWork: { centre: string; work: Generator } | null = null;
   private readonly plantCentre = new THREE.Vector2(Infinity, Infinity);
   private readonly sceneryCentre = { value: new THREE.Vector2() };
-  private readonly groundQuality = { value: 1 };
+  private readonly groundQuality = { value: 0 };
   private readonly surfaces: THREE.Texture[] = [];
   /** Wind for every swaying plant: time, and how hard it's blowing. */
   private readonly wind = { uTime: { value: 0 }, uWind: { value: 1 } };
@@ -455,7 +476,6 @@ export class World {
 
   constructor(private readonly land: Landscape, maxAnisotropy: number) {
     this.woodland = gradientNoise(land.seed + 401);
-    this.dist = new RoadDistance(land.road);
     this.footing = new GroundProbe(land);
     this.barriers = new Barriers(land);
     this.farDist = new RoadDistance(land.road);
@@ -493,6 +513,33 @@ export class World {
       m.name = kind;
       m.count = 0;
       m.castShadow = kind === "pine" || kind === "broad";
+      if (m.castShadow) {
+        const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+        this.sway(depth, 0.8, 0.035);
+        const compile = depth.onBeforeCompile;
+        depth.customProgramCacheKey = () => "near-tree-shadow";
+        depth.onBeforeCompile = (shader, renderer) => {
+          compile.call(depth, shader, renderer);
+          shader.uniforms.uSceneryCentre = this.sceneryCentre;
+          shader.vertexShader = shader.vertexShader
+            .replace("#include <common>", "#include <common>\nuniform vec2 uSceneryCentre; varying float vCasterDistance;")
+            .replace("#include <project_vertex>", `#include <project_vertex>
+              vCasterDistance = distance(uSceneryCentre, instanceMatrix[3].xz);
+              if (vCasterDistance > 40.0) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);`);
+          shader.fragmentShader = shader.fragmentShader
+            .replace("#include <common>", "#include <common>\nvarying float vCasterDistance;")
+            .replace("#include <alphatest_fragment>", `#include <alphatest_fragment>
+              float door = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+              if (door < smoothstep(32.0, 40.0, vCasterDistance)) discard;`);
+        };
+        m.customDepthMaterial = depth;
+        let count = 0;
+        m.onBeforeShadow = () => {
+          count = m.count;
+          m.count = m.userData.shadowCount ?? 0;
+        };
+        m.onAfterShadow = () => { m.count = count; };
+      }
       m.frustumCulled = true;
       m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(CAP[kind] * 3), 3);
       this.plants[kind] = m;
@@ -566,9 +613,8 @@ export class World {
    */
   private detailGround(maxAnisotropy: number) {
     this.detail.anisotropy = maxAnisotropy;
-    const loader = new THREE.TextureLoader();
     for (const name of ["grass", "dirt", "rock"]) {
-      const tex = loader.load(`/textures/cruise/${name}.webp`);
+      const tex = sceneryTexture(`/textures/cruise/${name}.webp`);
       tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.anisotropy = Math.min(4, maxAnisotropy);
@@ -665,6 +711,7 @@ export class World {
     const old = this.range;
     if (old.ring === range.ring && old.trees === range.trees && old.grass === range.grass && old.far === range.far && old.density === range.density) return;
     this.range = range;
+    this.farWork = null;
     if (old.far !== range.far) {
       this.group.remove(this.far);
       this.far.geometry.dispose();
@@ -672,6 +719,7 @@ export class World {
     }
     this.farCentre = "";
     this.plantsDirty = true;
+    this.distantDirty = true;
     this.tilesPending = true;
   }
 
@@ -679,7 +727,7 @@ export class World {
    * Makes a plant material sway in the wind: everything above `from` metres bends back and forth,
    * more the higher up, each plant on its own phase (from where it stands).
    */
-  private sway(mat: THREE.MeshStandardMaterial, from: number, amount: number, meadow = false, billboard = false) {
+  private sway(mat: THREE.Material, from: number, amount: number, meadow = false, billboard = false) {
     mat.customProgramCacheKey = () => `${from}:${amount}:${meadow}:${billboard}`;
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = this.wind.uTime;
@@ -725,6 +773,38 @@ export class World {
     this.update(camX, camZ, carS, Infinity);
   }
 
+  async prepareTextures(renderer: THREE.WebGLRenderer): Promise<void> {
+    const textures = [...this.surfaces, this.detail, this.ripples];
+    for (const mesh of Object.values(this.distantPlants)) {
+      const mat = mesh.material as THREE.MeshStandardMaterial;
+      if (mat.map) textures.push(mat.map);
+      if (mat.normalMap) textures.push(mat.normalMap);
+    }
+    await Promise.all(textures.map((tex) => tex.userData.ready));
+    for (const tex of textures) if (tex.image) renderer.initTexture(tex);
+  }
+
+  /** Road districts share these materials, including ones beyond the loading ring. */
+  shaderSamples(): THREE.Group {
+    const group = new THREE.Group();
+    const geometry = new THREE.PlaneGeometry(0.01, 0.01);
+    for (const material of [this.roadMat, this.roadMatSolid, this.highwayMat, this.railMat, ...Object.values(this.wallMats)]) {
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+      group.add(mesh);
+    }
+    for (const material of [...this.chevronMats, this.signPostMat, this.poleMat, this.postMat, this.reflectorMat, this.railMat, this.wallMats.jersey]) {
+      const mesh = new THREE.InstancedMesh(geometry, material, 1);
+      mesh.frustumCulled = false;
+      group.add(mesh);
+    }
+    const wires = new THREE.LineSegments(geometry, this.wireMat);
+    wires.frustumCulled = false;
+    group.add(wires);
+    return group;
+  }
+
   /**
    * One slice of the warm-up: about `budgetMs` of building, so a loading screen can keep moving.
    * Returns how many pieces are still to build (0 once the start is ready).
@@ -737,12 +817,12 @@ export class World {
    * Grows the world around the camera, spending about `budgetMs` on new ground this frame.
    * Returns how many tiles (and the far ground) are still to build.
    */
-  update(camX: number, camZ: number, carS: number, budgetMs = 5, warming = budgetMs === Infinity): number {
+  update(camX: number, camZ: number, carS: number, budgetMs = 2, warming = budgetMs === Infinity): number {
     this.sceneryCentre.value.set(camX, camZ);
     const road = this.land.road;
     const before = road.samples;
-    // lay the road out a kilometre at a time, well ahead (not a sample every frame)
-    if (road.length < carS + 6500) road.ensure(carS + 7500);
+    // Small extensions stay well ahead without a kilometre's work landing in one frame.
+    if (road.length < carS + 6500) road.ensure(carS + (warming ? 7500 : 6628));
     // and keep its end out past everything built, far ground included: ground worked out before
     // the road came near it would have mountains where the road then runs. (A winding road
     // covers less ground than its length, and driving freely the car can head anywhere.)
@@ -750,18 +830,19 @@ export class World {
     for (let k = 0; k < (warming ? 40 : 4); k++) {
       const [ex, , ez] = road.sample(road.samples - 1);
       if (Math.hypot(ex - camX, ez - camZ) > clear) break;
-      road.ensure(road.length + 1000);
+      road.ensure(road.length + (warming ? 1000 : 128));
     }
     if (road.samples !== before) this.roadGrew(before);
     if (road.samples !== before) this.footing.reset();
-    this.updateRoad(carS);
+    this.updateRoad(carS, warming);
     const tx = Math.floor(camX / TILE);
     const tz = Math.floor(camZ / TILE);
-    if ((camX - this.plantCentre.x) ** 2 + (camZ - this.plantCentre.y) ** 2 > 100) {
+    if ((camX - this.plantCentre.x) ** 2 + (camZ - this.plantCentre.y) ** 2 > SCENERY_LOOKAHEAD ** 2) {
       this.plantCentre.set(camX, camZ);
       this.plantsDirty = true;
     }
     if (tx === this.camTile.x && tz === this.camTile.z && !this.plantsDirty && !this.tilesPending) return 0;
+    if (tx !== this.camTile.x || tz !== this.camTile.z) this.distantDirty = true;
     this.camTile.x = tx;
     this.camTile.z = tz;
     this.water.position.x = Math.round(camX / 100) * 100;
@@ -774,8 +855,10 @@ export class World {
         this.group.remove(tile.mesh);
         tile.mesh.geometry.dispose();
         this.tiles.delete(key);
+        this.staleTiles.delete(key);
         this.farCentre = "";
         this.plantsDirty = true;
+        this.distantDirty = true;
       }
     }
     // build the missing ones, nearest first
@@ -785,28 +868,47 @@ export class World {
       for (let dx = -RING; dx <= RING; dx++) {
         const d = Math.hypot(dx, dz);
         if (d > RING + 0.5) continue;
-        if (!this.tiles.has(`${tx + dx},${tz + dz}`) && !this.tileClosed(tx + dx, tz + dz)) want.push([tx + dx, tz + dz, d]);
+        const key = `${tx + dx},${tz + dz}`;
+        if ((!this.tiles.has(key) || this.staleTiles.has(key)) && !this.tileClosed(tx + dx, tz + dz)) want.push([tx + dx, tz + dz, d]);
       }
     }
     want.sort((a, b) => a[2] - b[2]);
     const t0 = performance.now();
-    let built = 0;
-    for (const [ix, iz] of want) {
-      this.buildTile(ix, iz);
-      this.farCentre = "";
-      built++;
-      this.plantsDirty = true;
-      if (performance.now() - t0 > budgetMs) break;
-    }
     const centre = `${tx},${tz}`;
     let farPending = centre !== this.farCentre;
-    if (farPending && performance.now() - t0 < budgetMs * 3) {
-      this.farCentre = centre;
-      this.buildFar(tx, tz);
-      farPending = false;
+    let built = 0;
+    const advanceFar = () => {
+      if (!farPending || (warming && want.length > built)) return;
+      if (!warming && want.some(([ix, iz, distance]) => distance <= 2.5 && !this.tiles.has(`${ix},${iz}`))) return;
+      this.farWork ??= { centre, work: this.buildFarSteps(tx, tz) };
+      const budget = Math.min(warming ? budgetMs : 0.4, budgetMs - (performance.now() - t0));
+      if (runSlice(this.farWork.work, budget)) {
+        this.farCentre = this.farWork.centre;
+        this.farWork = null;
+        farPending = centre !== this.farCentre;
+      }
+    };
+    advanceFar();
+    for (const [ix, iz] of want) {
+      const key = `${ix},${iz}`;
+      if (this.tiles.has(key) && !this.staleTiles.has(key)) continue;
+      if (!this.tileWork || !want.some(([x, z]) => `${x},${z}` === this.tileWork!.key)) {
+        this.tileWork = { key, work: this.buildTileSteps(ix, iz) };
+      }
+      if (!runSlice(this.tileWork.work, budgetMs - (performance.now() - t0))) break;
+      this.tileWork = null;
+      this.farCentre = "";
+      farPending = true;
+      built++;
+      this.plantsDirty = true;
+      this.distantDirty = true;
+      if (performance.now() - t0 >= budgetMs) break;
+    }
+    if (!warming || built === want.length) {
+      // The loading pass waits for complete coverage before lowering the far ground.
+      advanceFar();
     }
     const left = want.length - built + (farPending ? 1 : 0);
-    // while warming up in slices, the plants are placed once, when the last tile is in
     if (this.plantsDirty && !(warming && left > 0)) this.fillPlants();
     this.tilesPending = left > 0;
     return left;
@@ -832,15 +934,15 @@ export class World {
    * ground was shaped without it: build it again.
    */
   private roadGrew(from: number) {
+    this.tileWork = null;
+    this.farWork = null;
     const road = this.land.road;
     let stale = false;
     for (const [key, tile] of this.tiles) {
       const { ix, iz } = tile;
       // the new road reshapes the ground as far out as it calms the mountains, not just its banks
       if (!this.roadNear(ix, iz, from)) continue;
-      this.group.remove(tile.mesh);
-      tile.mesh.geometry.dispose();
-      this.tiles.delete(key);
+      this.staleTiles.add(key);
       this.saved.delete(key);
       stale = true;
     }
@@ -860,7 +962,10 @@ export class World {
       return !this.roadNear(ix, iz, from);
     });
     if (farStale) this.farCentre = "";
-    if (stale) this.plantsDirty = true;
+    if (stale) {
+      this.plantsDirty = true;
+      this.distantDirty = true;
+    }
     this.onRoadGrew?.();
   }
 
@@ -904,11 +1009,16 @@ export class World {
   onRoadGrew: (() => void) | null = null;
 
   private buildTile(ix: number, iz: number) {
+    for (const _ of this.buildTileSteps(ix, iz)) void _;
+  }
+
+  private *buildTileSteps(ix: number, iz: number): Generator<void> {
+    const dist = new RoadDistance(this.land.road);
     const x0 = ix * TILE;
     const z0 = iz * TILE;
     const step = TILE / RES;
     const N = RES + 1;
-    this.dist.prepare(x0, z0, x0 + TILE, z0 + TILE, WILD_M);
+    dist.prepare(x0, z0, x0 + TILE, z0 + TILE, WILD_M);
     // heights with a one-vertex border, so normals match across tile edges
     const B = N + 2;
     const key = `${ix},${iz}`;
@@ -922,11 +1032,12 @@ export class World {
       for (let i = 0; i < B; i++) {
         const x = x0 + (i - 1) * step;
         const z = z0 + (j - 1) * step;
-        this.dist.query(x, z, q);
+        dist.query(x, z, q);
         const g = this.land.ground(x, z, q[0], q[1]);
         hs[j * B + i] = g.y;
         if (i >= 1 && j >= 1 && i <= N && j <= N) cols.set([lin(g.color[0]), lin(g.color[1]), lin(g.color[2])], ((j - 1) * N + (i - 1)) * 3);
       }
+      yield;
     }
     const border: number[] = [];
     for (let i = 0; i < RES; i++) border.push(i);
@@ -942,8 +1053,8 @@ export class World {
     for (let j = 0; j < N; j++) {
       for (let i = 0; i < N; i++) {
         const k = (j * N + i) * 3;
-        this.dist.query(x0 + i * step, z0 + j * step, q);
-        const half = this.dist.lastIndex >= 0 ? this.land.road.at(this.dist.lastIndex * STEP, this.pt).halfWidth! : ROAD_HALF;
+        dist.query(x0 + i * step, z0 + j * step, q);
+        const half = dist.lastIndex >= 0 ? this.land.road.at(dist.lastIndex * STEP, this.pt).halfWidth! : ROAD_HALF;
         verge[j * N + i] = q[0] - half;
         const h = (a: number, b: number) => hs[(j + 1 + b) * B + (i + 1 + a)];
         pos[k] = i * step;
@@ -957,6 +1068,7 @@ export class World {
         nor[k + 1] = ny / l;
         nor[k + 2] = nz / l;
       }
+      yield;
     }
     // Sloped collars meet the coarse terrain; neighbouring tiles cover their inner joins.
     const coarse = new Map<string, number>();
@@ -968,7 +1080,7 @@ export class World {
         let y = coarse.get(key);
         if (y === undefined) {
           const x = (ix + a) * FAR_STEP, z = (iz + b) * FAR_STEP;
-          const [d, roadY] = this.dist.query(x, z);
+          const [d, roadY] = dist.query(x, z);
           y = this.land.ground(x, z, d, roadY, FAR_STEP).y;
           coarse.set(key, y);
         }
@@ -985,13 +1097,17 @@ export class World {
       const bx = x + (x === 0 ? -16 : x === TILE ? 16 : 0);
       const bz = z + (z === 0 ? -16 : z === TILE ? 16 : 0);
       pos[bottom * 3] = bx;
-      pos[bottom * 3 + 1] = Math.min(this.footing.groundY(x0 + bx, z0 + bz).y, coarseY(x0 + bx, z0 + bz)) - 0.08;
+      // Collar points lie on the footing lattice, so no interpolation or new road lookup is needed.
+      dist.query(x0 + bx, z0 + bz, q);
+      const groundY = this.land.ground(x0 + bx, z0 + bz, q[0], q[1]).y;
+      pos[bottom * 3 + 1] = Math.min(groundY, coarseY(x0 + bx, z0 + bz)) - 0.08;
       pos[bottom * 3 + 2] = bz;
       nor.set(nor.subarray(top * 3, top * 3 + 3), bottom * 3);
       colors.set(cols.subarray(top * 3, top * 3 + 3), bottom * 3);
       verge[bottom] = verge[top];
       const next = (i + 1) % border.length;
       indices.push(top, N * N + next, bottom, top, border[next], N * N + next);
+      if (i % 8 === 7) yield;
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
@@ -1003,7 +1119,6 @@ export class World {
     const mesh = new THREE.Mesh(geo, this.terrainMat);
     mesh.position.set(x0, 0, z0);
     mesh.receiveShadow = true;
-    this.group.add(mesh);
 
     // Closer spacing inside groves, with open ground between them.
     const plants: Tile["plants"] = { pine: [], broad: [], bush: [], rock: [], grass: [], flower: [] };
@@ -1014,7 +1129,7 @@ export class World {
         const rand = mulberry32(hash2(ix * cells + i, iz * cells + j, this.land.seed));
         const x = x0 + (i + rand()) * (TILE / cells);
         const z = z0 + (j + rand()) * (TILE / cells);
-        this.dist.query(x, z, q);
+        dist.query(x, z, q);
         if (q[0] < HIGHWAY_HALF + 6) continue;
         const g = this.land.ground(x, z, q[0], q[1]);
         const roll = rand();
@@ -1029,12 +1144,13 @@ export class World {
         if (!kind || g.y < WATER_Y + 1 || ((kind === "pine" || kind === "broad") && g.y > 270)) continue;
         if (kind === "rock" && mulberry32(hash2(Math.floor(x / 90), Math.floor(z / 90), this.land.seed + 53))() > 0.35) continue;
         const scale = kind === "rock" ? 0.5 + rand() * 1.8 : 0.8 + rand() * rand() * 1.65;
-        if (q[0] < roadsideClearance(this.dist.halfWidth, PLANT_RADIUS[kind] * scale)) continue;
+        if (q[0] < roadsideClearance(dist.halfWidth, PLANT_RADIUS[kind] * scale)) continue;
         const tint = 0.82 + rand() * 0.36;
         const autumn = kind === "broad" ? g.dry : 0;
         // broadleaves turn gold in dry country
         plants[kind].push(x, g.y - 0.15, z, rand() * Math.PI * 2, scale, tint * (1 + autumn * 0.3), tint * (1 - autumn * 0.08), tint * (1 - autumn * 0.5));
       }
+      yield;
     }
     // grass: a tuft every couple of metres where the ground is green, its height from the
     // tile's own lattice (the same triangles as the mesh), its colour from the ground's
@@ -1061,16 +1177,29 @@ export class World {
         if (green < 0.15 || keep > Math.min(0.75, green * 1.6) || y < WATER_Y + 0.8) continue;
         const x = x0 + lx;
         const z = z0 + lz;
-        this.dist.query(x, z, q);
+        dist.query(x, z, q);
         if (q[0] < HIGHWAY_HALF + 2) continue;
         const toSrgb = (c: number) => Math.pow(c, 1 / 2.2);
         const sc = 0.6 + rand() * 0.8;
-        if (q[0] < roadsideClearance(this.dist.halfWidth, PLANT_RADIUS.grass * sc + 0.6)) continue;
+        if (q[0] < roadsideClearance(dist.halfWidth, PLANT_RADIUS.grass * sc + 0.6)) continue;
         plants.grass.push(x, y - 0.02, z, rand() * Math.PI * 2, sc, toSrgb(r) * 1.15, toSrgb(g) * 1.2, toSrgb(b) * 1.05);
         if (keep < 0.035) plants.flower.push(x + 0.2, y, z, rand() * Math.PI * 2, 0.7 + rand() * 0.6, 1, 0.95, 0.82 + rand() * 0.18);
       }
+      yield;
     }
-    this.tiles.set(key, { ix, iz, mesh, plants });
+    const ready = {} as NonNullable<Tile["ready"]>;
+    for (const kind of KINDS) {
+      ready[kind] = yield* readyPlants(plants[kind], this.land.seed + KINDS.indexOf(kind));
+      yield;
+    }
+    const previous = this.tiles.get(key);
+    if (previous) {
+      this.group.remove(previous.mesh);
+      previous.mesh.geometry.dispose();
+    }
+    this.staleTiles.delete(key);
+    this.group.add(mesh);
+    this.tiles.set(key, { ix, iz, mesh, plants, ready });
     if (!saved) {
       this.fresh.push({
         key,
@@ -1091,58 +1220,71 @@ export class World {
    */
   private fillPlants() {
     this.plantsDirty = false;
+    const refreshDistant = this.distantDirty;
+    this.distantDirty = false;
+    const [start, end] = sceneryLod(this.groundQuality.value > 0.5);
     for (const kind of KINDS) {
       const targets = [this.plants[kind], this.distantPlants[kind]].filter((m): m is THREE.InstancedMesh => !!m);
       for (const mesh of targets) {
         const distant = mesh === this.distantPlants[kind];
-        const cap = mesh.instanceMatrix.count;
+        if (distant && !refreshDistant) continue;
+        const meadow = kind === "grass" || kind === "flower";
         const mats = mesh.instanceMatrix.array as Float32Array;
         const cols = mesh.instanceColor!.array as Float32Array;
+        const bands: { src: PlantBand; distance: number; count: number }[] = [];
         let n = 0;
         for (const tile of this.tiles.values()) {
-          const { ix, iz } = tile;
-          const ring = Math.hypot(ix - this.camTile.x, iz - this.camTile.z);
-          if (ring > (kind === "grass" || kind === "flower" ? this.range.grass : this.distantPlants[kind] ? this.range.ring + 0.5 : this.range.trees + 0.5)) continue;
-          tile.ready ??= readyPlants(tile.plants);
-          const src = tile.ready[kind];
-          const count = src.cols.length / 3;
-          const meadow = kind === "grass" || kind === "flower";
-          const stride = (distant ? Math.max(1, ring * 0.65) : 1) / this.range.density;
-          for (let f = 0; f < count && n < cap; f += stride) {
-            const i = Math.floor(f);
-            const x = src.mats[i * 16 + 12] - this.plantCentre.x;
-            const z = src.mats[i * 16 + 14] - this.plantCentre.y;
-            const d2 = x * x + z * z;
-            if (meadow && d2 > 70 * 70) continue;
-            const [start, end] = sceneryLod(this.groundQuality.value > 0.5);
-            if (this.distantPlants[kind] && (distant ? d2 < (start - SCENERY_PADDING) ** 2 : d2 > (end + SCENERY_PADDING) ** 2)) continue;
-            mats.set(src.mats.subarray(i * 16, i * 16 + 16), n * 16);
-            cols.set(src.cols.subarray(i * 3, i * 3 + 3), n * 3);
-            n++;
+          const ring = Math.hypot(tile.ix - this.camTile.x, tile.iz - this.camTile.z);
+          if (ring > (meadow ? this.range.grass : this.range.ring + 0.5)) continue;
+          for (const src of tile.ready![kind]) {
+            const distance = Math.hypot(src.x - this.plantCentre.x, src.z - this.plantCentre.y);
+            if (meadow && distance > 60 + SCENERY_LOOKAHEAD + SCENERY_CELL / Math.SQRT2) continue;
+            const band = sceneryBand(distance, start, end);
+            if (!meadow && !distant && !band.near) continue;
+            const density = this.range.density / (distant ? Math.max(1, ring * 0.65) : 1);
+            const count = Math.floor(src.cols.length / 3 * density + src.fraction);
+            if (!count) continue;
+            bands.push({ src, distance, count });
           }
         }
+        if (mesh.castShadow) bands.sort((a, b) => a.distance - b.distance);
+        let shadowCount = 0;
+        for (const { src, distance, count } of bands) {
+          const take = Math.min(mesh.instanceMatrix.count - n, count);
+          if (!take) break;
+          mats.set(src.mats.subarray(0, take * 16), n * 16);
+          cols.set(src.cols.subarray(0, take * 3), n * 3);
+          n += take;
+          if (distance <= 40 + SCENERY_CELL / Math.SQRT2 + SCENERY_LOOKAHEAD) shadowCount = n;
+        }
+        mesh.userData.shadowCount = shadowCount;
         mesh.count = n;
-        mesh.computeBoundingSphere();
-        if (mesh.boundingSphere) mesh.boundingSphere.radius += 2;
-        // upload only what's drawn
+        // Conservative bounds avoid walking every instance after a refill.
+        mesh.boundingSphere ??= new THREE.Sphere();
+        mesh.boundingSphere.center.set(this.plantCentre.x, 100, this.plantCentre.y);
+        mesh.boundingSphere.radius = distant ? (this.range.ring + 2) * TILE + 300 : 400;
         mesh.instanceMatrix.clearUpdateRanges();
-        mesh.instanceMatrix.addUpdateRange(0, n * 16);
-        mesh.instanceMatrix.needsUpdate = true;
+        if (n) mesh.instanceMatrix.addUpdateRange(0, n * 16);
+        mesh.instanceMatrix.needsUpdate = n > 0;
         mesh.instanceColor!.clearUpdateRanges();
-        mesh.instanceColor!.addUpdateRange(0, n * 3);
-        mesh.instanceColor!.needsUpdate = true;
+        if (n) mesh.instanceColor!.addUpdateRange(0, n * 3);
+        mesh.instanceColor!.needsUpdate = n > 0;
       }
     }
   }
 
   private buildFar(tx: number, tz: number) {
+    for (const _ of this.buildFarSteps(tx, tz)) void _;
+  }
+
+  private *buildFarSteps(tx: number, tz: number): Generator<void> {
     const FAR_HALF = this.range.far;
     const F = FAR_HALF * 2 + 1;
     const cx = Math.round(((tx + 0.5) * TILE) / FAR_STEP);
     const cz = Math.round(((tz + 0.5) * TILE) / FAR_STEP);
     const geo = this.far.geometry;
-    const pos = geo.getAttribute("position") as THREE.BufferAttribute;
-    const col = geo.getAttribute("color") as THREE.BufferAttribute;
+    const pos = new THREE.BufferAttribute(new Float32Array(F * F * 3), 3);
+    const col = new THREE.BufferAttribute(new Float32Array(F * F * 3), 3);
     // Duck only under tiles that have actually arrived, including on the circular rim.
     const covered = (x: number, z: number) => this.tiles.has(`${Math.floor(x / TILE)},${Math.floor(z / TILE)}`);
     let prepared = false;
@@ -1179,15 +1321,41 @@ export class World {
         const k = j * F + i;
         pos.setXYZ(k, x - ox, inside ? y - 14 : y - 0.6, z - oz);
         col.setXYZ(k, d[slot * 4 + 1], d[slot * 4 + 2], d[slot * 4 + 3]);
+        if (i % 8 === 7) yield;
       }
+      yield;
     }
+    const normals = new Float32Array(F * F * 3);
+    for (let j = 0; j < F; j++) {
+      const back = Math.max(0, j - 1), front = Math.min(F - 1, j + 1);
+      for (let i = 0; i < F; i++) {
+        const left = Math.max(0, i - 1), right = Math.min(F - 1, i + 1);
+        const nx = (pos.getY(j * F + left) - pos.getY(j * F + right)) / ((right - left) * FAR_STEP);
+        const nz = (pos.getY(back * F + i) - pos.getY(front * F + i)) / ((front - back) * FAR_STEP);
+        const length = Math.hypot(nx, 1, nz);
+        const k = (j * F + i) * 3;
+        normals[k] = nx / length;
+        normals[k + 1] = 1 / length;
+        normals[k + 2] = nz / length;
+      }
+      yield;
+    }
+    if (geo !== this.far.geometry) return;
+    const oldPos = geo.getAttribute("position") as THREE.BufferAttribute;
+    const oldCol = geo.getAttribute("color") as THREE.BufferAttribute;
+    oldPos.copyArray(pos.array);
+    oldCol.copyArray(col.array);
+    oldPos.needsUpdate = true;
+    oldCol.needsUpdate = true;
+    const normal = geo.getAttribute("normal") as THREE.BufferAttribute | undefined;
+    if (normal) {
+      normal.copyArray(normals);
+      normal.needsUpdate = true;
+    } else geo.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
     this.far.position.set(ox, 0, oz);
-    pos.needsUpdate = true;
-    col.needsUpdate = true;
-    geo.computeVertexNormals();
   }
 
-  private updateRoad(carS: number) {
+  private updateRoad(carS: number, warming = false) {
     // (never behind the closed line: the road there is gone)
     const first = Math.max(0, Math.floor((carS - 300) / (CHUNK * STEP)), Math.floor((this.progress?.boundary ?? 0) / (CHUNK * STEP)));
     const last = Math.floor((carS + 1500) / (CHUNK * STEP));
@@ -1200,20 +1368,44 @@ export class World {
           else if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments) o.geometry.dispose();
         });
         this.chunks.delete(c);
+      } else {
+        const distant = Math.abs(c * CHUNK * STEP - carS) > (this.range.ring > 3 ? 1000 : 400);
+        if (g.userData.distant !== distant) {
+          g.userData.distant = distant;
+          for (const child of g.children) {
+            if (child instanceof THREE.InstancedMesh || child instanceof THREE.LineSegments) child.visible = !distant;
+          }
+        }
       }
     }
-    for (let c = first; c <= last; c++) if (!this.chunks.has(c)) this.chunks.set(c, this.buildChunk(c));
+    if (this.chunkWork && (this.chunkWork.index < first || this.chunkWork.index > last)) this.chunkWork = null;
+    for (let c = first; c <= last; c++) if (!this.chunks.has(c)) {
+      if (warming) this.buildChunk(c);
+      else {
+        this.chunkWork ??= { index: c, work: this.buildChunkSteps(c) };
+        if (runSlice(this.chunkWork.work, 0.8)) this.chunkWork = null;
+        break;
+      }
+    }
   }
 
   private buildChunk(c: number): THREE.Group {
+    const work = this.buildChunkSteps(c);
+    let result = work.next();
+    while (!result.done) result = work.next();
+    return result.value;
+  }
+
+  private *buildChunkSteps(c: number): Generator<void, THREE.Group> {
+    const dist = new RoadDistance(this.land.road);
     const road = this.land.road;
     const i0 = c * CHUNK;
     const origin = road.at(i0 * STEP);
     const ox = origin.x;
     const oy = origin.y;
     const oz = origin.z;
-    this.dist.prepare(ox - 30, oz - 30, ox + 130, oz + 130, WILD_M);
-    const clear = (x: number, z: number, radius: number) => this.dist.query(x, z)[0] >= roadsideClearance(this.dist.halfWidth, radius);
+    dist.prepare(ox - 30, oz - 30, ox + 130, oz + 130, WILD_M);
+    const clear = (x: number, z: number, radius: number) => dist.query(x, z)[0] >= roadsideClearance(dist.halfWidth, radius);
     const cols = SECTION.length;
     const pos: number[] = [];
     const uv: number[] = [];
@@ -1240,6 +1432,7 @@ export class World {
     geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
     geo.setIndex(idx);
     geo.computeVertexNormals();
+    yield;
     const group = new THREE.Group();
     group.position.set(ox, oy, oz);
     // a solid centre line through the bends, dashed on the straights
@@ -1266,6 +1459,7 @@ export class World {
           else surface.push(...a, ...e, ...b, ...b, ...e, ...f);
         }
         previous = ring;
+        yield;
       }
     }
     const eg = new THREE.BufferGeometry();
@@ -1277,16 +1471,18 @@ export class World {
       const key = `${x},${z}`;
       let sample = colors.get(key);
       if (!sample) {
-        const [d, y] = this.dist.query(x, z);
-        sample = { color: this.land.ground(x, z, d, y).color.map(lin), verge: d - this.dist.halfWidth };
+        const [d, y] = dist.query(x, z);
+        sample = { color: this.land.ground(x, z, d, y).color.map(lin), verge: d - dist.halfWidth };
         colors.set(key, sample);
       }
       earthColors.push(...sample.color);
       earthVerge.push(sample.verge);
+      if (i % 96 === 0) yield;
     }
     eg.setAttribute("color", new THREE.Float32BufferAttribute(earthColors, 3));
     eg.setAttribute("verge", new THREE.Float32BufferAttribute(earthVerge, 1));
     eg.computeVertexNormals();
+    yield;
     const bank = new THREE.Mesh(eg, this.terrainMat);
     bank.name = "road earthwork";
     bank.receiveShadow = true;
@@ -1346,6 +1542,7 @@ export class World {
     for (const side of [-1, 1] as const) {
       let prev: number[][] | null = null;
       for (let i = 0; i <= CHUNK; i++) {
+        yield;
         const s = (i0 + i) * STEP;
         const kind = rails.kind(s, side);
         const on = kind !== "none";
@@ -1503,10 +1700,14 @@ export class World {
     posts.count = refl.count = n;
     group.add(posts, refl);
     this.group.add(group);
+    this.chunks.set(c, group);
     return group;
   }
 
   dispose(): void {
+    this.tileWork = null;
+    this.farWork = null;
+    this.chunkWork = null;
     this.group.traverse((o) => {
       if (o instanceof THREE.InstancedMesh) o.dispose();
       if (o instanceof THREE.Mesh) o.geometry.dispose();
@@ -1521,7 +1722,10 @@ export class World {
       m.dispose();
     }
     this.roadMat.map?.dispose();
-    for (const kind of KINDS) (this.plants[kind].material as THREE.Material).dispose();
+    for (const kind of KINDS) {
+      (this.plants[kind].material as THREE.Material).dispose();
+      this.plants[kind].customDepthMaterial?.dispose();
+    }
     for (const mesh of Object.values(this.distantPlants)) {
       const mat = mesh.material as THREE.MeshStandardMaterial;
       mat.map?.dispose();

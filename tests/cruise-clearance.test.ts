@@ -177,7 +177,7 @@ describe("road clearance", () => {
     world.dispose();
   });
 
-  it("discards older tile layouts and queued placements when new road approaches", () => {
+  it("invalidates older layouts and queued placements while retaining ground until replacement", () => {
     const land = new Landscape(21);
     land.road.ensure(2000);
     const world = worldFor(land);
@@ -190,9 +190,13 @@ describe("road clearance", () => {
     built.buildTile(ix, iz);
     expect(world.takeFresh()[0].data.hs[0]).toBeLessThan(10000);
     built.buildTile(ix, iz);
+    const previous = built.tiles.get(key);
     built.roadGrew(0);
     expect(world.takeFresh()).toEqual([]);
-    expect(built.tiles.has(key)).toBe(false);
+    expect(built.tiles.get(key)).toBe(previous);
+    built.buildTile(ix, iz);
+    expect(built.tiles.get(key)).not.toBe(previous);
+    expect(world.takeFresh()).toHaveLength(1);
     world.dispose();
   });
 });

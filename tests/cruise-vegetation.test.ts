@@ -2,6 +2,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { InstancedMesh, Matrix4, MeshStandardMaterial, Texture, TextureLoader, Vector3 } from "three";
 import { RANGES, World } from "../components/cruise/world";
 import { Landscape } from "../lib/cruise/terrain";
+import { SCENERY_CELL, SCENERY_LOOKAHEAD } from "../lib/cruise/streaming";
+import { sceneryLod } from "../components/cruise/impostors";
 
 describe("Cruise vegetation", () => {
   let world: World;
@@ -53,9 +55,9 @@ describe("Cruise vegetation", () => {
       for (let i = 0; i < m.count; i++) {
         m.getMatrixAt(i, matrix);
         const distance = Math.hypot(matrix.elements[12] - x, matrix.elements[14] - z);
-        if (name === "grass" || name === "flower") expect(distance).toBeLessThan(70.01);
-        else if (name.endsWith(" distant")) expect(distance).toBeGreaterThan(70.99);
-        else expect(distance).toBeLessThan(107.01);
+        const padding = SCENERY_LOOKAHEAD + SCENERY_CELL * Math.SQRT2;
+        if (name === "grass" || name === "flower") expect(distance).toBeLessThan(60 + padding);
+        else if (!name.endsWith(" distant")) expect(distance).toBeLessThan(sceneryLod(true)[1] + padding);
       }
     }
     expect(mesh("grass").count).toBeLessThan(5000);
@@ -76,6 +78,27 @@ describe("Cruise vegetation", () => {
     }
   });
 
+  it("draws only the nearby tree prefix into shadows and restores the visible count", () => {
+    const matrix = new Matrix4();
+    for (const name of ["pine", "broad"]) {
+      const m = mesh(name);
+      const count = m.count;
+      const shadowCount = m.userData.shadowCount;
+      expect(m.customDepthMaterial).toBeTruthy();
+      expect(shadowCount).toBeLessThanOrEqual(count);
+      for (let i = 0; i < count; i++) {
+        m.getMatrixAt(i, matrix);
+        const distance = Math.hypot(matrix.elements[12] - x, matrix.elements[14] - z);
+        if (distance <= 40 + SCENERY_LOOKAHEAD) expect(i).toBeLessThan(shadowCount);
+        if (i < shadowCount) expect(distance).toBeLessThan(40 + SCENERY_LOOKAHEAD + SCENERY_CELL * Math.SQRT2);
+      }
+      (m.onBeforeShadow as () => void)();
+      expect(m.count).toBe(shadowCount);
+      (m.onAfterShadow as () => void)();
+      expect(m.count).toBe(count);
+    }
+  });
+
   it("reduces forest and meadow work for a touch device even at the largest range", () => {
     const desktopTrees = mesh("pine distant").count + mesh("broad distant").count;
     const desktopGrass = mesh("grass").count;
@@ -89,7 +112,7 @@ describe("Cruise vegetation", () => {
       const m = mesh(name);
       for (let i = 0; i < m.count; i++) {
         m.getMatrixAt(i, matrix);
-        expect(Math.hypot(matrix.elements[12] - x, matrix.elements[14] - z)).toBeLessThan(87.01);
+        expect(Math.hypot(matrix.elements[12] - x, matrix.elements[14] - z)).toBeLessThan(sceneryLod(false)[1] + SCENERY_LOOKAHEAD + SCENERY_CELL * Math.SQRT2);
       }
     }
   });

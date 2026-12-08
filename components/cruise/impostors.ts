@@ -4,15 +4,20 @@ export const IMPOSTOR_SIZE = {
   pine: [4.5, 7, 0], broad: [7.2, 7, 0], bush: [4, 2, -0.5], rock: [3.6, 2, -0.7],
 } satisfies Record<string, [number, number, number]>;
 
-export const SCENERY_PADDING = 12;
-
 export const sceneryLod = (detailed: boolean): [number, number] => detailed ? [83, 95] : [63, 75];
 
+export function sceneryTexture(url: string): THREE.Texture {
+  let done!: () => void;
+  const ready = new Promise<void>((resolve) => { done = resolve; });
+  const texture = new THREE.TextureLoader().load(url, done, undefined, done);
+  texture.userData.ready = ready;
+  return texture;
+}
+
 export function impostorMaterial(kind: keyof typeof IMPOSTOR_SIZE): THREE.MeshStandardMaterial {
-  const loader = new THREE.TextureLoader();
-  const map = loader.load(`/textures/cruise/${kind}-atlas.webp`);
+  const map = sceneryTexture(`/textures/cruise/${kind}-atlas.webp`);
   map.colorSpace = THREE.SRGBColorSpace;
-  const normalMap = loader.load(`/textures/cruise/${kind}-normal.webp`);
+  const normalMap = sceneryTexture(`/textures/cruise/${kind}-normal.webp`);
   return new THREE.MeshStandardMaterial({ map, normalMap, alphaTest: 0.45, roughness: 1, side: THREE.DoubleSide });
 }
 
@@ -34,8 +39,14 @@ export function sceneryTransition(mat: THREE.MeshStandardMaterial, quality: { va
         float frame = mod(floor(angle * 1.273239545 + 0.5) + 8.0, 8.0);
         vMapUv = vec2((uv.x + frame) / 8.0, uv.y);
         vNormalMapUv = vMapUv;` : ""}`);
+    shader.vertexShader = shader.vertexShader.replace("#include <project_vertex>", `#include <project_vertex>
+      float sceneryEnd = mix(75.0, 95.0, step(0.5, uSceneryQuality));
+      if (${card ? "vSceneryDistance < sceneryEnd - 12.0" : "vSceneryDistance > sceneryEnd"}) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);`)
+      .replace("uniform vec2 uSceneryCentre;", "uniform vec2 uSceneryCentre; uniform float uSceneryQuality;");
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", "#include <common>\nuniform float uSceneryQuality; varying float vSceneryDistance;")
+      .replace("#include <color_fragment>", `#include <color_fragment>
+        ${card ? "diffuseColor.rgb *= mix(0.72, 1.0, smoothstep(0.0, 0.3, vMapUv.y));" : ""}`)
       .replace("#include <alphatest_fragment>", `#include <alphatest_fragment>
         float end = mix(75.0, 95.0, step(0.5, uSceneryQuality));
         float fade = smoothstep(end - 12.0, end, vSceneryDistance);
