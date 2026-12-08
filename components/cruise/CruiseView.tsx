@@ -31,13 +31,12 @@ import { FrameGate } from "../../lib/cruise/frameGate";
 import { forgetRoad, loadTiles, saveTiles } from "../../lib/cruise/tileCache";
 import { hasAuthoredModel, loadCarModel } from "./carGltf";
 import { loadView, type LoadView } from "./loadProgress";
-import { CAMERA_MODES, CruiseScene, type CameraMode, type Place, type Weather } from "./scene";
+import { CAMERA_MODES, CruiseScene, type Place, type Weather } from "./scene";
 import { SettingsPanel } from "./SettingsPanel";
 import { drawMinimap } from "./minimap";
 import { Odometer, loadOdometer, saveOdometer } from "./Odometer";
 import { DEFAULTS, graphicsOf, type Settings } from "./settings";
 import { NO_STEER, steerHold, type SteerHeld } from "./touchSteer";
-import { DriveMore } from "../DriveMore";
 import { useGestureResume } from "../useGestureResume";
 import { blockTouchMenu } from "../press";
 import { RANGES, World, type TileData } from "./world";
@@ -61,14 +60,6 @@ const WEATHERS: { id: Weather; label: string }[] = [
   { id: "haze", label: "Haze" },
   { id: "fog", label: "Fog" },
   { id: "rain", label: "Rain" },
-];
-const CAMERA_LABEL: Record<CameraMode, string> = { chase: "Chase", far: "Far", hood: "Bonnet", drone: "Drone", cinematic: "Film" };
-const MOMENTS = [
-  { label: "Sunrise", hour: 6.5 },
-  { label: "Day", hour: 12.5 },
-  { label: "Golden", hour: 18.95 },
-  { label: "Dusk", hour: 19.75 },
-  { label: "Night", hour: 23 },
 ];
 /** Game hours per real second when the day is going by (a day in 24 minutes). */
 const HOURS_PER_S = 1 / 60;
@@ -206,9 +197,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   const [overlayOn, setOverlayOn] = useState(true);
   const [failed, setFailed] = useState(false);
   const [pending, setPending] = useState(false);
-  const [panel, setPanel] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [instrumentsOpen, setInstrumentsOpen] = useState(false);
   const [renderScale, setRenderScale] = useState(1);
   const [idle, setIdle] = useState(false);
   const [hidden, setHidden] = useState(false);
@@ -295,12 +284,8 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       else if (e.code === "KeyH") setHidden((h) => !h);
       else if (e.code === "KeyO") {
         setSettingsOpen((o) => !o);
-        setPanel(false);
-        setInstrumentsOpen(false);
       } else if (e.code === "Escape") {
         setSettingsOpen(false);
-        setPanel(false);
-        setInstrumentsOpen(false);
       } else if (e.code === "KeyM") toggleMute();
       else if (e.code === "KeyF") toggleFullscreen();
       else if (e.code === "BracketLeft") router.push(`/cruise/${prev.id}`);
@@ -309,6 +294,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   });
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement).closest("dialog")) return;
       if (e.target instanceof HTMLInputElement && e.target.type !== "range") return;
       if ([...STEER_LEFT, ...STEER_RIGHT].includes(e.code)) {
         steerKeys.current.add(e.code);
@@ -666,7 +652,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     "grid h-9 w-9 shrink-0 place-items-center rounded-full border border-white/10 bg-white/5 text-zinc-300 transition hover:border-white/25 hover:text-white active:scale-90";
 
   return (
-    <main ref={mainRef} className="drive cruise" onContextMenu={blockTouchMenu} data-idle={idle && !panel && !settingsOpen && !instrumentsOpen ? "1" : undefined} data-hidden={hidden ? "1" : undefined} style={{ "--accent": accent } as React.CSSProperties}>
+    <main ref={mainRef} className="drive cruise" onContextMenu={blockTouchMenu} data-idle={idle && !settingsOpen ? "1" : undefined} data-hidden={hidden ? "1" : undefined} style={{ "--accent": accent } as React.CSSProperties}>
       <canvas ref={canvasRef} className="cruise-canvas" aria-label={`Driving the ${vehicle.name} down an endless road`} />
       <div className="cruise-vignette" aria-hidden />
 
@@ -704,134 +690,80 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         </div>
         <div className="flex items-center gap-1.5 sm:gap-2">
           <IgnitionButton store={sim.store} onPress={press} pending={pending} subscribe={subscribe} compact />
-          <DriveMore>
-          <button type="button" className={iconBtn} onClick={() => sceneRef.current?.resetToRoad()} aria-label="Back to the road (B)" title="Back to the road (B)">
-            <RoadIcon />
-            <span className="drive-more-label">Back to the road</span>
-          </button>
-          <button
-            type="button"
-            className={iconBtn}
-            onClick={() => {
-              setPanel((p) => !p);
-              setSettingsOpen(false);
-              setInstrumentsOpen(false);
-            }}
-            aria-expanded={panel}
-            aria-label="Time, weather and camera"
-            title="Time, weather and camera"
-          >
-            <SunIcon />
-            <span className="drive-more-label">Time, weather and camera</span>
-          </button>
-          <button
-            type="button"
-            className={`${iconBtn} cruise-settings-btn`}
-            onClick={() => {
-              setSettingsOpen((o) => !o);
-              setPanel(false);
-              setInstrumentsOpen(false);
-            }}
-            aria-expanded={settingsOpen}
-            aria-label="Settings (O)"
-            title="Settings: car, display, graphics, sound (O)"
-          >
-            <GearIcon />
-            <span className="cruise-btn-label">Settings</span>
-          </button>
-          <button type="button" className={iconBtn} aria-expanded={instrumentsOpen} onClick={() => {
-            setInstrumentsOpen((o) => !o);
-            setSettingsOpen(false);
-            setPanel(false);
-          }}>
-            <svg viewBox="0 0 20 20" className="h-4 w-4" aria-hidden>
-              <path d="M3 14a8 8 0 1114 0M10 10l4-4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-            </svg>
-            <span className="drive-more-label">Instruments and controls</span>
-          </button>
-          <button type="button" className={iconBtn} onClick={toggleMute} aria-pressed={muted} aria-label={muted ? "Unmute (M)" : "Mute (M)"} title={muted ? "Unmute (M)" : "Mute (M)"}>
-            <SpeakerIcon muted={muted} />
-            <span className="drive-more-label">{muted ? "Unmute" : "Mute"}</span>
-          </button>
-          <button type="button" className={`drive-fs ${iconBtn}`} onClick={toggleFullscreen} aria-label="Fullscreen (F)" title="Fullscreen (F)">
-            <FullscreenIcon />
-            <span className="drive-more-label">Fullscreen</span>
-          </button>
-          </DriveMore>
+
         </div>
       </header>
+          <button type="button" className={`${iconBtn} cruise-menu-button`} onClick={() => setSettingsOpen(true)} aria-haspopup="dialog" aria-expanded={settingsOpen} aria-label="Menu" title="Menu (O)">
+            <svg viewBox="0 0 20 20" className="h-5 w-5" aria-hidden><path d="M3.5 6h13M3.5 10h13M3.5 14h13" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" /></svg>
+          </button>
 
-      {settingsOpen && <SettingsPanel settings={settings} update={update} fps={fps} renderScale={renderScale} accent={accent} car={{ name: vehicle.name, aids: rig.carAids }} onClose={() => setSettingsOpen(false)} />}
+      {settingsOpen && <SettingsPanel settings={settings} update={update} fps={fps} renderScale={renderScale} accent={accent} car={{ name: vehicle.name, aids: rig.carAids }} onClose={() => setSettingsOpen(false)}
+        hour={hourShown} road={seed} muted={muted} onMute={toggleMute} onFullscreen={toggleFullscreen}
+        onReset={() => { sceneRef.current?.resetToRoad(); setSettingsOpen(false); }}
+        onNewRoad={() => {
+          setSettingsOpen(false);
+          setLoading(true);
+          setOverlayOn(true);
+          setLoad(loadView({ road: 0, model: 0, sound: 0 }));
+          void forgetRoad(seed);
+          saveWorld(null);
+          setSeed(1 + Math.floor(Math.random() * 9999));
+        }}
+        carPicker={<CruiseCarPicker vehicles={garage} current={vehicle.id} onPick={(id) => router.push(`/cruise/${id}`)} />}
+        instruments={<>
+          <div className="track-lights">
+            <ShiftLights state={sim.state} redlineRpm={vehicle.engine.redlineRpm} />
+          </div>
+          <div className="track-dials">
+            <div className="track-gauge">
+              <Tachometer state={sim.state} redlineRpm={vehicle.engine.redlineRpm} limiterRpm={vehicle.engine.limiterRpm} accent={accent} subscribe={subscribe} />
+            </div>
+            <div className="track-gauge track-boost">
+              <BoostGauge state={sim.state} redlineRpm={vehicle.engine.redlineRpm} turbo={Boolean(vehicle.turbo)} accent={accent} />
+            </div>
+            <div className="track-gauge">
+              <Speedometer state={sim.state} accent={accent} maxKmh={maxKmh} />
+            </div>
+          </div>
+          <Odometer km={odo} tripKm={trip.m / 1000} />
+          <p className="cruise-trip" title="This trip: distance, time on the move and average speed">
+            <span>{(trip.m / 1000).toFixed(1)} km</span>
+            <span>{duration(trip.s)}</span>
+            <span>avg {trip.s > 5 ? Math.round((trip.m / trip.s) * 3.6) : 0} km/h</span>
+            <span>{settings.gears === "auto" ? "Auto" : "Manual"}</span>
+          </p>
+          <details className="menu-more"><summary>Key help</summary>
+          <dl className="cruise-control-help">
+            {[
+              ["W / S", "Gas / brake"],
+              ["A / D", "Steer"],
+              ["B", "Back to road"],
+              ["E / Q", "Shift, and Q from N for reverse"],
+              ["C", "Camera"],
+              ["T", "Autopilot"],
+              ["H", "Hide HUD"],
+              ["G", "Automatic / manual gears"],
+              ["I", "Ignition"],
+              ["N", "Neutral"],
+              ["V", "Choose car"],
+              ["O / Esc", "Open / close menu"],
+              ["M", "Mute"],
+              ["F", "Fullscreen"],
+              ["[ / ]", "Previous / next car"],
+            ].map(([k, what]) => (
+              <div key={k}>
+                <kbd className="keycap">{k}</kbd>
+                <span>{what}</span>
+              </div>
+            ))}
+          </dl>
+          </details>
+        </>}
+      />}
       {settings.showFps && (
         <p className="cruise-fps" aria-hidden>
           {fps.now} fps
         </p>
-      )}
-
-      {panel && (
-        <section className="cruise-panel" aria-label="Time, weather and camera">
-          <div className="cruise-row">
-            <span className="cruise-label">Time, weather and camera</span>
-            <button type="button" className="cruise-close" aria-label="Close world settings" onClick={() => setPanel(false)}>×</button>
-          </div>
-          <div className="cruise-row">
-            <span className="cruise-label">Time</span>
-            <b className="cruise-clock">{clock(hourShown)}</b>
-            <button type="button" className="track-toggle" aria-pressed={settings.cycle} onClick={() => update({ cycle: !settings.cycle, hour: hourRef.current })}>
-              Let time pass
-            </button>
-          </div>
-          <div className="cruise-chips">
-            {MOMENTS.map((m) => (
-              <button key={m.label} type="button" className="chip" onClick={() => update({ hour: m.hour })}>
-                {m.label}
-              </button>
-            ))}
-          </div>
-          <div className="cruise-row">
-            <span className="cruise-label">Weather</span>
-          </div>
-          <div className="segmented" role="group" aria-label="Weather">
-            {WEATHERS.map((w) => (
-              <button key={w.id} type="button" aria-pressed={settings.weather === w.id} onClick={() => update({ weather: w.id })}>
-                {w.label}
-              </button>
-            ))}
-          </div>
-          <div className="cruise-row">
-            <span className="cruise-label">Camera</span>
-            <span className="cruise-hint">C</span>
-          </div>
-          <div className="segmented" role="group" aria-label="Camera">
-            {CAMERA_MODES.map((c) => (
-              <button key={c} type="button" aria-pressed={settings.camera === c} onClick={() => update({ camera: c })}>
-                {CAMERA_LABEL[c]}
-              </button>
-            ))}
-          </div>
-          <div className="cruise-row cruise-toggles">
-            <button type="button" className="track-toggle" aria-pressed={settings.autopilot} onClick={() => update({ autopilot: !settings.autopilot })}>
-              Autopilot (T)
-            </button>
-          </div>
-          <div className="cruise-row">
-            <span className="cruise-label">Road #{seed}</span>
-            <button
-              type="button"
-              className="chip"
-              onClick={() => {
-                setLoading(true);
-                setOverlayOn(true);
-                setLoad(loadView({ road: 0, model: 0, sound: 0 }));
-                void forgetRoad(seed);
-                saveWorld(null);
-                setSeed(1 + Math.floor(Math.random() * 9999));
-              }}
-            >
-              New road
-            </button>
-          </div>
-        </section>
       )}
 
       {ignition === "off" && !loading && !failed && (
@@ -881,52 +813,6 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
           </span>
         </p>
       </div>
-      {instrumentsOpen && (
-        <section className="cruise-panel cruise-telemetry" aria-label="Instruments and controls">
-          <div className="cruise-row">
-            <span className="cruise-label">Instruments and controls</span>
-            <button type="button" className="cruise-close" aria-label="Close instruments" onClick={() => setInstrumentsOpen(false)}>×</button>
-          </div>
-          <div className="track-lights">
-            <ShiftLights state={sim.state} redlineRpm={vehicle.engine.redlineRpm} />
-          </div>
-          <div className="track-dials">
-            <div className="track-gauge">
-              <Tachometer state={sim.state} redlineRpm={vehicle.engine.redlineRpm} limiterRpm={vehicle.engine.limiterRpm} accent={accent} subscribe={subscribe} />
-            </div>
-            <div className="track-gauge track-boost">
-              <BoostGauge state={sim.state} redlineRpm={vehicle.engine.redlineRpm} turbo={Boolean(vehicle.turbo)} accent={accent} />
-            </div>
-            <div className="track-gauge">
-              <Speedometer state={sim.state} accent={accent} maxKmh={maxKmh} />
-            </div>
-          </div>
-          <Odometer km={odo} tripKm={trip.m / 1000} />
-          <p className="cruise-trip" title="This trip: distance, time on the move and average speed">
-            <span>{(trip.m / 1000).toFixed(1)} km</span>
-            <span>{duration(trip.s)}</span>
-            <span>avg {trip.s > 5 ? Math.round((trip.m / trip.s) * 3.6) : 0} km/h</span>
-            <span>{settings.gears === "auto" ? "Auto" : "Manual"}</span>
-          </p>
-          <dl className="cruise-control-help">
-            {[
-              ["W / S", "Gas / brake"],
-              ["A / D", "Steer"],
-              ["B", "Back to road"],
-              ["E / Q", "Shift, and Q from N for reverse"],
-              ["C", "Camera"],
-              ["T", "Autopilot"],
-              ["H", "Hide HUD"],
-            ].map(([k, what]) => (
-              <div key={k}>
-                <kbd className="keycap">{k}</kbd>
-                <span>{what}</span>
-              </div>
-            ))}
-          </dl>
-        </section>
-      )}
-
       {/* phones: left thumb steers, right thumb has the pedals with the gears above them */}
       <div className="drive-touch cruise-touch" data-tilt={settings.steering === "tilt" ? "1" : undefined}>
         <div className="cruise-steer" role="group" aria-label="Steer">
@@ -981,51 +867,30 @@ function maxPixelRatio(): number {
   return window.matchMedia("(pointer: coarse)").matches ? 2 : 1.25;
 }
 
-function RoadIcon() {
-  return (
-    <svg viewBox="0 0 20 20" className="h-4 w-4" aria-hidden>
-      <path d="M7 3L4 17M13 3l3 14M10 4v2.5M10 9v2.5M10 14v2.5" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-    </svg>
-  );
-}
 
-function SunIcon() {
+function CruiseCarPicker({ vehicles, current, onPick }: { vehicles: PickerVehicle[]; current: string; onPick: (id: string) => void }) {
+  const [query, setQuery] = useState("");
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = vehicles.filter((v) => words.every((word) => `${v.name} ${v.make ?? ""} ${v.year ?? ""} ${v.layout}`.toLowerCase().includes(word)));
   return (
-    <svg viewBox="0 0 20 20" className="h-4 w-4" aria-hidden>
-      <path d="M5 13a5 5 0 0110 0M2.5 13h15M10 4v2.2M4.3 6.3l1.5 1.5M15.7 6.3l-1.5 1.5M5 16.5h10" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-function SpeakerIcon({ muted }: { muted: boolean }) {
-  return (
-    <svg viewBox="0 0 20 20" className="h-[18px] w-[18px]" aria-hidden>
-      <path d="M3 8v4h3l4 3.5v-11L6 8H3z" fill="currentColor" />
-      {muted ? (
-        <path d="M13 7.5l5 5m0-5l-5 5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-      ) : (
-        <path d="M13 7a4 4 0 010 6m2.2-8.5a7.5 7.5 0 010 11" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-      )}
-    </svg>
-  );
-}
-
-function GearIcon() {
-  return (
-    <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" aria-hidden>
-      <path
-        fill="currentColor"
-        fillRule="evenodd"
-        d="M10.3 2h3.4l.5 2.6a7.6 7.6 0 0 1 1.9 1.1l2.5-.9 1.7 2.9-2 1.7a7.7 7.7 0 0 1 0 2.2l2 1.7-1.7 2.9-2.5-.9a7.6 7.6 0 0 1-1.9 1.1l-.5 2.6h-3.4l-.5-2.6a7.6 7.6 0 0 1-1.9-1.1l-2.5.9-1.7-2.9 2-1.7a7.7 7.7 0 0 1 0-2.2l-2-1.7 1.7-2.9 2.5.9a7.6 7.6 0 0 1 1.9-1.1zM12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8z"
-      />
-    </svg>
-  );
-}
-
-function FullscreenIcon() {
-  return (
-    <svg viewBox="0 0 20 20" className="h-4 w-4" aria-hidden>
-      <path d="M3 8V3h5m4 0h5v5m0 4v5h-5m-4 0H3v-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
+    <details className="menu-more menu-car-picker">
+      <summary>Choose car</summary>
+      <input type="search" aria-label="Search vehicles" placeholder="Find a machine…" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => {
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          e.currentTarget.parentElement?.querySelector<HTMLButtonElement>("ul button")?.focus();
+        }
+      }} />
+      <ul aria-label="Vehicles" onKeyDown={(e) => {
+        if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+        e.preventDefault();
+        const buttons = Array.from(e.currentTarget.querySelectorAll("button"));
+        const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+        buttons[Math.max(0, Math.min(buttons.length - 1, index + (e.key === "ArrowDown" ? 1 : -1)))]?.focus();
+      }}>
+        {shown.map((v) => <li key={v.id}><button type="button" aria-current={v.id === current ? "true" : undefined} onClick={() => onPick(v.id)}>{v.name}<span>{v.id === current ? "Driving" : v.layout}</span></button></li>)}
+        {!shown.length && <li className="cruise-hint">Nothing matches.</li>}
+      </ul>
+    </details>
   );
 }

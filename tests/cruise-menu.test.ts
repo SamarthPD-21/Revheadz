@@ -1,0 +1,65 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { SettingsPanel } from "../components/cruise/SettingsPanel";
+import { DEFAULTS, PRESETS, type Settings } from "../components/cruise/settings";
+
+function menu(patch: Partial<Settings> = {}) {
+  return renderToStaticMarkup(createElement(SettingsPanel, {
+    settings: { ...DEFAULTS, ...patch },
+    update: () => undefined,
+    fps: { now: 60, screen: 120 },
+    renderScale: 0.75,
+    accent: "#78d6c4",
+    car: { name: "Test car", aids: { abs: true, tc: false, esc: false } },
+    onClose: () => undefined,
+    carPicker: "Car picker",
+    instruments: "Driving instruments",
+    hour: 12.5,
+    road: 42,
+    muted: false,
+    onMute: () => undefined,
+    onFullscreen: () => undefined,
+    onReset: () => undefined,
+    onNewRoad: () => undefined,
+  }));
+}
+
+describe("cruise menu", () => {
+  it("keeps every settings control in one named dialog with folded details", () => {
+    const html = menu();
+    expect(html).toContain('<dialog');
+    expect(html).toContain('aria-labelledby="cruise-menu-title"');
+    for (const group of ["Gearbox", "Steering", "Driver aids", "Time of day", "Weather", "Camera", "Quality preset", "Resolution", "Frame rate", "Render distance", "Trees and grass", "Shadows"]) {
+      expect(html).toContain(`role="group" aria-label="${group}"`);
+    }
+    for (const label of ["Field of view", "Engine volume", "Wind and rain volume", "ABS", "Traction control", "Stability control"]) {
+      expect(html).toContain(`aria-label="${label}"`);
+    }
+    for (const label of ["Autopilot", "Let time pass", "Adaptive resolution", "Show frame rate", "Glow (bloom)", "Clouds", "Mute", "Back to the road", "New road", "Fullscreen", "Resume drive"]) {
+      expect(html).toContain(label);
+    }
+    expect(html).not.toContain('role="tab"');
+    expect(html).not.toContain('<details open');
+    expect(html).toContain("Car picker");
+    expect(html).toContain("Instruments");
+    expect(html).not.toContain("Driving instruments");
+  });
+
+  it("uses the shared presets and shows custom graphics without choosing a false preset", () => {
+    for (const preset of PRESETS) {
+      const html = menu(preset.q);
+      expect(html).toContain(`aria-pressed="true" title="${preset.title}">${preset.label}</button>`);
+    }
+    expect(menu({ ...PRESETS[0].q, distance: "extreme", shadows: "high" })).toContain('cruise-hint">Custom');
+  });
+
+  it("reflects factory aids until custom aids are selected", () => {
+    const factory = menu();
+    expect(factory).toMatch(/aria-label="ABS" aria-pressed="true" disabled/);
+    expect(factory).toMatch(/aria-label="Traction control" aria-pressed="false" disabled/);
+    const custom = menu({ aidsAsBuilt: false, aids: { abs: false, tc: true, esc: true } });
+    expect(custom).toMatch(/aria-label="ABS" aria-pressed="false">/);
+    expect(custom).toMatch(/aria-label="Traction control" aria-pressed="true">/);
+  });
+});

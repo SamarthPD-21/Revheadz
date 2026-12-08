@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { CAMERA_MODES } from "./scene";
 import type { Aids } from "../../lib/cruise/handling";
 import { PRESETS, presetOf, type Settings } from "./settings";
 import { askTiltPermission } from "./tiltSteer";
@@ -15,10 +16,16 @@ interface Props {
   /** The car being driven, and the aids it left the factory with. */
   car: { name: string; aids: Aids };
   onClose: () => void;
+  carPicker: ReactNode;
+  instruments: ReactNode;
+  hour: number;
+  road: number;
+  muted: boolean;
+  onMute: () => void;
+  onFullscreen: () => void;
+  onReset: () => void;
+  onNewRoad: () => void;
 }
-
-type Tab = "car" | "display" | "graphics" | "sound";
-const TABS: Tab[] = ["car", "display", "graphics", "sound"];
 
 const aidNames = (a: Aids) => [a.abs && "ABS", a.tc && "TC", a.esc && "ESC"].filter(Boolean).join(", ") || "none";
 const AIDS: { id: keyof Aids; label: string; title: string }[] = [
@@ -57,29 +64,46 @@ const SHADOWS: { id: Settings["shadows"]; label: string }[] = [
   { id: "high", label: "High" },
 ];
 
-/** The cruise's settings: the car, display, graphics and sound, each change applied as it's made. */
-export function SettingsPanel({ settings: s, update, fps, renderScale, accent, car, onClose }: Props) {
-  const [tab, setTab] = useState<Tab>("car");
+export function SettingsPanel({ settings: s, update, fps, renderScale, accent, car, onClose, carPicker, instruments, hour, road, muted, onMute, onFullscreen, onReset, onNewRoad }: Props) {
+  const dialog = useRef<HTMLDialogElement>(null);
   const [tiltRefused, setTiltRefused] = useState(false);
   const preset = presetOf(s);
+  useEffect(() => {
+    const sheet = dialog.current!;
+    const previous = document.activeElement as HTMLElement | null;
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    sheet.showModal();
+    sheet.querySelector<HTMLButtonElement>(".menu-resume")?.focus();
+    return () => {
+      sheet.close();
+      document.body.style.overflow = overflow;
+      previous?.focus();
+    };
+  }, []);
   return (
-    <section className="cruise-panel cruise-settings" aria-label="Settings">
-      <div className="cruise-row">
-        <span className="cruise-label">Settings</span>
-        <button type="button" className="cruise-close" onClick={onClose} aria-label="Close settings (O)" title="Close (O)">
-          ×
-        </button>
-      </div>
-      <div className="cruise-tabs" role="tablist">
-        {TABS.map((t) => (
-          <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)}>
-            {t[0].toUpperCase() + t.slice(1)}
-          </button>
-        ))}
-      </div>
-
-      {tab === "car" && (
-        <>
+    <dialog ref={dialog} className="cruise-menu" aria-labelledby="cruise-menu-title" onCancel={onClose} onKeyDown={(e) => {
+      e.stopPropagation();
+      if (e.key === "Tab") {
+        // Tab goes round the menu instead of out to the browser
+        const stops = [...e.currentTarget.querySelectorAll<HTMLElement>("button, input, select, summary, [tabindex]:not([tabindex='-1'])")].filter((el) => !el.matches(":disabled") && el.offsetParent !== null);
+        const edge = e.shiftKey ? stops[0] : stops[stops.length - 1];
+        if (edge && document.activeElement === edge) {
+          e.preventDefault();
+          (e.shiftKey ? stops[stops.length - 1] : stops[0]).focus();
+        }
+      }
+      if (e.code === "KeyO" && !(e.target instanceof HTMLInputElement && e.target.type !== "range")) {
+        e.preventDefault();
+        onClose();
+      }
+    }} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="menu-sheet">
+        <header className="menu-heading"><div><small>CRUISE</small><h2 id="cruise-menu-title">Your drive</h2></div><button type="button" className="cruise-close" aria-label="Close menu" onClick={onClose}>×</button></header>
+        <div className="menu-scroll">
+          <button type="button" className="menu-resume" onClick={onClose}>Resume drive <span aria-hidden>↗</span></button>
+          <MenuSection label="Car" value={car.name}>
+            {carPicker}
           <Row label="Gearbox" hint="G" />
           <Segmented
             label="Gearbox"
@@ -106,6 +130,8 @@ export function SettingsPanel({ settings: s, update, fps, renderScale, accent, c
               }}
             />
           </div>
+          <details className="menu-more"><summary>More driving options</summary>
+          <Toggle label="Autopilot" on={s.autopilot} onToggle={() => update({ autopilot: !s.autopilot })} />
           <Row label="Driver aids" hint={`${car.name}: ${aidNames(car.aids)}`} />
           <Segmented
             label="Driver aids"
@@ -124,6 +150,7 @@ export function SettingsPanel({ settings: s, update, fps, renderScale, accent, c
                 <button
                   type="button"
                   className="track-toggle"
+                  aria-label={a.label}
                   aria-pressed={on}
                   disabled={s.aidsAsBuilt}
                   onClick={() => update({ aids: { ...s.aids, [a.id]: !s.aids[a.id] } })}
@@ -133,11 +160,33 @@ export function SettingsPanel({ settings: s, update, fps, renderScale, accent, c
               </div>
             );
           })}
-        </>
-      )}
-
-      {tab === "display" && (
-        <>
+          </details>
+          <Row label={`Road #${road}`} />
+          <div className="menu-actions"><button type="button" className="chip" onClick={onReset}>Back to the road</button><button type="button" className="chip" onClick={onNewRoad}>New road</button></div>
+          </MenuSection>
+          <MenuSection label="Time of day & weather" value={`${String(Math.floor(hour)).padStart(2, "0")}:${String(Math.floor((hour % 1) * 60)).padStart(2, "0")} · ${s.weather}`}>
+            <Row label="Time of day" />
+            <Segmented label="Time of day" options={MOMENTS} value={MOMENTS.find((m) => Math.abs(Number(m.id) - hour) < 0.12)?.id ?? ""} onPick={(v) => update({ hour: Number(v) })} />
+            <Toggle label="Let time pass" on={s.cycle} onToggle={() => update({ cycle: !s.cycle, hour })} />
+            <Row label="Weather" /><Segmented label="Weather" options={WEATHERS} value={s.weather} onPick={(weather) => update({ weather })} />
+          </MenuSection>
+          <MenuSection label="Camera" value={CAMERA_LABEL[s.camera]}>
+            <Segmented label="Camera" options={CAMERA_MODES.map((id) => ({ id, label: CAMERA_LABEL[id] }))} value={s.camera} onPick={(camera) => update({ camera })} />
+            <details className="menu-more"><summary>More camera options</summary>
+          <Row label="Field of view" hint={`${s.fov}°`} />
+          <input type="range" min={45} max={85} step={1} value={s.fov} aria-label="Field of view" style={{ accentColor: accent }} onChange={(e) => update({ fov: Number(e.target.value) })} />
+            </details>
+          </MenuSection>
+          <MenuSection label="Sound" value={muted ? "Muted" : "On"}>
+            <Toggle label="Mute" on={muted} onToggle={onMute} />
+          <Row label="Engine" hint={`${Math.round(s.engineVolume * 100)}%`} />
+          <input type="range" min={0} max={1} step={0.05} value={s.engineVolume} aria-label="Engine volume" style={{ accentColor: accent }} onChange={(e) => update({ engineVolume: Number(e.target.value) })} />
+          <Row label="Wind and rain" hint={`${Math.round(s.worldVolume * 100)}%`} />
+          <input type="range" min={0} max={1} step={0.05} value={s.worldVolume} aria-label="Wind and rain volume" style={{ accentColor: accent }} onChange={(e) => update({ worldVolume: Number(e.target.value) })} />
+          </MenuSection>
+          <section className="menu-section menu-quality" aria-label="Graphics"><Row label="Graphics quality" hint={preset ? undefined : "Custom"} />
+            <Segmented label="Quality preset" options={PRESETS} value={preset ?? ""} onPick={(id) => update({ ...PRESETS.find((p) => p.id === id)!.q })} />
+            <details className="menu-more"><summary>More graphics options</summary>
           <Row label="Resolution limit" hint={`drawing at ${Math.round(renderScale * 100)}%`} />
           <Segmented label="Resolution" options={SCALES} value={s.scale} onPick={(scale) => update({ scale, ...(scale === "auto" ? { adaptiveResolution: true } : {}) })} />
           <Toggle label="Adaptive resolution" on={s.adaptiveResolution} onToggle={() => update({ adaptiveResolution: !s.adaptiveResolution })} />
@@ -148,16 +197,7 @@ export function SettingsPanel({ settings: s, update, fps, renderScale, accent, c
             value={s.fps}
             onPick={(fpsId) => update({ fps: fpsId })}
           />
-          <Row label="Field of view" hint={`${s.fov}°`} />
-          <input type="range" min={45} max={85} step={1} value={s.fov} aria-label="Field of view" style={{ accentColor: accent }} onChange={(e) => update({ fov: Number(e.target.value) })} />
           <Toggle label="Show frame rate" on={s.showFps} onToggle={() => update({ showFps: !s.showFps })} />
-        </>
-      )}
-
-      {tab === "graphics" && (
-        <>
-          <Row label="Quality" hint={preset ? "" : "Custom"} />
-          <Segmented label="Quality preset" options={PRESETS} value={preset ?? ""} onPick={(id) => update({ ...PRESETS.find((p) => p.id === id)!.q })} />
           <Row label="Render distance" />
           <Segmented label="Render distance" options={DISTANCES} value={s.distance} onPick={(distance) => update({ distance })} />
           <Row label="Trees and grass" />
@@ -168,18 +208,27 @@ export function SettingsPanel({ settings: s, update, fps, renderScale, accent, c
             <Toggle label="Glow (bloom)" on={s.bloom} onToggle={() => update({ bloom: !s.bloom })} />
             <Toggle label="Clouds" on={s.clouds} onToggle={() => update({ clouds: !s.clouds })} />
           </div>
-        </>
-      )}
+            </details>
+          </section>
+          <MenuSection label="Instruments" value="Gauges & trip" lazy>{instruments}</MenuSection>
+          <div className="menu-footer"><button type="button" className="chip" onClick={onFullscreen}>Fullscreen</button><span>Changes saved as you go</span></div>
+        </div>
+      </div>
+    </dialog>
+  );
+}
 
-      {tab === "sound" && (
-        <>
-          <Row label="Engine" hint={`${Math.round(s.engineVolume * 100)}%`} />
-          <input type="range" min={0} max={1} step={0.05} value={s.engineVolume} aria-label="Engine volume" style={{ accentColor: accent }} onChange={(e) => update({ engineVolume: Number(e.target.value) })} />
-          <Row label="Wind and rain" hint={`${Math.round(s.worldVolume * 100)}%`} />
-          <input type="range" min={0} max={1} step={0.05} value={s.worldVolume} aria-label="Wind and rain volume" style={{ accentColor: accent }} onChange={(e) => update({ worldVolume: Number(e.target.value) })} />
-        </>
-      )}
-    </section>
+const MOMENTS = [{ id: "6.5", label: "Sunrise" }, { id: "12.5", label: "Day" }, { id: "18.95", label: "Golden" }, { id: "19.75", label: "Dusk" }, { id: "23", label: "Night" }];
+const WEATHERS = [{ id: "clear", label: "Clear" }, { id: "haze", label: "Haze" }, { id: "fog", label: "Fog" }, { id: "rain", label: "Rain" }] as const;
+const CAMERA_LABEL = { chase: "Chase", far: "Far", hood: "Bonnet", drone: "Drone", cinematic: "Film" };
+
+function MenuSection({ label, value, children, lazy = false }: { label: string; value: string; children: ReactNode; lazy?: boolean }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className="menu-section" onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary><span>{label}</span><span>{value}</span></summary>
+      <div className="menu-content">{!lazy || open ? children : null}</div>
+    </details>
   );
 }
 
