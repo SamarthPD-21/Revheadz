@@ -415,7 +415,7 @@ export class CruiseScene {
   }
 
   private applySize() {
-    const pr = Math.min(1.5, this.dpr * this.quality);
+    const pr = Math.min(2, this.dpr * this.quality);
     this.renderer.setPixelRatio(pr);
     this.renderer.setSize(this.size.w, this.size.h, false);
     this.composer.setPixelRatio(pr);
@@ -425,7 +425,8 @@ export class CruiseScene {
 
   /** The graphics settings: resolution, how far out the world is built, shadows, glow, clouds, field of view. */
   setGraphics(g: Graphics): void {
-    this.resolution.configure(g.scale === "auto" ? 1 : g.scale, g.adaptiveResolution);
+    // a chosen percentage is drawn as chosen; only Auto trades sharpness for frame rate
+    this.resolution.configure(g.scale === "auto" ? 1 : g.scale, g.scale === "auto" && g.adaptiveResolution);
     if (this.quality !== this.resolution.scale) {
       this.quality = this.resolution.scale;
       this.applySize();

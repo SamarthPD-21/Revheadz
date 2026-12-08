@@ -976,8 +976,9 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
 }
 
 /** Dense screens keep a modest pixel budget for the road; the HUD stays at native resolution. */
+/** Phone screens pack three or more pixels per point: draw at up to two so the picture stays sharp there. */
 function maxPixelRatio(): number {
-  return 1.25;
+  return window.matchMedia("(pointer: coarse)").matches ? 2 : 1.25;
 }
 
 function RoadIcon() {
