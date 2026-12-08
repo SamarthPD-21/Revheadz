@@ -530,7 +530,7 @@ export class CruiseScene {
     this.updateRain(look.weather === "rain", v, heading);
     this.world.animate(this.time, look.weather === "rain" ? 1 : look.weather === "fog" ? 0.25 : 0);
     this.kickUp(dt, v);
-    this.flames.update(dt, this.time);
+    this.flames.update(dt, this.time, Math.abs(v));
     this.layRubber(v, drive);
     this.followProgress(dt, v, drive.reverse ? -1 : 1);
     this.puffs.update(dt, 0.3 + 0.7 * (1 - this.atmo.light.night), this.size.h * this.renderer.getPixelRatio(), this.camera.fov);
