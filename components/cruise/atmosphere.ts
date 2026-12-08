@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { Lensflare, LensflareElement } from "three/examples/jsm/objects/Lensflare.js";
 import { Sky } from "three/examples/jsm/objects/Sky.js";
 import { mulberry32, smoothstep } from "../../lib/cruise/noise";
+import { snapShadowFocus } from "../../lib/cruise/shadows";
 
 export type Weather = "clear" | "haze" | "fog" | "rain";
 
@@ -72,6 +73,7 @@ export class Atmosphere {
   shadows: "off" | "on" | "high" = "on";
   readonly light: Light = { elevation: 30, night: 0, fog: DAY_FOG.clone(), wet: 0 };
   private readonly sunDir = new THREE.Vector3();
+  private readonly shadowFocus = new THREE.Vector3();
   private readonly cloudNoise: THREE.DataTexture;
 
   constructor(private readonly renderer: THREE.WebGLRenderer) {
@@ -248,15 +250,14 @@ export class Atmosphere {
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(1024, 1024);
     const cam = this.sun.shadow.camera;
-    // only the car casts, and only onto the road around it
-    cam.left = -9;
-    cam.right = 9;
-    cam.top = 9;
-    cam.bottom = -9;
+    cam.left = -48;
+    cam.right = 48;
+    cam.top = 48;
+    cam.bottom = -48;
     cam.near = 1;
-    cam.far = 120;
-    this.sun.shadow.bias = -0.0004;
-    this.sun.shadow.normalBias = 0.03;
+    cam.far = 240;
+    this.sun.shadow.bias = -0.00015;
+    this.sun.shadow.normalBias = 0.045;
     this.sun.shadow.radius = 2;
 
     this.pmrem = new THREE.PMREMGenerator(renderer);
@@ -468,8 +469,9 @@ export class Atmosphere {
   follow(camera: THREE.Vector3, focus: THREE.Vector3, time = 0): void {
     this.clouds.material.uniforms.uTime.value = time;
     this.group.position.copy(camera);
-    this.sun.target.position.copy(focus);
-    this.sun.position.copy(this.sunDir).multiplyScalar(60).add(focus);
+    snapShadowFocus(focus, this.sunDir, 96, this.sun.shadow.mapSize.x, this.shadowFocus);
+    this.sun.target.position.copy(this.shadowFocus);
+    this.sun.position.copy(this.sunDir).multiplyScalar(120).add(this.shadowFocus);
     this.sun.target.updateMatrixWorld();
     this.moon.target.position.copy(focus);
     this.moon.target.updateMatrixWorld();

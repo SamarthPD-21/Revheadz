@@ -190,8 +190,6 @@ export class CruiseScene {
   private readonly lastCarPos = new THREE.Vector3();
   private quality = 1;
   private readonly resolution = new ResolutionGovernor();
-  private shadowAt = -Infinity;
-  private shadowInterval = 1 / 20;
   /** Bloom only earns its cost at night and in the wet. */
   private bloomOn = false;
   /** Glow round lights at night and in the wet. */
@@ -278,6 +276,10 @@ export class CruiseScene {
    * driving off doesn't start with a frozen second while the GPU programs are linked.
    */
   async precompile(draw = true): Promise<void> {
+    await this.world.prepareTextures(this.renderer);
+    const samples = this.world.shaderSamples();
+    samples.position.copy(this.carRoot.position);
+    this.scene.add(samples);
     // the headlight beams are only in the scene after dark (two spotlights cost every pixel by
     // day), so build the shaders both with and without them: switching is then just a lookup
     const shown = this.beams.map((b) => b.visible);
@@ -295,6 +297,9 @@ export class CruiseScene {
       /* the first frame compiles them instead */
     } finally {
       this.beams.forEach((b, i) => (b.visible = shown[i]));
+      this.scene.remove(samples);
+      for (const mesh of samples.children) if (mesh instanceof THREE.InstancedMesh) mesh.dispose();
+      (samples.children[0] as THREE.Mesh).geometry.dispose();
     }
   }
 
@@ -431,8 +436,6 @@ export class CruiseScene {
       this.quality = this.resolution.scale;
       this.applySize();
     }
-    this.shadowInterval = g.shadows === "high" ? 1 / 30 : 1 / 20;
-    this.shadowAt = -Infinity;
     this.world.setRange(g.range);
     this.atmo.setQuality(g.shadows, g.clouds);
     this.bloomAllowed = g.bloom;
@@ -536,10 +539,7 @@ export class CruiseScene {
     this.followProgress(dt, v, drive.reverse ? -1 : 1);
     this.puffs.update(dt, 0.3 + 0.7 * (1 - this.atmo.light.night), this.size.h * this.renderer.getPixelRatio(), this.camera.fov);
     this.atmo.follow(this.camera.position, this.carRoot.position, this.time);
-    if (this.time - this.shadowAt >= this.shadowInterval) {
-      this.renderer.shadowMap.needsUpdate = true;
-      this.shadowAt = this.time;
-    }
+    this.renderer.shadowMap.needsUpdate = true;
     if (this.bloomOn) this.composer.render(dt);
     else this.renderer.render(this.scene, this.camera);
   }
