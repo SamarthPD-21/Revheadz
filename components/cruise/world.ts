@@ -383,6 +383,7 @@ export class World {
   private readonly footing: GroundProbe;
   private readonly farDist: RoadDistance;
   private readonly woodland: ReturnType<typeof gradientNoise>;
+  private readonly snowCover = { value: 0 };
   private readonly terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0, envMapIntensity: 0.35 });
   private readonly highwayMat: THREE.MeshStandardMaterial;
   private readonly roadMat: THREE.MeshStandardMaterial;
@@ -474,13 +475,14 @@ export class World {
     for (const mat of [this.roadMat, this.roadMatSolid, this.highwayMat]) {
       mat.onBeforeCompile = (shader) => {
         shader.uniforms.uSeason = this.season;
+        shader.uniforms.uFreshSnow = this.snowCover;
         shader.vertexShader = shader.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vRoad;")
           .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvRoad = (modelMatrix * vec4(transformed, 1.0)).xyz;");
-        shader.fragmentShader = shader.fragmentShader.replace("#include <common>", "#include <common>\nuniform float uSeason; varying vec3 vRoad;")
+        shader.fragmentShader = shader.fragmentShader.replace("#include <common>", "#include <common>\nuniform float uSeason; uniform float uFreshSnow; varying vec3 vRoad;")
           .replace("#include <color_fragment>", `#include <color_fragment>
             if (uSeason > 2.5) {
               float snowPatch = smoothstep(-0.4, 0.8, sin(vRoad.x * 0.11) * sin(vRoad.z * 0.037));
-              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.70, 0.76), 0.28 + 0.48 * snowPatch);
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.70, 0.76), 0.28 + 0.48 * snowPatch + uFreshSnow);
             }`);
         shader.uniforms.uRoadWet = this.roadWet;
         shader.vertexShader = shader.vertexShader
@@ -691,7 +693,13 @@ export class World {
             grain = mix(grain, rock / vec3(0.25), stone);
             c *= mix(vec3(1.0), clamp(grain, vec3(0.25), vec3(2.4)), near * 0.92);
             if (uSeason > 1.5 && uSeason < 2.5) c = mix(c, vec3(0.27, 0.105, 0.025) * (0.7 + fine * 0.6), green * (0.24 + verge * 0.3));
-            if (uSeason < 0.5) c *= vec3(0.94, 1.12, 0.89);
+            if (uSeason < 0.5) {
+              c = mix(c, c * vec3(1.12, 1.42, 0.88), green * (1.0 - stone) * (1.0 - verge));
+              vec2 flowerCell = floor(vGround.xz * 2.0);
+              float flowerSeed = fract(sin(dot(flowerCell, vec2(12.9898,78.233))) * 43758.5453);
+              float flower = (1.0 - smoothstep(0.035, 0.075, length(fract(vGround.xz * 2.0) - vec2(0.5)))) * step(0.94, flowerSeed);
+              c = mix(c, flowerSeed > 0.98 ? vec3(0.95,0.58,0.68) : vec3(0.95,0.91,0.65), flower * green * (1.0 - stone) * (1.0 - verge) * (1.0 - smoothstep(25.0, 65.0, dist)));
+            }
             if (uSeason > 2.5) {
               float snow = smoothstep(0.45, 0.88, abs(normalize(vSlope).y)) * (0.88 + fine * 0.12);
               c = mix(c, vec3(0.73, 0.80, 0.86) * (0.86 + 0.16 * clump + 0.05 * fine), snow);
@@ -795,6 +803,10 @@ export class World {
     water.color.set(winter ? 0x20333e : 0x0e3a44);
     water.roughness = winter ? 0.32 : 0.06;
     water.normalScale.setScalar(winter ? 0.035 : 0.25);
+  }
+
+  setSnow(cover: number): void {
+    this.snowCover.value = cover;
   }
 
   setLight(wet: number, night: number): void {

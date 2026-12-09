@@ -2,7 +2,7 @@ import * as THREE from "three";
 import pine from "./pine-mesh.json";
 import broad from "./broad-mesh.json";
 import bush from "./bush-mesh.json";
-import { sceneryTexture } from "./impostors";
+import { sceneryTexture, SPRING_LEAVES } from "./impostors";
 
 export type Tree = "pine" | "broad" | "bush";
 const meshes = { pine, broad, bush };
@@ -48,15 +48,15 @@ export function treeShape(material: THREE.Material, season: { value: number }, p
       .replace("#include <common>", "#include <common>\nuniform float uSeason; varying float vFoliage; varying vec3 vTree; varying float vTreeYear;")
       .replace("#include <alphatest_fragment>", `#include <alphatest_fragment>
         ${!pine ? "if (uSeason > 2.5 && vFoliage > 0.5) discard;" : ""}`);
-    if (!depth) shader.fragmentShader = shader.fragmentShader.replace("#include <color_fragment>", `#include <color_fragment>
+    if (!depth) shader.fragmentShader = shader.fragmentShader.replace("#include <common>", "#include <common>\n" + SPRING_LEAVES).replace("#include <color_fragment>", `#include <color_fragment>
       if (vFoliage > 0.5) {
         vec3 leafTint = vec3(0.58, 0.74, 0.42);
         if (uSeason < 0.5) {
           leafTint = vec3(0.70, 0.92, 0.42);
-          ${!pine ? "if (sin(vTree.x*19.0+vTree.z*13.0)>0.88) leafTint=vec3(0.9,0.52,0.6);" : ""}
         }
         ${!pine ? "" : "if (uSeason > 2.5) leafTint = vec3(0.82,0.9,0.94);"}
         diffuseColor.rgb *= leafTint * (0.65 + 0.35 * clamp(vTree.y / 7.0, 0.0, 1.0));
+        if (uSeason < 0.5) diffuseColor.rgb = springLeaves(diffuseColor.rgb, vTreeYear, fract(sin(dot(floor(vTree.xz*6.0),vec2(13.1,7.7)))*437.5), ${pine ? "false" : "true"});
         ${!pine ? `if (uSeason > 1.5 && uSeason < 2.5 && vTreeYear >= 0.15) {
           float leafLight = dot(diffuseColor.rgb, vec3(0.2126,0.7152,0.0722));
           float leafPatch = fract(sin(dot(floor(vTree.xz*0.7),vec2(13.1,7.7)))*437.5);

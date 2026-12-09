@@ -329,7 +329,11 @@ export class Atmosphere {
       this.hemi.groundColor.lerp(WINTER_GROUND, day * 0.65);
       fog.lerp(WINTER_HAZE, day * 0.25);
     } else if (season === "autumn") fog.lerp(AUTUMN_HAZE, day * 0.18);
-    const density = weather === "changing" ? DENSITY.clear + current.haze * (DENSITY.fog - DENSITY.clear) : DENSITY[weather];
+    else if (season === "spring") {
+      this.sun.intensity *= 0.92;
+      this.hemi.intensity *= 1.12;
+    }
+    const density = (current.snow ?? 0) > 0 ? DENSITY.clear + current.haze * (DENSITY.fog - DENSITY.clear) : weather === "changing" ? DENSITY.clear + current.haze * (DENSITY.fog - DENSITY.clear) : DENSITY[weather];
     // the same fog object, changed in place (a new one would make every material re-check its shader)
     if (scene.fog instanceof THREE.FogExp2) {
       scene.fog.color.copy(fog);
