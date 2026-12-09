@@ -449,6 +449,7 @@ export class World {
    */
   private readonly farSlot = new Map<number, number>();
   private readonly farData = new Float32Array(FAR_SLOTS * 4);
+  private readonly roadWet = { value: 0 };
   private farNext = 0;
   private farCentre = "";
   private readonly water: THREE.Mesh;
@@ -481,6 +482,17 @@ export class World {
               float snowPatch = smoothstep(-0.4, 0.8, sin(vRoad.x * 0.11) * sin(vRoad.z * 0.037));
               diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.70, 0.76), 0.28 + 0.48 * snowPatch);
             }`);
+        shader.uniforms.uRoadWet = this.roadWet;
+        shader.vertexShader = shader.vertexShader
+          .replace("#include <common>", "#include <common>\nvarying vec3 vRoadWorld;")
+          .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvRoadWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+        shader.fragmentShader = shader.fragmentShader
+          .replace("#include <common>", "#include <common>\nuniform float uRoadWet; varying vec3 vRoadWorld;")
+          .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
+            float pool = sin(vRoadWorld.x * 0.21 + sin(vRoadWorld.z * 0.17)) * sin(vRoadWorld.z * 0.31);
+            float puddle = smoothstep(0.35, 0.8, pool) * smoothstep(0.35, 1.0, uRoadWet);
+            roughnessFactor = mix(roughnessFactor, 0.09, puddle);
+          `);
       };
       mat.polygonOffset = true;
       mat.polygonOffsetFactor = -1;
@@ -786,6 +798,7 @@ export class World {
   }
 
   setLight(wet: number, night: number): void {
+    this.roadWet.value = wet;
     for (const m of [this.roadMat, this.roadMatSolid, this.highwayMat]) {
       m.roughness = 0.88 - 0.55 * wet;
       m.color.setScalar(1 - 0.35 * wet);

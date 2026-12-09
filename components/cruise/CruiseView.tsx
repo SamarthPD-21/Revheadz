@@ -57,6 +57,7 @@ interface Props {
 
 const STORE_KEY = "revheadz:cruise";
 const WEATHERS: { id: Weather; label: string }[] = [
+  { id: "changing", label: "Changing" },
   { id: "clear", label: "Clear" },
   { id: "haze", label: "Haze" },
   { id: "fog", label: "Fog" },
@@ -189,6 +190,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   const [settings, setSettings] = useState<Settings>(() => loadSettings());
   const settingsRef = useRef(settings);
   const [hourShown, setHourShown] = useState(settings.hour);
+  const [weatherShown, setWeatherShown] = useState("clear");
   const hourRef = useRef(settings.hour);
   // the road you were on last time, or a new one
   const [seed, setSeed] = useState(() => loadWorld()?.seed ?? 1 + Math.floor(Math.random() * 9999));
@@ -535,7 +537,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       {
         const u = scene.surface;
         const surface = u.depth > 0.05 ? "water" : u.offRoad ? "loose" : "road";
-        ambience.update(sim.state.speedKmh, s.weather === "rain", { slide: Math.max(u.slide, Math.max(0, (sim.state.wheelspin ?? 0) - 0.2), sim.state.locked ? 0.8 : 0), surface });
+        ambience.update(sim.state.speedKmh, scene.weather.rain, { slide: Math.max(u.slide, Math.max(0, (sim.state.wheelspin ?? 0) - 0.2), sim.state.locked ? 0.8 : 0), surface }, scene.weather.wet);
       }
       const keys = steerKeys.current;
       const targetSteer = clampUnit((STEER_RIGHT.some((k) => keys.has(k)) ? 1 : 0) - (STEER_LEFT.some((k) => keys.has(k)) ? 1 : 0) + touchSteer.current + tiltSteerRef.current);
@@ -590,6 +592,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       if (now - lastUi > 400) {
         lastUi = now;
         setHourShown(hourRef.current);
+        setWeatherShown(scene.weather.label);
         setTrip({ m: scene.trip, s: tripS });
         setSetKmh(Math.round(setKmhRef.current));
         setFps({ now: Math.round((frames * 1000) / Math.max(1, now - fpsAt)), screen: Math.round(1000 / gate.screenMs) });
@@ -763,7 +766,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       </div>
 
       {settingsOpen && <SettingsPanel settings={settings} update={update} fps={fps} renderScale={renderScale} accent={accent} car={{ name: vehicle.name, aids: rig.carAids }} onClose={() => setSettingsOpen(false)}
-        hour={hourShown} road={seed} muted={muted} onMute={toggleMute}
+        hour={hourShown} weatherNow={weatherShown} road={seed} muted={muted} onMute={toggleMute}
         onNewRoad={() => {
           setSettingsOpen(false);
           setLoading(true);

@@ -20,6 +20,7 @@ interface Props {
   carPicker: ReactNode;
   instruments: ReactNode;
   hour: number;
+  weatherNow: string;
   road: number;
   muted: boolean;
   onMute: () => void;
@@ -63,7 +64,7 @@ const SHADOWS: { id: Settings["shadows"]; label: string }[] = [
   { id: "high", label: "High" },
 ];
 
-export function SettingsPanel({ settings: s, update, fps, renderScale, accent, car, onClose, carPicker, instruments, hour, road, muted, onMute, onNewRoad }: Props) {
+export function SettingsPanel({ settings: s, update, fps, renderScale, accent, car, onClose, carPicker, instruments, hour, weatherNow, road, muted, onMute, onNewRoad }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [tiltRefused, setTiltRefused] = useState(false);
   const preset = presetOf(s);
@@ -163,7 +164,7 @@ export function SettingsPanel({ settings: s, update, fps, renderScale, accent, c
           <Row label={`Road #${road}`} />
           <div className="menu-actions"><button type="button" className="chip" onClick={onNewRoad}>New road</button></div>
           </MenuSection>
-          <MenuSection label="Time, weather & season" value={`${String(Math.floor(hour)).padStart(2, "0")}:${String(Math.floor((hour % 1) * 60)).padStart(2, "0")} · ${s.weather} · ${s.season}`}>
+          <MenuSection label="Time, weather & season" value={`${String(Math.floor(hour)).padStart(2, "0")}:${String(Math.floor((hour % 1) * 60)).padStart(2, "0")} · ${s.weather === "changing" ? `Changing · ${weatherNow}` : s.weather} · ${s.season}`}>
             <Row label="Time of day" />
             <Segmented label="Time of day" options={MOMENTS} value={MOMENTS.find((m) => Math.abs(Number(m.id) - hour) < 0.12)?.id ?? ""} onPick={(v) => update({ hour: Number(v) })} />
             <Toggle label="Let time pass" on={s.cycle} onToggle={() => update({ cycle: !s.cycle, hour })} />
@@ -222,7 +223,7 @@ export function SettingsPanel({ settings: s, update, fps, renderScale, accent, c
 
 const SEASONS = [{ id: "spring", label: "Spring" }, { id: "summer", label: "Summer" }, { id: "autumn", label: "Autumn" }, { id: "winter", label: "Winter" }] as const;
 const MOMENTS = [{ id: "6.5", label: "Sunrise" }, { id: "12.5", label: "Day" }, { id: "18.95", label: "Golden" }, { id: "19.75", label: "Dusk" }, { id: "23", label: "Night" }];
-const WEATHERS = [{ id: "clear", label: "Clear" }, { id: "haze", label: "Haze" }, { id: "fog", label: "Fog" }, { id: "rain", label: "Rain" }] as const;
+const WEATHERS = [{ id: "changing", label: "Changing" }, { id: "clear", label: "Clear" }, { id: "haze", label: "Haze" }, { id: "fog", label: "Fog" }, { id: "rain", label: "Rain" }] as const;
 
 
 function MenuSection({ label, value, children, lazy = false }: { label: string; value: string; children: ReactNode; lazy?: boolean }) {

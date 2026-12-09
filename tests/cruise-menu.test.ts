@@ -16,6 +16,7 @@ function menu(patch: Partial<Settings> = {}) {
     carPicker: "Car picker",
     instruments: "Driving instruments",
     hour: 12.5,
+    weatherNow: "light rain",
     road: 42,
     muted: false,
     onMute: () => undefined,
@@ -52,6 +53,14 @@ describe("cruise menu", () => {
     expect(html).not.toContain("Driving instruments");
     expect(html).not.toContain("Back to the road");
     expect(html).not.toContain(">Fullscreen<");
+  });
+
+  it("puts Changing first and describes its current weather", () => {
+    const html = menu();
+    expect(html).toContain("Changing · light rain");
+    const row = html.slice(html.indexOf('aria-label="Weather"'));
+    expect(row.indexOf(">Changing</button>")).toBeLessThan(row.indexOf(">Clear</button>"));
+    expect(menu({ weather: "fog" })).not.toContain("Changing · light rain");
   });
 
   it("uses the shared presets and shows custom graphics without choosing a false preset", () => {

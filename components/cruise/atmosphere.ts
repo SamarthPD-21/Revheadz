@@ -10,7 +10,8 @@ const WINTER_GROUND = new THREE.Color(0x9caebd);
 const WINTER_HAZE = new THREE.Color(0xb0c5d4);
 const AUTUMN_HAZE = new THREE.Color(0xc0a080);
 
-export type Weather = "clear" | "haze" | "fog" | "rain";
+import { weatherAt, type Forecast, type Weather } from "../../lib/cruise/forecast";
+export type { Weather };
 
 /** A colour picked as sRGB (three.js works in linear light). */
 const srgb = (r: number, g: number, b: number) => new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace);
@@ -272,7 +273,7 @@ export class Atmosphere {
   }
 
   /** Sets the hour, weather and reflections. */
-  set(hour: number, weather: Weather, scene: THREE.Scene, season: Season = "summer"): void {
+  set(hour: number, weather: Weather, scene: THREE.Scene, season: Season = "summer", current: Forecast = weatherAt(weather, 1, 0)): void {
     // the sun: up at 6:00, highest at 12:45, down at 19:30; under the horizon all night
     const dayFrac = (hour - 6) / 13.5;
     const nightFrac = (((hour - 19.5) % 24) + 24) % 24 / 10.5;
@@ -282,7 +283,7 @@ export class Atmosphere {
     const theta = THREE.MathUtils.degToRad(azimuth);
     this.sunDir.setFromSphericalCoords(1, phi, theta);
 
-    const cloudy = weather === "rain" ? 1 : weather === "fog" ? 0.7 : weather === "haze" ? 0.35 : 0;
+    const cloudy = current.cloud;
     const u = this.sky.material.uniforms;
     u.sunPosition.value.copy(this.sunDir);
     u.turbidity.value = 2.5 + cloudy * 12;
@@ -301,12 +302,14 @@ export class Atmosphere {
     // (the shadow pass stays compiled; with the sun down its map just stops being redrawn)
     this.sun.shadow.autoUpdate = this.sun.castShadow && day > 0 && cloudy < 0.9;
     // (no shadows under a full overcast: faded out rather than switched off)
-    this.sun.shadow.intensity = cloudy < 0.9 ? 1 : 0;
+    this.sun.shadow.intensity = weather === "changing" ? 1 - smoothstep(0.6, 0.9, cloudy) : cloudy < 0.9 ? 1 : 0;
     // the sun's flare, when it's up and the sky's clear enough to see it
     this.flare ??= this.makeFlare();
     if (!this.flare.parent) this.group.add(this.flare);
     this.flare.position.copy(this.sunDir).multiplyScalar(4000);
     this.flare.visible = elevation > 1 && cloudy < 0.5;
+    const flareScale = weather === "changing" ? 1 - smoothstep(0, 0.5, cloudy) : 1;
+    this.flareElements.forEach(({ element, size }) => { element.size = size * flareScale; });
     this.moon.position.copy(this.sunDir).multiplyScalar(-60).setY(Math.abs(this.sunDir.y) * 60 + 20);
     // (a moonlit night: enough cool light to read the hills and the road edge by)
     this.moon.intensity = 0.5 * night;
@@ -326,7 +329,7 @@ export class Atmosphere {
       this.hemi.groundColor.lerp(WINTER_GROUND, day * 0.65);
       fog.lerp(WINTER_HAZE, day * 0.25);
     } else if (season === "autumn") fog.lerp(AUTUMN_HAZE, day * 0.18);
-    const density = DENSITY[weather];
+    const density = weather === "changing" ? DENSITY.clear + current.haze * (DENSITY.fog - DENSITY.clear) : DENSITY[weather];
     // the same fog object, changed in place (a new one would make every material re-check its shader)
     if (scene.fog instanceof THREE.FogExp2) {
       scene.fog.color.copy(fog);
@@ -340,13 +343,13 @@ export class Atmosphere {
     hu.uThick.value = Math.min(1, 0.25 + cloudy * 0.9 + golden * 0.3);
 
     const cu = this.clouds.material.uniforms;
-    cu.uCoverage.value = COVERAGE[weather];
+    cu.uCoverage.value = weather === "changing" ? COVERAGE.clear + cloudy * (COVERAGE.rain - COVERAGE.clear) : COVERAGE[weather];
     cu.uSunDir.value.copy(this.sunDir);
     // lit gold and pink from underneath at the ends of the day (fading as the sun sinks well below),
     // grey-white at noon, a dim blue at night
     (cu.uSunColor.value as THREE.Color).copy(this.sun.color).multiplyScalar((0.25 + 0.9 * day) * smoothstep(-6, -1, elevation)).lerp(CLOUD_NIGHT, night);
     (cu.uSky.value as THREE.Color).copy(this.hemi.color).multiplyScalar(0.25 + 0.5 * day);
-    cu.uDark.value = weather === "rain" ? 1 : weather === "fog" ? 0.4 : 0;
+    cu.uDark.value = weather === "changing" ? cloudy * 0.65 + current.rain * 0.35 : weather === "rain" ? 1 : weather === "fog" ? 0.4 : 0;
 
     this.night.material.uniforms.opacity.value = night * 0.97;
     (this.night.material.uniforms.horizon.value as THREE.Color).copy(fog).lerp(HORIZON, 0.5);
@@ -362,11 +365,11 @@ export class Atmosphere {
     this.renderer.toneMappingExposure = THREE.MathUtils.lerp(Math.max(0.62, adapted), 0.97, night);
     this.light.elevation = elevation;
     this.light.night = night;
-    this.light.wet = weather === "rain" ? 1 : 0;
+    this.light.wet = current.wet;
     scene.environmentIntensity = 0.15 + 0.3 * day;
 
     // reflections: re-filter the sky when the light has moved on enough to notice
-    const key = Math.round(elevation / 5) + WEATHER[weather] * 32 + (SEASONS.indexOf(season) + 1) * 256;
+    const key = Math.round(elevation / 5) + (weather === "changing" ? 4 + Math.round(cloudy * 40) : WEATHER[weather]) * 32 + (SEASONS.indexOf(season) + 1) * 2048;
     if (key !== this.envKey) {
       this.envKey = key;
       let next = this.environments.get(key);
@@ -426,6 +429,7 @@ export class Atmosphere {
   /** The sun seen through a lens: a soft glow round it and faint ghosts across the picture. */
   private flare: Lensflare | null = null;
   private flareTextures: THREE.Texture[] = [];
+  private flareElements: { element: LensflareElement; size: number }[] = [];
 
   private makeFlare(): Lensflare {
     const tex = (inner: string, outer: string, ring = false) => {
@@ -452,12 +456,16 @@ export class Atmosphere {
     const ghost = tex("rgba(255,255,255,0.5)", "rgba(255,255,255,0.12)");
     const halo = tex("rgba(255,240,210,0.18)", "", true);
     const f = new Lensflare();
-    f.addElement(new LensflareElement(glow, 420, 0, new THREE.Color(1, 0.95, 0.85)));
-    f.addElement(new LensflareElement(halo, 700, 0, new THREE.Color(1, 0.9, 0.75)));
-    f.addElement(new LensflareElement(ghost, 50, 0.45, new THREE.Color(0.6, 0.8, 1)));
-    f.addElement(new LensflareElement(ghost, 90, 0.62, new THREE.Color(1, 0.75, 0.5)));
-    f.addElement(new LensflareElement(ghost, 36, 0.8, new THREE.Color(0.7, 1, 0.8)));
-    f.addElement(new LensflareElement(ghost, 140, 1.0, new THREE.Color(0.55, 0.6, 1)));
+    const add = (element: LensflareElement) => {
+      this.flareElements.push({ element, size: element.size });
+      f.addElement(element);
+    };
+    add(new LensflareElement(glow, 420, 0, new THREE.Color(1, 0.95, 0.85)));
+    add(new LensflareElement(halo, 700, 0, new THREE.Color(1, 0.9, 0.75)));
+    add(new LensflareElement(ghost, 50, 0.45, new THREE.Color(0.6, 0.8, 1)));
+    add(new LensflareElement(ghost, 90, 0.62, new THREE.Color(1, 0.75, 0.5)));
+    add(new LensflareElement(ghost, 36, 0.8, new THREE.Color(0.7, 1, 0.8)));
+    add(new LensflareElement(ghost, 140, 1.0, new THREE.Color(0.55, 0.6, 1)));
     return f;
   }
 

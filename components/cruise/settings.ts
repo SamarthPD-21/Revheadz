@@ -48,7 +48,7 @@ export interface Settings {
 export const DEFAULTS: Settings = {
   hour: 18.85,
   cycle: true,
-  weather: "clear",
+  weather: "changing",
   season: "summer",
   seasonCycle: false,
   camera: "chase",

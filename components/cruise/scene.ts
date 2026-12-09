@@ -6,6 +6,7 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { bumpContact, cameraSway, roughHeight, stepSpring } from "../../lib/cruise/suspension";
 import { easeHour, hourArc } from "../../lib/cruise/hourTransition";
+import { roadPuddle, weatherAt, wetGrip } from "../../lib/cruise/forecast";
 import { mulberry32 } from "../../lib/cruise/noise";
 import { GroundProbe, type Footing } from "../../lib/cruise/ground";
 import { UNDERSTEER, brakeLimit, chassisOf, looseResistance, stepHandling, surfaceGrip, steerLock, tractionLimit, type Aids, type Chassis, type Motion } from "../../lib/cruise/handling";
@@ -180,6 +181,7 @@ export class CruiseScene {
   private roll = 0;
   private distance = 0;
   private time = 0;
+  weather = weatherAt("changing", 1, 0);
   /** Dragging the mouse turns the chase camera round the car; it drifts back when let go. */
   private orbit = { yaw: 0, pitch: 0, at: -10 };
   private cine: { pos: THREE.Vector3; s: number; fov: number } | null = null;
@@ -211,7 +213,7 @@ export class CruiseScene {
   private size = { w: 1, h: 1 };
   private camMode: CameraMode = "chase";
 
-  constructor(canvas: HTMLCanvasElement, cfg: VehicleConfig, seed: number) {
+  constructor(canvas: HTMLCanvasElement, cfg: VehicleConfig, private readonly seed: number) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
     // Shader diagnostics can stall the driver on first use.
     this.renderer.debug.checkShaderErrors = process.env.NODE_ENV !== "production";
@@ -527,6 +529,7 @@ export class CruiseScene {
     const v = Math.abs(signedV);
     this.distance += Math.abs(v) * dt;
     this.spin = drive.wheelspin;
+    this.applyLook(look, false);
     this.drive(drive, signedV, dt);
     const accel = dt > 0 ? (v - this.prevV) / dt : 0;
     this.accelSm = damp(this.accelSm, accel, 3, dt);
@@ -537,14 +540,13 @@ export class CruiseScene {
     this.pitchVel += ((pitchTarget - this.pitch) * 140 - this.pitchVel * 14) * dt;
     this.pitch += this.pitchVel * dt;
 
-    this.applyLook(look, false);
     this.place(dt, drive);
     const heading = this.yaw;
     this.world.update(this.camera.position.x, this.camera.position.z, this.s);
     this.updateLights(drive);
     this.placeCamera(dt, look.camera, v, false);
-    this.updateRain(look.weather === "rain", v, heading);
-    this.world.animate(this.time, look.weather === "rain" ? 1 : look.weather === "fog" ? 0.25 : 0);
+    this.updateRain(this.weather.rain, v, heading);
+    this.world.animate(this.time, look.weather === "changing" ? this.weather.cloud * 0.3 + this.weather.rain * 0.7 : look.weather === "rain" ? 1 : look.weather === "fog" ? 0.25 : 0);
     this.kickUp(dt, v);
     this.flames.update(dt, this.time, Math.abs(v));
     this.layRubber(v, drive);
@@ -562,17 +564,17 @@ export class CruiseScene {
     if (!f) return { name: "Tarmac", mu: 1, loose: false };
     if (f.depth > 0.05) return { name: "Water", mu: 0.35, loose: true };
     if (this.season === "winter") return { name: f.road ? "Packed snow / ice" : "Loose snow", mu: winterGrip(this.chassis.offRoad, f.road, this.fx, this.fz), loose: !f.road };
-    if (f.road) return this.atmo.light.wet > 0 ? { name: "Wet tarmac", mu: 0.72, loose: false } : { name: "Tarmac", mu: 1, loose: false };
-    const wet = this.atmo.light.wet > 0 ? 0.8 : 1;
+    if (f.road) return this.atmo.light.wet > 0.05 ? { name: "Wet tarmac", mu: 1, loose: false } : { name: "Tarmac", mu: 1, loose: false };
     // grass grips better than loose dry dirt and sand
-    return f.dry > 0.6 ? { name: "Dirt", mu: 0.55 * wet, loose: true } : { name: "Grass", mu: (0.64 - 0.1 * f.dry) * wet, loose: true };
+    return f.dry > 0.6 ? { name: "Dirt", mu: 0.55, loose: true } : { name: "Grass", mu: 0.64 - 0.1 * f.dry, loose: true };
   }
 
   /** Grip under this car's tyres: the surface's, times what its tyres make of it. */
   private grip(): number {
     if (this.airborne) return 0.02; // nothing to grip in the air: the wheels spin free
     const g = this.ground();
-    return surfaceGrip(this.chassis, g.mu, g.loose) * bumpContact(this.heave.velocity, this.prevV);
+    const standing = this.footing?.road ? roadPuddle(this.weather.wet, this.fx, this.fz) : this.footing?.depth ?? 0;
+    return surfaceGrip(this.chassis, g.mu, g.loose) * wetGrip(this.weather.wet, g.loose, standing) * bumpContact(this.heave.velocity, this.prevV);
   }
 
   /**
@@ -987,7 +989,7 @@ export class CruiseScene {
     // spinning wheels throw it up even standing still
     // a drift or a burnout pours out smoke, more the harder and faster the tyres are sliding
     const rate = kind === "smoke" ? (30 + v * 1.2) * Math.max(spin, this.slide) : (kind === "spray" ? 1.5 : kind === "dust" ? 0.9 : 0.35) * Math.max(v, spin * 20);
-    this.puffDue += rate * dt;
+    this.puffDue += rate * dt * (kind === "mist" ? this.weather.wet : kind === "dust" ? 1 - this.weather.wet * 0.8 : 1);
     if (this.puffDue < 1) return;
     const color =
       kind === "dust"
@@ -1065,10 +1067,11 @@ export class CruiseScene {
       this.requestedHour = look.hour;
     }
     this.shownHour = easeHour(this.hourFrom, this.requestedHour, now - this.hourAt);
-    if (!force && !seasonChanged && this.shownHour === this.lastHour && look.weather === this.lastWeather) return;
+    if (!force && !seasonChanged && look.weather !== "changing" && this.shownHour === this.lastHour && look.weather === this.lastWeather) return;
+    this.weather = weatherAt(look.weather, this.seed, this.time);
     this.lastHour = this.shownHour;
     this.lastWeather = look.weather;
-    this.atmo.set(this.shownHour, look.weather, this.scene, season);
+    this.atmo.set(this.shownHour, look.weather, this.scene, season, this.weather);
     const L = this.atmo.light;
     this.reflections.setLight(L.elevation, this.atmo.hemi.color);
     this.world.setLight(L.wet, L.night);
@@ -1208,9 +1211,10 @@ export class CruiseScene {
     cam.updateProjectionMatrix();
   }
 
-  private updateRain(on: boolean, v: number, heading: number) {
-    this.rain.visible = on;
-    if (!on) return;
+  private updateRain(intensity: number, v: number, heading: number) {
+    this.rain.visible = intensity > 0;
+    this.rain.material.opacity = 0.22 * intensity;
+    if (!intensity) return;
     const pos = this.rain.geometry.getAttribute("position") as THREE.BufferAttribute;
     const arr = pos.array as Float32Array;
     const c = this.camera.position;

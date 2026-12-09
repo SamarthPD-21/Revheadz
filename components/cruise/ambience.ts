@@ -116,7 +116,7 @@ export class Ambience {
     if (this.ctx && this.master) ramp(this.master.gain, v, this.ctx, 0.05);
   }
 
-  update(speedKmh: number, raining: boolean, tyres: TyreSound = { slide: 0, surface: "road" }): void {
+  update(speedKmh: number, raining: boolean | number, tyres: TyreSound = { slide: 0, surface: "road" }, wet = Number(raining)): void {
     speedKmh = Math.abs(speedKmh);
     const ctx = this.ctx;
     if (!ctx || !this.wind || !this.rain) return;
@@ -135,8 +135,8 @@ export class Ambience {
     const v = Math.min(1, speedKmh / 260);
     ramp(this.wind.gain.gain, 0.02 + 0.55 * v * v, ctx, 0.2);
     ramp(this.wind.filter.frequency, 220 + 2400 * v, ctx, 0.2);
-    ramp(this.rain.gain.gain, raining ? 0.16 : 0, ctx, 0.8);
-    ramp(this.rain.spray.gain, raining ? 0.05 + 0.35 * Math.min(1, speedKmh / 120) : 0, ctx, 0.3);
+    ramp(this.rain.gain.gain, Number(raining) * 0.16, ctx, 0.8);
+    ramp(this.rain.spray.gain, wet * (tyres.surface === "loose" ? 0.08 : 0.35) * Math.min(1, speedKmh / 120), ctx, 0.3);
   }
 
   /** A knock against a guardrail: a thud of steel, louder the harder it was (speed into it, m/s). */
