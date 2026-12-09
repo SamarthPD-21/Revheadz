@@ -20,6 +20,7 @@
     "three": "^0.180.0"
   },
   "devDependencies": {
+    "@dgreenheck/ez-tree": "^1.1.0",
     "@tailwindcss/turbopack": "^4",
     "@types/node": "^22.20.5",
     "@types/react": "^19",

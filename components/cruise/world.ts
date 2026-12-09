@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import { SEASONS, type Season } from "../../lib/cruise/seasons";
+import { treeGeometry, treeMaterial, treeShape, type Tree } from "./trees";
 import { barrierMaterial } from "./barrierMaterials";
 import { sceneryDensity } from "../../lib/cruise/scenery";
 import { IMPOSTOR_SIZE, impostorMaterial, sceneryLod, sceneryTexture, sceneryTransition } from "./impostors";
@@ -311,8 +313,9 @@ function groundDetail(): THREE.DataTexture {
   return t;
 }
 
-/** Low-poly plants and rocks, each one mesh with its colours baked in. */
+/** Small meadow plants and rocks share their colours across every instance. */
 function plantGeometry(kind: TreeKind): THREE.BufferGeometry {
+  if (kind === "pine" || kind === "broad" || kind === "bush") return treeGeometry(kind);
   const part = (g: THREE.BufferGeometry, color: [number, number, number], y: number, sx = 1, sy = 1, sz = 1, ox = 0, oz = 0) => {
     g.scale(sx, sy, sz);
     g.translate(ox, y, oz);
@@ -327,33 +330,8 @@ function plantGeometry(kind: TreeKind): THREE.BufferGeometry {
     n.deleteAttribute("uv");
     return n;
   };
-  const trunk: [number, number, number] = [0.3, 0.2, 0.13];
   let parts: THREE.BufferGeometry[];
-  if (kind === "pine") {
-    parts = [part(new THREE.CylinderGeometry(0.08, 0.18, 4.4, 5), trunk, 2.2)];
-    const rand = mulberry32(31);
-    const layers = 6;
-    for (let k = 0; k < layers; k++) {
-      const t = k / (layers - 1);
-      const crown = new THREE.ConeGeometry(1.7 * (1 - t * 0.8), 2.6 - t, 10, 1, true);
-      const pos = crown.getAttribute("position");
-      for (let i = 0; i < pos.count; i++) {
-        const r = 0.82 + rand() * 0.32;
-        pos.setXYZ(i, pos.getX(i) * r, pos.getY(i) + (rand() - 0.5) * 0.24, pos.getZ(i) * r);
-      }
-      crown.computeVertexNormals();
-      parts.push(part(crown, [0.14 + t * 0.04, 0.26 + t * 0.06, 0.12 + t * 0.03], 2.1 + t * 4.1, 1, 1, 0.9, Math.sin(k * 2.4) * 0.16, Math.cos(k * 2.4) * 0.16));
-    }
-  } else if (kind === "broad") {
-    parts = [part(new THREE.CylinderGeometry(0.12, 0.23, 3.2, 6), trunk, 1.6)];
-    const rand = mulberry32(17);
-    const lobes = 4;
-    for (let k = 0; k < lobes; k++) {
-      const a = k * 2.4;
-      const r = k === 0 ? 0 : 0.85 + rand() * 0.6;
-      parts.push(part(new THREE.IcosahedronGeometry(1.3 + rand() * 0.6, 1), [0.25 + rand() * 0.06, 0.36 + rand() * 0.07, 0.12], 3.2 + rand() * 1.7, 1, 0.9, 1, Math.sin(a) * r, Math.cos(a) * r));
-    }
-  } else if (kind === "flower") {
+  if (kind === "flower") {
     parts = [part(new THREE.CylinderGeometry(0.008, 0.013, 0.38, 3), [0.38, 0.48, 0.19], 0.19)];
     for (let k = 0; k < 5; k++) {
       const a = k * Math.PI * 0.4;
@@ -383,8 +361,6 @@ function plantGeometry(kind: TreeKind): THREE.BufferGeometry {
     for (let i = 0; i < nrm.count; i++) nrm.setXYZ(i, 0, 1, 0);
     parts.forEach((p) => p.dispose());
     return merged;
-  } else if (kind === "bush") {
-    parts = [part(new THREE.IcosahedronGeometry(0.9, 0), [0.36, 0.4, 0.18], 0.45, 1.2, 0.7, 1), part(new THREE.IcosahedronGeometry(0.6, 0), [0.4, 0.43, 0.2], 0.55, 1, 0.8, 1, 0.6, 0.2)];
   } else {
     parts = [part(new THREE.DodecahedronGeometry(1, 0), [0.45, 0.43, 0.41], 0.15, 1.4, 0.75, 1.1)];
   }
@@ -456,6 +432,7 @@ export class World {
   private readonly sceneryReach = { value: (RANGES.medium.ring - 0.5) * TILE };
   private readonly sceneryShare = { value: 1 };
   private readonly groundQuality = { value: 0 };
+  private readonly season = { value: 1 };
   private readonly surfaces: THREE.Texture[] = [];
   /** Wind for every swaying plant: time, and how hard it's blowing. */
   private readonly wind = { uTime: { value: 0 }, uWind: { value: 1 } };
@@ -494,6 +471,17 @@ export class World {
     tex.anisotropy = maxAnisotropy;
     this.roadMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.88, metalness: 0, envMapIntensity: 0.25 });
     for (const mat of [this.roadMat, this.roadMatSolid, this.highwayMat]) {
+      mat.onBeforeCompile = (shader) => {
+        shader.uniforms.uSeason = this.season;
+        shader.vertexShader = shader.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vRoad;")
+          .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvRoad = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+        shader.fragmentShader = shader.fragmentShader.replace("#include <common>", "#include <common>\nuniform float uSeason; varying vec3 vRoad;")
+          .replace("#include <color_fragment>", `#include <color_fragment>
+            if (uSeason > 2.5) {
+              float snowPatch = smoothstep(-0.4, 0.8, sin(vRoad.x * 0.11) * sin(vRoad.z * 0.037));
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.70, 0.76), 0.28 + 0.48 * snowPatch);
+            }`);
+      };
       mat.polygonOffset = true;
       mat.polygonOffsetFactor = -1;
       mat.polygonOffsetUnits = -1;
@@ -510,18 +498,30 @@ export class World {
     this.tileIndex = new Uint16Array(idx);
 
     for (const kind of KINDS) {
-      const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: kind === "rock", roughness: 0.92, envMapIntensity: 0.3, side: kind === "grass" || kind === "flower" ? THREE.DoubleSide : THREE.FrontSide });
+      const tree = kind === "pine" || kind === "broad" || kind === "bush";
+      const mat = tree ? treeMaterial(kind as Tree) : new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: kind === "rock", roughness: 0.92, envMapIntensity: 0.3, side: kind === "grass" || kind === "flower" ? THREE.DoubleSide : THREE.FrontSide });
       if (kind !== "rock") this.sway(mat, kind === "grass" || kind === "flower" ? 0 : 0.8, kind === "grass" || kind === "flower" ? 0.16 : 0.035, kind === "grass" || kind === "flower");
+      if (tree) treeShape(mat, this.season, kind === "pine");
+      else if (kind === "grass" || kind === "flower") {
+        const compile = mat.onBeforeCompile;
+        mat.onBeforeCompile = (shader, renderer) => {
+          compile.call(mat, shader, renderer);
+          shader.uniforms.uSeason = this.season;
+          shader.fragmentShader = shader.fragmentShader.replace("#include <common>", "#include <common>\nuniform float uSeason;")
+            .replace("#include <color_fragment>", "#include <color_fragment>\nif (uSeason > 2.5) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.7,0.79,0.83),0.85);");
+        };
+      }
       if (kind in IMPOSTOR_SIZE) sceneryTransition(mat, this.groundQuality, false, this.sceneryCentre);
       const m = new THREE.InstancedMesh(plantGeometry(kind), mat, CAP[kind]);
       m.name = kind;
       m.count = 0;
       m.castShadow = kind === "pine" || kind === "broad";
       if (m.castShadow) {
-        const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+        const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: mat.map, alphaTest: 0.4, side: THREE.DoubleSide });
         this.sway(depth, 0.8, 0.035);
+        treeShape(depth, this.season, kind === "pine", true);
         const compile = depth.onBeforeCompile;
-        depth.customProgramCacheKey = () => "near-tree-shadow";
+        depth.customProgramCacheKey = () => `near-tree-shadow:${kind}`;
         depth.onBeforeCompile = (shader, renderer) => {
           compile.call(depth, shader, renderer);
           shader.uniforms.uSceneryCentre = this.sceneryCentre;
@@ -550,7 +550,7 @@ export class World {
       this.group.add(m);
       if (kind in IMPOSTOR_SIZE) {
         const cardKind = kind as keyof typeof IMPOSTOR_SIZE;
-        const cardMat = impostorMaterial(cardKind);
+        const cardMat = impostorMaterial(cardKind, this.season);
         this.sway(cardMat, 0.8, kind === "rock" ? 0 : 0.035, false, true);
         sceneryTransition(cardMat, this.groundQuality, true, this.sceneryCentre, this.sceneryReach, this.sceneryShare);
         const [width, height, bottom] = IMPOSTOR_SIZE[cardKind];
@@ -627,6 +627,7 @@ export class World {
     }
     const mat = this.terrainMat;
     mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uSeason = this.season;
       shader.uniforms.uDetail = { value: this.detail };
       shader.uniforms.uGrass = { value: this.surfaces[0] };
       shader.uniforms.uDirt = { value: this.surfaces[1] };
@@ -636,7 +637,7 @@ export class World {
         .replace("#include <common>", "#include <common>\nattribute float verge; varying vec3 vGround; varying vec3 vSlope; varying float vVerge;")
         .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvGround = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz; vSlope = normalize(mat3(modelMatrix) * normal); vVerge = verge;");
       shader.fragmentShader = shader.fragmentShader
-        .replace("#include <common>", "#include <common>\nuniform sampler2D uDetail, uGrass, uDirt, uRock; uniform float uGroundQuality;\nvarying vec3 vGround; varying vec3 vSlope; varying float vVerge;")
+        .replace("#include <common>", "#include <common>\nuniform sampler2D uDetail, uGrass, uDirt, uRock; uniform float uGroundQuality; uniform float uSeason;\nvarying vec3 vGround; varying vec3 vSlope; varying float vVerge;")
         .replace(
           "#include <color_fragment>",
           `#include <color_fragment>
@@ -677,6 +678,12 @@ export class World {
             vec3 grain = mix(soil / vec3(0.24, 0.20, 0.14), meadow / vec3(0.16, 0.20, 0.10), green * (1.0 - verge * 0.8));
             grain = mix(grain, rock / vec3(0.25), stone);
             c *= mix(vec3(1.0), clamp(grain, vec3(0.25), vec3(2.4)), near * 0.92);
+            if (uSeason > 1.5 && uSeason < 2.5) c = mix(c, vec3(0.27, 0.105, 0.025) * (0.7 + fine * 0.6), green * (0.24 + verge * 0.3));
+            if (uSeason < 0.5) c *= vec3(0.94, 1.12, 0.89);
+            if (uSeason > 2.5) {
+              float snow = smoothstep(0.45, 0.88, abs(normalize(vSlope).y)) * (0.88 + fine * 0.12);
+              c = mix(c, vec3(0.73, 0.80, 0.86) * (0.86 + 0.16 * clump + 0.05 * fine), snow);
+            }
             diffuseColor.rgb = c;
           }`,
         );
@@ -735,8 +742,10 @@ export class World {
    * more the higher up, each plant on its own phase (from where it stands).
    */
   private sway(mat: THREE.Material, from: number, amount: number, meadow = false, billboard = false) {
-    mat.customProgramCacheKey = () => `${from}:${amount}:${meadow}:${billboard}`;
-    mat.onBeforeCompile = (shader) => {
+    const compile = mat.onBeforeCompile;
+    mat.customProgramCacheKey = () => `${from}:${amount}:${meadow}:${billboard}:${!!mat.userData.seasonal}`;
+    mat.onBeforeCompile = (shader, renderer) => {
+      compile.call(mat, shader, renderer);
       shader.uniforms.uTime = this.wind.uTime;
       shader.uniforms.uWind = this.wind.uWind;
       shader.vertexShader = shader.vertexShader
@@ -767,6 +776,15 @@ export class World {
   }
 
   /** A wet road shines; dry asphalt doesn't. The reflectors light up after dark. */
+  setSeason(season: Season): void {
+    this.season.value = SEASONS.indexOf(season);
+    const water = this.water.material as THREE.MeshStandardMaterial;
+    const winter = season === "winter";
+    water.color.set(winter ? 0x20333e : 0x0e3a44);
+    water.roughness = winter ? 0.32 : 0.06;
+    water.normalScale.setScalar(winter ? 0.035 : 0.25);
+  }
+
   setLight(wet: number, night: number): void {
     for (const m of [this.roadMat, this.roadMatSolid, this.highwayMat]) {
       m.roughness = 0.88 - 0.55 * wet;
@@ -782,6 +800,10 @@ export class World {
 
   async prepareTextures(renderer: THREE.WebGLRenderer): Promise<void> {
     const textures = [...this.surfaces, this.detail, this.ripples];
+    for (const mesh of Object.values(this.plants)) {
+      const map = (mesh.material as THREE.MeshStandardMaterial).map;
+      if (map) textures.push(map);
+    }
     for (const mesh of Object.values(this.distantPlants)) {
       const mat = mesh.material as THREE.MeshStandardMaterial;
       if (mat.map) textures.push(mat.map);
@@ -1792,6 +1814,7 @@ export class World {
     }
     this.roadMat.map?.dispose();
     for (const kind of KINDS) {
+      (this.plants[kind].material as THREE.MeshStandardMaterial).map?.dispose();
       (this.plants[kind].material as THREE.Material).dispose();
       this.plants[kind].customDepthMaterial?.dispose();
     }

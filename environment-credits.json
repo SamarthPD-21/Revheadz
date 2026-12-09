@@ -22,5 +22,21 @@
     "files": "public/textures/cruise/rock.webp",
     "license": "CC0 1.0",
     "licenseUrl": "https://polyhaven.com/license"
+  },
+  {
+    "title": "EZ-Tree branching and leaf textures",
+    "author": "Daniel Greenheck",
+    "source": "https://github.com/dgreenheck/ez-tree",
+    "files": "public/textures/cruise/{pine,broad,bush}-{atlas,normal,leaves}.webp; components/cruise/*-mesh.json",
+    "license": "MIT \u00a9 2024 Daniel Greenheck",
+    "licenseUrl": "/licenses/ez-tree.txt"
+  },
+  {
+    "title": "EZ-Tree bark textures",
+    "author": "ambientCG",
+    "source": "https://github.com/dgreenheck/ez-tree/blob/main/src/app/public/textures/LICENSE.md",
+    "files": "public/textures/cruise/*-leaves.webp (bark panels)",
+    "license": "CC0 1.0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/"
   }
 ]

@@ -15,11 +15,19 @@ export function sceneryTexture(url: string): THREE.Texture {
   return texture;
 }
 
-export function impostorMaterial(kind: keyof typeof IMPOSTOR_SIZE): THREE.MeshStandardMaterial {
+export function impostorMaterial(kind: keyof typeof IMPOSTOR_SIZE, season = { value: 1 }): THREE.MeshStandardMaterial {
   const map = sceneryTexture(`/textures/cruise/${kind}-atlas.webp`);
   map.colorSpace = THREE.SRGBColorSpace;
   const normalMap = sceneryTexture(`/textures/cruise/${kind}-normal.webp`);
-  return new THREE.MeshStandardMaterial({ map, normalMap, alphaTest: 0.45, roughness: 1, side: THREE.DoubleSide });
+  const mat = new THREE.MeshStandardMaterial({ map, normalMap, alphaTest: 0.45, roughness: 1, side: THREE.DoubleSide });
+  if (kind !== "rock") {
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uSeason = season;
+      shader.vertexShader = shader.vertexShader.replace("#include <common>", "#include <common>\nuniform float uSeason;");
+    };
+    mat.userData.seasonal = true;
+  }
+  return mat;
 }
 
 export function sceneryTransition(mat: THREE.MeshStandardMaterial, quality: { value: number }, card: boolean, centre: { value: THREE.Vector2 }, reach = { value: 560 }, density = { value: 1 }): void {
@@ -33,7 +41,7 @@ export function sceneryTransition(mat: THREE.MeshStandardMaterial, quality: { va
     shader.uniforms.uSceneryReach = reach;
     shader.uniforms.uSceneryDensity = density;
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nuniform vec2 uSceneryCentre; varying float vSceneryDistance;" + (card ? " attribute float sceneryRank; varying float vSceneryRank; varying vec2 vSceneryNextUv; varying float vSceneryBlend;" : ""))
+      .replace("#include <common>", "#include <common>\nuniform vec2 uSceneryCentre; varying float vSceneryDistance;" + (card ? " attribute float sceneryRank; varying float vSceneryRank; varying float vSceneryHeight; varying vec2 vSceneryNextUv; varying float vSceneryBlend;" : ""))
       .replace("#include <begin_vertex>", `#include <begin_vertex>
         vSceneryDistance = length(uSceneryCentre - instanceMatrix[3].xz);
         ${card ? `vec2 eye = cameraPosition.xz - instanceMatrix[3].xz;
@@ -42,18 +50,25 @@ export function sceneryTransition(mat: THREE.MeshStandardMaterial, quality: { va
         float frame = mod(angle * ${(SCENERY_VIEWS / (Math.PI * 2)).toFixed(10)} + ${SCENERY_VIEWS.toFixed(1)}, ${SCENERY_VIEWS.toFixed(1)});
         vSceneryBlend = fract(frame);
         vSceneryRank = sceneryRank;
+        vSceneryHeight = uv.y;
         float inset = clamp(uv.x, 0.002, 0.998);
         vSceneryNextUv = vec2((inset + mod(floor(frame) + 1.0, ${SCENERY_VIEWS.toFixed(1)})) / ${SCENERY_VIEWS.toFixed(1)}, uv.y);
         vMapUv = vec2((inset + floor(frame)) / ${SCENERY_VIEWS.toFixed(1)}, uv.y);
+        ${mat.userData.seasonal ? `float treeSeed = fract(sin(dot(instanceMatrix[3].xz, vec2(12.9898,78.233))) * 43758.5453);
+        float variety = step(0.5, treeSeed);
+        float season = uSeason > 1.5 && uSeason < 2.5 && treeSeed < 0.15 ? 1.0 : uSeason;
+        float row = 7.0 - (season * 2.0 + variety);
+        vMapUv.y = (clamp(uv.y, 0.002, 0.998) + row) / 8.0;
+        vSceneryNextUv.y = vMapUv.y;` : ""}
         vNormalMapUv = vMapUv;` : ""}`);
     shader.vertexShader = shader.vertexShader.replace("#include <project_vertex>", `#include <project_vertex>
       float sceneryEnd = mix(75.0, 95.0, step(0.5, uSceneryQuality));
       if (${card ? "vSceneryDistance < sceneryEnd - 12.0" : "vSceneryDistance > sceneryEnd"}) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);`)
       .replace("uniform vec2 uSceneryCentre;", "uniform vec2 uSceneryCentre; uniform float uSceneryQuality;");
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", "#include <common>\nuniform float uSceneryQuality; varying float vSceneryDistance;" + (card ? " uniform float uSceneryReach; uniform float uSceneryDensity; varying float vSceneryRank; varying vec2 vSceneryNextUv; varying float vSceneryBlend;" : ""))
+      .replace("#include <common>", "#include <common>\nuniform float uSceneryQuality; varying float vSceneryDistance;" + (card ? " uniform float uSceneryReach; uniform float uSceneryDensity; varying float vSceneryRank; varying float vSceneryHeight; varying vec2 vSceneryNextUv; varying float vSceneryBlend;" : ""))
       .replace("#include <color_fragment>", `#include <color_fragment>
-        ${card ? "diffuseColor.rgb *= mix(0.72, 1.0, smoothstep(0.0, 0.3, vMapUv.y));" : ""}`)
+        ${card ? "diffuseColor.rgb *= mix(0.72, 1.0, smoothstep(0.0, 0.3, vSceneryHeight));" : ""}`)
       .replace("#include <alphatest_fragment>", `#include <alphatest_fragment>
         float end = mix(75.0, 95.0, step(0.5, uSceneryQuality));
         float fade = smoothstep(end - 12.0, end, vSceneryDistance);
