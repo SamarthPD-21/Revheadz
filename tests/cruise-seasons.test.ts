@@ -1,3 +1,4 @@
+import { surfaceGrip } from "../lib/cruise/handling";
 import { describe, expect, it } from "vitest";
 import { drivingSeason, SEASONS, winterGrip } from "../lib/cruise/seasons";
 import { CruiseScene } from "../components/cruise/scene";
@@ -30,7 +31,7 @@ describe("Cruise seasons", () => {
   it("feeds snow through the live surface and loose-ground grip path", () => {
     const scene = Object.assign(Object.create(CruiseScene.prototype), {
       footing: { road: true, depth: 0, dry: 0.2 },
-      chassis: { tyre: 1.1, offRoad: 0.7 }, atmo: { light: { wet: 0 } },
+      chassis: { tyre: 1.1, offRoad: 0.7 }, atmo: { light: { wet: 0 } }, weather: { wet: 0 }, heave: { velocity: 0 }, prevV: 0,
       season: "summer", fx: 100, fz: 40, airborne: false,
     });
     const summer = scene.grip();
@@ -39,7 +40,7 @@ describe("Cruise seasons", () => {
     expect(scene.ground().name).toBe("Packed snow / ice");
     scene.footing.road = false;
     expect(scene.ground().loose).toBe(true);
-    expect(scene.grip()).toBeCloseTo(winterGrip(0.7, false, 100, 40) * 1.1 * 0.7);
+    expect(scene.grip()).toBeCloseTo(surfaceGrip(scene.chassis, winterGrip(0.7, false, 100, 40), true));
     scene.footing.depth = 0.4;
     expect(scene.ground().name).toBe("Water");
   });
