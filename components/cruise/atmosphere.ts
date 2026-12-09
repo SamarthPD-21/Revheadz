@@ -1,8 +1,14 @@
 import * as THREE from "three";
+import { SEASONS, type Season } from "../../lib/cruise/seasons";
 import { Lensflare, LensflareElement } from "three/examples/jsm/objects/Lensflare.js";
 import { Sky } from "three/examples/jsm/objects/Sky.js";
 import { mulberry32, smoothstep } from "../../lib/cruise/noise";
 import { snapShadowFocus } from "../../lib/cruise/shadows";
+
+const WINTER_SUN = new THREE.Color(0xc4d8ed);
+const WINTER_GROUND = new THREE.Color(0x9caebd);
+const WINTER_HAZE = new THREE.Color(0xb0c5d4);
+const AUTUMN_HAZE = new THREE.Color(0xc0a080);
 
 export type Weather = "clear" | "haze" | "fog" | "rain";
 
@@ -266,11 +272,11 @@ export class Atmosphere {
   }
 
   /** Sets the hour, weather and reflections. */
-  set(hour: number, weather: Weather, scene: THREE.Scene): void {
+  set(hour: number, weather: Weather, scene: THREE.Scene, season: Season = "summer"): void {
     // the sun: up at 6:00, highest at 12:45, down at 19:30; under the horizon all night
     const dayFrac = (hour - 6) / 13.5;
     const nightFrac = (((hour - 19.5) % 24) + 24) % 24 / 10.5;
-    const elevation = dayFrac >= 0 && dayFrac <= 1 ? 55 * Math.sin(dayFrac * Math.PI) : -20 * Math.sin(nightFrac * Math.PI);
+    const elevation = dayFrac >= 0 && dayFrac <= 1 ? (season === "winter" ? 28 : season === "autumn" ? 43 : 55) * Math.sin(dayFrac * Math.PI) : -20 * Math.sin(nightFrac * Math.PI);
     const azimuth = 100 + ((hour - 6) / 13.5) * 160;
     const phi = THREE.MathUtils.degToRad(90 - elevation);
     const theta = THREE.MathUtils.degToRad(azimuth);
@@ -315,6 +321,11 @@ export class Atmosphere {
     const fog = this.light.fog.copy(DUSK_FOG).lerp(DAY_FOG, smoothstep(2, 22, elevation));
     fog.lerp(NIGHT_FOG, night);
     fog.lerp(this.greyFog.copy(GREY).multiplyScalar(0.12 + 0.88 * day), cloudy * 0.85);
+    if (season === "winter") {
+      this.sun.color.lerp(WINTER_SUN, 0.35);
+      this.hemi.groundColor.lerp(WINTER_GROUND, day * 0.65);
+      fog.lerp(WINTER_HAZE, day * 0.25);
+    } else if (season === "autumn") fog.lerp(AUTUMN_HAZE, day * 0.18);
     const density = DENSITY[weather];
     // the same fog object, changed in place (a new one would make every material re-check its shader)
     if (scene.fog instanceof THREE.FogExp2) {
@@ -355,7 +366,7 @@ export class Atmosphere {
     scene.environmentIntensity = 0.15 + 0.3 * day;
 
     // reflections: re-filter the sky when the light has moved on enough to notice
-    const key = Math.round(elevation / 5) + WEATHER[weather] * 32;
+    const key = Math.round(elevation / 5) + WEATHER[weather] * 32 + (SEASONS.indexOf(season) + 1) * 256;
     if (key !== this.envKey) {
       this.envKey = key;
       let next = this.environments.get(key);

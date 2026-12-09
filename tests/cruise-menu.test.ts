@@ -24,11 +24,19 @@ function menu(patch: Partial<Settings> = {}) {
 }
 
 describe("cruise menu", () => {
+  it("offers fixed seasons and a slow year alongside weather", () => {
+    const html = menu({ season: "winter", seasonCycle: true });
+    expect(html).toContain("Time, weather &amp; season");
+    expect(html).toContain("Let seasons pass");
+    for (const season of ["Spring", "Summer", "Autumn", "Winter"]) expect(html).toContain(season);
+    expect(html).toContain('aria-pressed="true">Winter');
+  });
+
   it("keeps every settings control in one named dialog with folded details", () => {
     const html = menu();
     expect(html).toContain('<dialog');
     expect(html).toContain('aria-labelledby="cruise-menu-title"');
-    for (const group of ["Gearbox", "Steering", "Driver aids", "Time of day", "Weather", "Camera", "Quality preset", "Resolution", "Frame rate", "Render distance", "Trees and grass", "Shadows"]) {
+    for (const group of ["Gearbox", "Steering", "Driver aids", "Time of day", "Weather", "Season", "Camera", "Quality preset", "Resolution", "Frame rate", "Render distance", "Trees and grass", "Shadows"]) {
       expect(html).toContain(`role="group" aria-label="${group}"`);
     }
     for (const label of ["Field of view", "Engine volume", "Wind and rain volume", "ABS", "Traction control", "Stability control"]) {

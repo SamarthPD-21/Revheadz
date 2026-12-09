@@ -461,7 +461,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         if (left !== 0) {
           const s = settingsRef.current;
           const first = left < 0;
-          left = scene.warmStep({ hour: hourRef.current, weather: s.weather, camera: s.camera }, WARM_SLICE_MS, first);
+          left = scene.warmStep({ hour: hourRef.current, weather: s.weather, camera: s.camera, season: s.season, seasonCycle: s.seasonCycle }, WARM_SLICE_MS, first);
           if (first) total = left + 1;
           parts.road = 1 - left / total;
         }
@@ -545,7 +545,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         speedKmh: sim.state.speedKmh, reverse: sim.state.gear === -1,
         throttle: sim.input.throttle, brake: sim.input.brake, wheelspin: sim.state.wheelspin ?? 0,
         locked: Boolean(sim.state.locked), handbrake: sim.input.handbrake, steer, ignition: running,
-      }, { hour: hourRef.current, weather: s.weather, camera: s.camera });
+      }, { hour: hourRef.current, weather: s.weather, camera: s.camera, season: s.season, seasonCycle: s.seasonCycle });
       // heading back down the road, or up to where it's closed: tell them to turn round
       const warnEl = warnRef.current;
       if (warnEl && warnEl.dataset.kind !== (scene.warning ?? "")) {

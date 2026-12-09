@@ -1,4 +1,5 @@
 import type { CameraMode, Graphics, Weather } from "./scene";
+import type { Season } from "../../lib/cruise/seasons";
 import { RANGES } from "./world";
 
 /** Everything the cruise screen remembers between visits. */
@@ -7,6 +8,8 @@ export interface Settings {
   /** Let the day go by: an hour every minute. */
   cycle: boolean;
   weather: Weather;
+  season: Season;
+  seasonCycle: boolean;
   camera: CameraMode;
   autopilot: boolean;
   /** Who changes gear: you (E / Q), or the car. */
@@ -46,6 +49,8 @@ export const DEFAULTS: Settings = {
   hour: 18.85,
   cycle: true,
   weather: "clear",
+  season: "summer",
+  seasonCycle: false,
   camera: "chase",
   autopilot: false,
   gears: "auto",

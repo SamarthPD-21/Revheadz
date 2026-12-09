@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { drivingSeason, winterGrip, type Season } from "../../lib/cruise/seasons";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
@@ -73,6 +74,8 @@ export interface Place {
 export type RoadWarning = "wrong-way" | "closed" | null;
 
 export interface Look {
+  season?: Season;
+  seasonCycle?: boolean;
   hour: number;
   weather: Weather;
   camera: CameraMode;
@@ -183,6 +186,10 @@ export class CruiseScene {
   private readonly rand = mulberry32(77);
   private lastHour = NaN;
   private lastWeather: Weather | null = null;
+  private season: Season = "summer";
+  private seasonStart = "summer";
+  private seasonAt = 0;
+  private seasonCycle = false;
   private shownHour = 12.5;
   private requestedHour = NaN;
   private hourFrom = 12.5;
@@ -554,6 +561,7 @@ export class CruiseScene {
     const f = this.footing;
     if (!f) return { name: "Tarmac", mu: 1, loose: false };
     if (f.depth > 0.05) return { name: "Water", mu: 0.35, loose: true };
+    if (this.season === "winter") return { name: f.road ? "Packed snow / ice" : "Loose snow", mu: winterGrip(this.chassis.offRoad, f.road, this.fx, this.fz), loose: !f.road };
     if (f.road) return this.atmo.light.wet > 0 ? { name: "Wet tarmac", mu: 0.72, loose: false } : { name: "Tarmac", mu: 1, loose: false };
     const wet = this.atmo.light.wet > 0 ? 0.8 : 1;
     // grass grips better than loose dry dirt and sand
@@ -1030,6 +1038,17 @@ export class CruiseScene {
   }
 
   private applyLook(look: Look, force: boolean) {
+    const start = look.season ?? "summer";
+    const cycle = look.seasonCycle ?? false;
+    if (start !== this.seasonStart || cycle !== this.seasonCycle) {
+      this.seasonStart = start;
+      this.seasonCycle = cycle;
+      this.seasonAt = this.time;
+    }
+    const season = drivingSeason(start, this.time - this.seasonAt, cycle);
+    const seasonChanged = season !== this.season;
+    this.season = season;
+    if (seasonChanged || force) this.world.setSeason(season);
     const now = performance.now() / 1000;
     if (force || !Number.isFinite(this.requestedHour)) {
       this.shownHour = this.requestedHour = this.hourFrom = look.hour;
@@ -1046,10 +1065,10 @@ export class CruiseScene {
       this.requestedHour = look.hour;
     }
     this.shownHour = easeHour(this.hourFrom, this.requestedHour, now - this.hourAt);
-    if (!force && this.shownHour === this.lastHour && look.weather === this.lastWeather) return;
+    if (!force && !seasonChanged && this.shownHour === this.lastHour && look.weather === this.lastWeather) return;
     this.lastHour = this.shownHour;
     this.lastWeather = look.weather;
-    this.atmo.set(this.shownHour, look.weather, this.scene);
+    this.atmo.set(this.shownHour, look.weather, this.scene, season);
     const L = this.atmo.light;
     this.reflections.setLight(L.elevation, this.atmo.hemi.color);
     this.world.setLight(L.wet, L.night);

@@ -163,11 +163,14 @@ export function SettingsPanel({ settings: s, update, fps, renderScale, accent, c
           <Row label={`Road #${road}`} />
           <div className="menu-actions"><button type="button" className="chip" onClick={onNewRoad}>New road</button></div>
           </MenuSection>
-          <MenuSection label="Time of day & weather" value={`${String(Math.floor(hour)).padStart(2, "0")}:${String(Math.floor((hour % 1) * 60)).padStart(2, "0")} · ${s.weather}`}>
+          <MenuSection label="Time, weather & season" value={`${String(Math.floor(hour)).padStart(2, "0")}:${String(Math.floor((hour % 1) * 60)).padStart(2, "0")} · ${s.weather} · ${s.season}`}>
             <Row label="Time of day" />
             <Segmented label="Time of day" options={MOMENTS} value={MOMENTS.find((m) => Math.abs(Number(m.id) - hour) < 0.12)?.id ?? ""} onPick={(v) => update({ hour: Number(v) })} />
             <Toggle label="Let time pass" on={s.cycle} onToggle={() => update({ cycle: !s.cycle, hour })} />
             <Row label="Weather" /><Segmented label="Weather" options={WEATHERS} value={s.weather} onPick={(weather) => update({ weather })} />
+            <Row label="Season" />
+            <Segmented label="Season" options={SEASONS} value={s.season} onPick={(season) => update({ season })} />
+            <Toggle label="Let seasons pass · 30 min each" on={s.seasonCycle} onToggle={() => update({ seasonCycle: !s.seasonCycle })} />
           </MenuSection>
           <MenuSection label="Camera" value={CAMERA_LABEL[s.camera]}>
             <Segmented label="Camera" options={CAMERA_MODES.map((id) => ({ id, label: CAMERA_LABEL[id] }))} value={s.camera} onPick={(camera) => update({ camera })} />
@@ -217,6 +220,7 @@ export function SettingsPanel({ settings: s, update, fps, renderScale, accent, c
   );
 }
 
+const SEASONS = [{ id: "spring", label: "Spring" }, { id: "summer", label: "Summer" }, { id: "autumn", label: "Autumn" }, { id: "winter", label: "Winter" }] as const;
 const MOMENTS = [{ id: "6.5", label: "Sunrise" }, { id: "12.5", label: "Day" }, { id: "18.95", label: "Golden" }, { id: "19.75", label: "Dusk" }, { id: "23", label: "Night" }];
 const WEATHERS = [{ id: "clear", label: "Clear" }, { id: "haze", label: "Haze" }, { id: "fog", label: "Fog" }, { id: "rain", label: "Rain" }] as const;
 
