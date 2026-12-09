@@ -167,6 +167,15 @@ export function tractionLimit(c: Chassis, mu: number, accel: number, grade: numb
   return c.bike ? Math.min(grip, (c.massKg * G * c.wheelbase * c.front) / c.cgHeight) : grip;
 }
 
+/** Loose ground favours tread and compliance rather than a slick tyre's tarmac rating. */
+export function surfaceGrip(c: Chassis, mu: number, loose: boolean): number {
+  return loose ? mu * Math.min(1.4, 0.35 + c.offRoad * 0.65) : mu * c.tyre;
+}
+
+export function looseResistance(c: Chassis, dry: number, speed: number): number {
+  return ((0.025 + 0.035 * dry) / Math.max(0.65, c.offRoad)) * c.massKg * G * Math.min(1, Math.abs(speed) / 5);
+}
+
 /** The most braking force the tyres can take before they lock, N (a bike's rear lifts first). */
 export function brakeLimit(c: Chassis, mu: number, v: number): number {
   const grip = mu * (c.along ?? 1) * ALONG_BRAKE * (c.massKg * G + c.downforce * v * v);
@@ -210,6 +219,8 @@ export interface Controls {
   assisted?: boolean;
   /** How far the ground leans across the car, rad (+: its right side lower): gravity pulls it that way. */
   bank?: number;
+  /** Loose ground has a wider, gentler slip curve. */
+  loose?: boolean;
 }
 
 /** How far the wheel can be turned at a speed: lots when parking, a little at speed (like a real rack's feel). */
@@ -224,6 +235,8 @@ export const steerLock = (vx: number) => Math.min(0.55, Math.max(0.055, 0.55 / (
  */
 const FRONT = { stiffness: 20, shape: 1.42 };
 const REAR = { stiffness: 30, shape: 1.25 };
+const LOOSE_FRONT = { stiffness: 5.5, shape: 1.12 };
+const LOOSE_REAR = { stiffness: 10, shape: 1.08 };
 type Tyre = typeof FRONT;
 /**
  * The steering a bend needs beyond its geometry, rad per m/s² of cornering: that's the
@@ -262,6 +275,8 @@ export function tyreForce(alpha: number, load: number, peak: number, t: Tyre = F
  */
 export function stepHandling(m: Motion, c: Chassis, u: Controls, dt: number): number {
   const vx = Math.max(0, u.vx);
+  const frontTyre = u.loose ? LOOSE_FRONT : FRONT;
+  const rearTyre = u.loose ? LOOSE_REAR : REAR;
   const aids = u.aids ?? c.aids;
   const L = c.wheelbase;
   const a = L * (1 - c.front); // centre of mass to front axle
@@ -314,7 +329,7 @@ export function stepHandling(m: Motion, c: Chassis, u: Controls, dt: number): nu
   const lockLossR = u.locked ? 0.6 : 1;
   // how hard it's braking, 0-1: the steadier hand below scales with it
   const braking = Math.min(1, brake / (mass * G * 0.6));
-  const balanceR = c.bike ? 1.1 : 1.06;
+  const balanceR = c.bike ? 1.1 : u.loose ? 1.12 : 1.06;
   const bankPull = G * Math.sin(Math.max(-0.6, Math.min(0.6, u.bank ?? 0)));
 
   let sliding = 0;
@@ -334,8 +349,8 @@ export function stepHandling(m: Motion, c: Chassis, u: Controls, dt: number): nu
     const tcEase = aids.tc ? 1 - Math.min(1, Math.max(0, (Math.abs(aR) - 0.05) / 0.08)) : 1;
     const pr = pushR0 * tcEase;
     const maxR = grip * balanceR * fzR * Math.sqrt(1 - pr * pr) * lockLossR * lateralLoss(c, ay, fzR, 1 - c.rollFront);
-    const fF = tyreForce(aF, fzF, maxF, FRONT);
-    const fR = tyreForce(aR, fzR, maxR, REAR);
+    const fF = tyreForce(aF, fzF, maxF, frontTyre);
+    const fR = tyreForce(aR, fzR, maxR, rearTyre);
     const cosD = Math.cos(m.delta);
     m.vy += ((fF * cosD + fR) / mass - vx * m.r + bankPull) * h;
     m.r += ((a * fF * cosD - b * fR) / Iz) * h;
@@ -363,18 +378,18 @@ export function stepHandling(m: Motion, c: Chassis, u: Controls, dt: number): nu
       m.r += (asked - m.r) * Math.min(1, braking * (u.locked ? 6 : 3) * h);
       m.vy *= 1 - Math.min(1, braking * 1.5 * h);
     }
-    // the engine sets the speed along the car, so keep the slide within ~45 degrees and the yaw
-    // within what grip could ever turn (a real spin stays a huge slide here, never a blow-up)
-    const maxVy = vx + 0.3;
+    // The engine sets speed along the car: keep loose-ground slides catchable, and yaw within
+    // what grip can turn. On tarmac a spin can carry more sideways speed.
+    const maxVy = (u.loose ? vx * 0.55 : vx) + 0.3;
     if (Math.abs(m.vy) > maxVy) m.vy = Math.sign(m.vy) * maxVy;
-    const rLimit = (grip * G * 2.2) / Math.max(v, 3) + 0.6;
+    const rLimit = u.loose ? (grip * G * 1.15) / Math.max(v, 3) + 0.03 : (grip * G * 2.2) / Math.max(v, 3) + 0.6;
     if (Math.abs(m.r) > rLimit) m.r = Math.sign(m.r) * rLimit;
     scrub += lost / steps;
     // how far the tyres are towards (or past) the slip angle where they grip best
-    const peakF = (peakBA(FRONT) * FRONT.shape * Math.max(1, maxF)) / (FRONT.stiffness * fzF);
-    const peakR = (peakBA(REAR) * REAR.shape * Math.max(1, maxR)) / (REAR.stiffness * fzR);
+    const peakF = (peakBA(frontTyre) * frontTyre.shape * Math.max(1, maxF)) / (frontTyre.stiffness * fzF);
+    const peakR = (peakBA(rearTyre) * rearTyre.shape * Math.max(1, maxR)) / (rearTyre.stiffness * fzR);
     // (a front tyre pushed wide squeals more than it smokes; the rear sliding is what smokes)
-    sliding = Math.max((Math.abs(aF) / peakF) * 0.6, Math.abs(aR) / peakR);
+    sliding = Math.max((Math.abs(aF) / (u.loose ? 0.14 : peakF)) * 0.6, Math.abs(aR) / (u.loose ? 0.16 : peakR));
   }
   // slow: plain geometry, and nothing to slide on
   const w = Math.min(1, Math.max(0, (vx - 1) / 3));

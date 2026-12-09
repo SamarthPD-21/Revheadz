@@ -1,5 +1,7 @@
 import { ramp } from "../../lib/audio/util";
 
+export const looseTyreGain = (speedKmh: number) => 0.065 * Math.min(1, (Math.abs(speedKmh) / 75) ** 1.5);
+
 /** What the tyres are doing, for their sound. */
 export interface TyreSound {
   /** 0-1 how hard they're sliding (a drift, scrubbing wide) or spinning. */
@@ -94,11 +96,11 @@ export class Ambience {
     src(0.8).connect(df).connect(dg).connect(this.master);
     const cf = ctx.createBiquadFilter();
     cf.type = "bandpass";
-    cf.frequency.value = 1300;
+    cf.frequency.value = 520;
     cf.Q.value = 0.6;
     const cg = ctx.createGain();
     cg.gain.value = 0;
-    src(1.3).connect(cf).connect(cg).connect(this.master);
+    src(0.85).connect(cf).connect(cg).connect(this.master);
     const qf = ctx.createBiquadFilter();
     qf.type = "bandpass";
     qf.frequency.value = 1050;
@@ -115,6 +117,7 @@ export class Ambience {
   }
 
   update(speedKmh: number, raining: boolean, tyres: TyreSound = { slide: 0, surface: "road" }): void {
+    speedKmh = Math.abs(speedKmh);
     const ctx = this.ctx;
     if (!ctx || !this.wind || !this.rain) return;
     const road = this.road;
@@ -123,7 +126,7 @@ export class Ambience {
       const onRoad = tyres.surface === "road";
       ramp(road.drone.gain, onRoad ? 0.05 + 0.4 * moving : 0.02, ctx, 0.15);
       ramp(road.droneF.frequency, 80 + 140 * moving, ctx, 0.2);
-      ramp(road.crunch.gain, tyres.surface === "loose" ? 0.05 + 0.45 * Math.min(1, speedKmh / 60) : 0, ctx, 0.12);
+      ramp(road.crunch.gain, tyres.surface === "loose" ? looseTyreGain(speedKmh) : 0, ctx, 0.35);
       // a squeal on tarmac only; it wavers in pitch as the tyres chatter
       const squeal = onRoad && speedKmh > 3 ? Math.min(1, tyres.slide * 1.3) : 0;
       ramp(road.squeal.gain, squeal * squeal * 0.9, ctx, 0.06);
