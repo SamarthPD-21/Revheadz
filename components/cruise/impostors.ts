@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { SCENERY_FADE, SCENERY_THINNING, SCENERY_VIEWS } from "../../lib/cruise/scenery";
 
 export const IMPOSTOR_SIZE = {
   pine: [4.5, 7, 0], broad: [7.2, 7, 0], bush: [4, 2, -0.5], rock: [3.6, 2, -0.7],
@@ -21,7 +22,7 @@ export function impostorMaterial(kind: keyof typeof IMPOSTOR_SIZE): THREE.MeshSt
   return new THREE.MeshStandardMaterial({ map, normalMap, alphaTest: 0.45, roughness: 1, side: THREE.DoubleSide });
 }
 
-export function sceneryTransition(mat: THREE.MeshStandardMaterial, quality: { value: number }, card: boolean, centre: { value: THREE.Vector2 }): void {
+export function sceneryTransition(mat: THREE.MeshStandardMaterial, quality: { value: number }, card: boolean, centre: { value: THREE.Vector2 }, reach = { value: 560 }, density = { value: 1 }): void {
   const compile = mat.onBeforeCompile;
   const key = mat.customProgramCacheKey();
   mat.customProgramCacheKey = () => `${key}:scenery:${card}`;
@@ -29,22 +30,28 @@ export function sceneryTransition(mat: THREE.MeshStandardMaterial, quality: { va
     compile.call(mat, shader, renderer);
     shader.uniforms.uSceneryQuality = quality;
     shader.uniforms.uSceneryCentre = centre;
+    shader.uniforms.uSceneryReach = reach;
+    shader.uniforms.uSceneryDensity = density;
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nuniform vec2 uSceneryCentre; varying float vSceneryDistance;")
+      .replace("#include <common>", "#include <common>\nuniform vec2 uSceneryCentre; varying float vSceneryDistance;" + (card ? " attribute float sceneryRank; varying float vSceneryRank; varying vec2 vSceneryNextUv; varying float vSceneryBlend;" : ""))
       .replace("#include <begin_vertex>", `#include <begin_vertex>
         vSceneryDistance = length(uSceneryCentre - instanceMatrix[3].xz);
         ${card ? `vec2 eye = cameraPosition.xz - instanceMatrix[3].xz;
         vec2 localEye = mat2(instanceMatrix[0].x, instanceMatrix[2].x, instanceMatrix[0].z, instanceMatrix[2].z) * eye;
         float angle = atan(localEye.x, localEye.y);
-        float frame = mod(floor(angle * 1.273239545 + 0.5) + 8.0, 8.0);
-        vMapUv = vec2((uv.x + frame) / 8.0, uv.y);
+        float frame = mod(angle * ${(SCENERY_VIEWS / (Math.PI * 2)).toFixed(10)} + ${SCENERY_VIEWS.toFixed(1)}, ${SCENERY_VIEWS.toFixed(1)});
+        vSceneryBlend = fract(frame);
+        vSceneryRank = sceneryRank;
+        float inset = clamp(uv.x, 0.002, 0.998);
+        vSceneryNextUv = vec2((inset + mod(floor(frame) + 1.0, ${SCENERY_VIEWS.toFixed(1)})) / ${SCENERY_VIEWS.toFixed(1)}, uv.y);
+        vMapUv = vec2((inset + floor(frame)) / ${SCENERY_VIEWS.toFixed(1)}, uv.y);
         vNormalMapUv = vMapUv;` : ""}`);
     shader.vertexShader = shader.vertexShader.replace("#include <project_vertex>", `#include <project_vertex>
       float sceneryEnd = mix(75.0, 95.0, step(0.5, uSceneryQuality));
       if (${card ? "vSceneryDistance < sceneryEnd - 12.0" : "vSceneryDistance > sceneryEnd"}) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);`)
       .replace("uniform vec2 uSceneryCentre;", "uniform vec2 uSceneryCentre; uniform float uSceneryQuality;");
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", "#include <common>\nuniform float uSceneryQuality; varying float vSceneryDistance;")
+      .replace("#include <common>", "#include <common>\nuniform float uSceneryQuality; varying float vSceneryDistance;" + (card ? " uniform float uSceneryReach; uniform float uSceneryDensity; varying float vSceneryRank; varying vec2 vSceneryNextUv; varying float vSceneryBlend;" : ""))
       .replace("#include <color_fragment>", `#include <color_fragment>
         ${card ? "diffuseColor.rgb *= mix(0.72, 1.0, smoothstep(0.0, 0.3, vMapUv.y));" : ""}`)
       .replace("#include <alphatest_fragment>", `#include <alphatest_fragment>
@@ -52,5 +59,21 @@ export function sceneryTransition(mat: THREE.MeshStandardMaterial, quality: { va
         float fade = smoothstep(end - 12.0, end, vSceneryDistance);
         float screenDoor = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
         if (${card ? "screenDoor >= fade" : "screenDoor < fade"}) discard;`);
+    if (card) {
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <map_fragment>", `
+          float coverage = uSceneryDensity * (1.0 - smoothstep(uSceneryReach - ${SCENERY_FADE.toFixed(1)}, uSceneryReach, vSceneryDistance)) / max(1.0, vSceneryDistance * ${SCENERY_THINNING});
+          float coverageDoor = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+          if (coverageDoor >= clamp((coverage - vSceneryRank) / 0.08 + 0.5, 0.0, 1.0)) discard;
+          vec4 sceneryA = texture2D(map, vMapUv);
+          vec4 sceneryB = texture2D(map, vSceneryNextUv);
+          vec2 sceneryWeights = vec2((1.0 - vSceneryBlend) * sceneryA.a, vSceneryBlend * sceneryB.a);
+          float sceneryAlpha = sceneryWeights.x + sceneryWeights.y;
+          diffuseColor *= vec4((sceneryA.rgb * sceneryWeights.x + sceneryB.rgb * sceneryWeights.y) / max(0.0001, sceneryAlpha), sceneryAlpha);`)
+        .replace("#include <normal_fragment_maps>", THREE.ShaderChunk.normal_fragment_maps.replace(
+          "vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;",
+          `vec3 mapN = normalize((texture2D(normalMap, vNormalMapUv).xyz * 2.0 - 1.0) * sceneryWeights.x + (texture2D(normalMap, vSceneryNextUv).xyz * 2.0 - 1.0) * sceneryWeights.y + vec3(0.0, 0.0, 0.0001));`,
+        ));
+    }
   };
 }
