@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { CAMERA_MODES } from "./scene";
+import { CAMERA_LABEL } from "./cameraMode";
 import type { Aids } from "../../lib/cruise/handling";
 import { PRESETS, presetOf, type Settings } from "./settings";
 import { askTiltPermission } from "./tiltSteer";
@@ -22,8 +23,6 @@ interface Props {
   road: number;
   muted: boolean;
   onMute: () => void;
-  onFullscreen: () => void;
-  onReset: () => void;
   onNewRoad: () => void;
 }
 
@@ -64,7 +63,7 @@ const SHADOWS: { id: Settings["shadows"]; label: string }[] = [
   { id: "high", label: "High" },
 ];
 
-export function SettingsPanel({ settings: s, update, fps, renderScale, accent, car, onClose, carPicker, instruments, hour, road, muted, onMute, onFullscreen, onReset, onNewRoad }: Props) {
+export function SettingsPanel({ settings: s, update, fps, renderScale, accent, car, onClose, carPicker, instruments, hour, road, muted, onMute, onNewRoad }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [tiltRefused, setTiltRefused] = useState(false);
   const preset = presetOf(s);
@@ -162,7 +161,7 @@ export function SettingsPanel({ settings: s, update, fps, renderScale, accent, c
           })}
           </details>
           <Row label={`Road #${road}`} />
-          <div className="menu-actions"><button type="button" className="chip" onClick={onReset}>Back to the road</button><button type="button" className="chip" onClick={onNewRoad}>New road</button></div>
+          <div className="menu-actions"><button type="button" className="chip" onClick={onNewRoad}>New road</button></div>
           </MenuSection>
           <MenuSection label="Time of day & weather" value={`${String(Math.floor(hour)).padStart(2, "0")}:${String(Math.floor((hour % 1) * 60)).padStart(2, "0")} · ${s.weather}`}>
             <Row label="Time of day" />
@@ -211,7 +210,7 @@ export function SettingsPanel({ settings: s, update, fps, renderScale, accent, c
             </details>
           </section>
           <MenuSection label="Instruments" value="Gauges & trip" lazy>{instruments}</MenuSection>
-          <div className="menu-footer"><button type="button" className="chip" onClick={onFullscreen}>Fullscreen</button><span>Changes saved as you go</span></div>
+          <div className="menu-footer"><span>Changes saved as you go</span></div>
         </div>
       </div>
     </dialog>
@@ -220,7 +219,7 @@ export function SettingsPanel({ settings: s, update, fps, renderScale, accent, c
 
 const MOMENTS = [{ id: "6.5", label: "Sunrise" }, { id: "12.5", label: "Day" }, { id: "18.95", label: "Golden" }, { id: "19.75", label: "Dusk" }, { id: "23", label: "Night" }];
 const WEATHERS = [{ id: "clear", label: "Clear" }, { id: "haze", label: "Haze" }, { id: "fog", label: "Fog" }, { id: "rain", label: "Rain" }] as const;
-const CAMERA_LABEL = { chase: "Chase", far: "Far", hood: "Bonnet", drone: "Drone", cinematic: "Film" };
+
 
 function MenuSection({ label, value, children, lazy = false }: { label: string; value: string; children: ReactNode; lazy?: boolean }) {
   const [open, setOpen] = useState(false);

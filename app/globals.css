@@ -1311,7 +1311,10 @@ button.menu-option:hover { background: #17171d; }
 .cruise-menu .track-gauge canvas { width: 100%; height: 100%; }
 .cruise-menu .cruise-control-help { margin-top: 8px; }
 .cruise-menu :focus-visible { outline: 2px solid var(--menu-accent); outline-offset: 3px; }
-.cruise-menu-button { position: absolute; top: max(10px, env(safe-area-inset-top)); right: max(14px, env(safe-area-inset-right)); z-index: 41; background: rgb(12 19 23 / 78%); border-color: rgb(255 255 255 / 15%); color: #eef4f2; min-width: 44px; min-height: 44px; pointer-events: auto; }
+.cruise-quick-actions { position: absolute; top: max(10px, env(safe-area-inset-top)); right: max(14px, env(safe-area-inset-right)); z-index: 41; display: flex; align-items: flex-start; gap: 8px; pointer-events: none; }
+.cruise-quick-actions > * { pointer-events: auto; }
+.cruise-quick-button, .cruise-menu-button { position: relative; background: rgb(12 19 23 / 78%); border-color: rgb(255 255 255 / 15%); color: #eef4f2; width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
+.cruise-quick-note { position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); padding: 3px 7px; border-radius: 999px; background: rgb(12 19 23 / 88%); border: 1px solid rgb(255 255 255 / 12%); color: #eef4f2; font-size: 10px; line-height: 1; white-space: nowrap; pointer-events: none; }
 @media (max-width: 600px) {
   .menu-heading { padding: max(16px, env(safe-area-inset-top)) 20px 14px; }
   .menu-scroll { padding-left: 20px; padding-right: 20px; }
@@ -1325,5 +1328,12 @@ button.menu-option:hover { background: #17171d; }
 .cruise-menu .track-toggle::before { display: none; }
 .cruise-menu .track-toggle[aria-pressed="true"]::after { content: "✓"; margin-left: 8px; color: var(--menu-accent); }
 .cruise:not([data-idle="1"]):not([data-hidden="1"]) > .drive-header { z-index: 40; pointer-events: auto; }
-.cruise > .drive-header { padding-right: 72px; }
-.cruise[data-hidden="1"] > .cruise-menu-button { opacity: 0; pointer-events: none; }
+.cruise > .drive-header { padding-right: max(236px, calc(env(safe-area-inset-right) + 222px)); }
+.cruise[data-hidden="1"] > .cruise-quick-actions { opacity: 0; pointer-events: none; }
+@media (max-width: 520px) {
+  /* a narrow phone stacks them down the right edge so the car's name keeps the top bar */
+  .cruise-quick-actions { flex-direction: column; }
+  .cruise-quick-note { top: 50%; left: auto; right: calc(100% + 6px); transform: translateY(-50%); }
+  .cruise-quick-note { pointer-events: none; }
+  .cruise > .drive-header { padding-right: max(64px, calc(env(safe-area-inset-right) + 54px)); }
+}

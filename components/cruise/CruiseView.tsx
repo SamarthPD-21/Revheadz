@@ -31,8 +31,9 @@ import { FrameGate } from "../../lib/cruise/frameGate";
 import { forgetRoad, loadTiles, saveTiles } from "../../lib/cruise/tileCache";
 import { hasAuthoredModel, loadCarModel } from "./carGltf";
 import { loadView, type LoadView } from "./loadProgress";
-import { CAMERA_MODES, CruiseScene, type Place, type Weather } from "./scene";
+import { CruiseScene, type Place, type Weather } from "./scene";
 import { SettingsPanel } from "./SettingsPanel";
+import { CAMERA_LABEL, nextCameraMode } from "./cameraMode";
 import { drawMinimap } from "./minimap";
 import { Odometer, loadOdometer, saveOdometer } from "./Odometer";
 import { DEFAULTS, graphicsOf, type Settings } from "./settings";
@@ -202,6 +203,9 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   const [idle, setIdle] = useState(false);
   const [hidden, setHidden] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [cameraLabel, setCameraLabel] = useState<string | null>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [canFullscreen] = useState(() => typeof document !== "undefined" && typeof document.documentElement.requestFullscreen === "function");
   const [setKmh, setSetKmh] = useState(100);
   const setKmhRef = useRef(100);
   const [trip, setTrip] = useState({ m: 0, s: 0 });
@@ -209,6 +213,8 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   const [fps, setFps] = useState({ now: 0, screen: 60 });
   const [rig] = useState(() => createRig(vehicle, setPending));
   const sceneRef = useRef<CruiseScene | null>(null);
+  const autoFullscreenDone = useRef(false);
+  const cameraLabelTimer = useRef(0);
   const steerKeys = useRef(new Set<string>());
   /** Touch steering pressure, -1 to 1 from the on-screen arrows. */
   const touchSteer = useRef(0);
@@ -262,7 +268,16 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   useEffect(() => {
     sceneRef.current?.setGraphics(graphicsOf(settings));
   }, [settings]);
+  useEffect(() => {
+    const onFullscreen = () => setFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener("fullscreenchange", onFullscreen);
+    return () => {
+      document.removeEventListener("fullscreenchange", onFullscreen);
+      window.clearTimeout(cameraLabelTimer.current);
+    };
+  }, []);
   const toggleFullscreen = () => {
+    if (typeof document.documentElement.requestFullscreen !== "function") return;
     if (document.fullscreenElement) void document.exitFullscreen?.();
     else
       void document.documentElement
@@ -271,13 +286,30 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         .then(() => (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> }).lock?.("landscape"))
         .catch(() => undefined);
   };
+  const requestAutoFullscreen = () => {
+    if (autoFullscreenDone.current) return;
+    if (!window.matchMedia("(pointer: coarse)").matches) return;
+    if (typeof document.documentElement.requestFullscreen !== "function") return;
+    autoFullscreenDone.current = true;
+    void document.documentElement.requestFullscreen().catch(() => undefined);
+  };
+  const showCameraLabel = (camera: Settings["camera"]) => {
+    window.clearTimeout(cameraLabelTimer.current);
+    setCameraLabel(CAMERA_LABEL[camera]);
+    cameraLabelTimer.current = window.setTimeout(() => setCameraLabel(null), 1200);
+  };
+  const cycleCamera = () => {
+    const camera = nextCameraMode(settingsRef.current.camera);
+    update({ camera });
+    showCameraLabel(camera);
+  };
 
   // App keys (driving keys live in InputManager): steering, camera, autopilot, gears, HUD, sound, car.
   const keyActions = useRef<(e: KeyboardEvent) => void>(() => undefined);
   useEffect(() => {
     keyActions.current = (e: KeyboardEvent) => {
       const s = settingsRef.current;
-      if (e.code === "KeyC") update({ camera: CAMERA_MODES[(CAMERA_MODES.indexOf(s.camera) + 1) % CAMERA_MODES.length] });
+      if (e.code === "KeyC") cycleCamera();
       else if (e.code === "KeyT") update({ autopilot: !s.autopilot });
       else if (e.code === "KeyG") update({ gears: s.gears === "auto" ? "manual" : "auto" });
       else if (e.code === "KeyB") sceneRef.current?.resetToRoad();
@@ -650,6 +682,11 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   const accent = vehicle.ui.accent;
   const iconBtn =
     "grid h-9 w-9 shrink-0 place-items-center rounded-full border border-white/10 bg-white/5 text-zinc-300 transition hover:border-white/25 hover:text-white active:scale-90";
+  const quickBtn = `${iconBtn} cruise-quick-button`;
+  const startPress = () => {
+    if (sim.state.ignition === "off") requestAutoFullscreen();
+    press();
+  };
 
   return (
     <main ref={mainRef} className="drive cruise" onContextMenu={blockTouchMenu} data-idle={idle && !settingsOpen ? "1" : undefined} data-hidden={hidden ? "1" : undefined} style={{ "--accent": accent } as React.CSSProperties}>
@@ -689,17 +726,44 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
           />
         </div>
         <div className="flex items-center gap-1.5 sm:gap-2">
-          <IgnitionButton store={sim.store} onPress={press} pending={pending} subscribe={subscribe} compact />
-
+          <IgnitionButton store={sim.store} onPress={startPress} pending={pending} subscribe={subscribe} compact />
         </div>
       </header>
-          <button type="button" className={`${iconBtn} cruise-menu-button`} onClick={() => setSettingsOpen(true)} aria-haspopup="dialog" aria-expanded={settingsOpen} aria-label="Menu" title="Menu (O)">
-            <svg viewBox="0 0 20 20" className="h-5 w-5" aria-hidden><path d="M3.5 6h13M3.5 10h13M3.5 14h13" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" /></svg>
+
+      <div className="cruise-quick-actions">
+        <button type="button" className={quickBtn} onClick={cycleCamera} aria-label="Cycle camera" title="Cycle camera (C)">
+          <svg viewBox="0 0 24 24" className="h-5 w-5" aria-hidden>
+            <path d="M7 7l1.2-2h4.2l1 1.5H17a2 2 0 012 2V17a2 2 0 01-2 2H7a2 2 0 01-2-2V8.5A1.5 1.5 0 016.5 7H7z" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
+            <circle cx="12" cy="12.5" r="2.8" fill="none" stroke="currentColor" strokeWidth="1.7" />
+          </svg>
+          {cameraLabel && <span className="cruise-quick-note" aria-hidden>{cameraLabel}</span>}
+        </button>
+        <button type="button" className={quickBtn} onClick={() => sceneRef.current?.resetToRoad()} aria-label="Back to road" title="Back to road (B)">
+          <svg viewBox="0 0 24 24" className="h-5 w-5" aria-hidden>
+            <path d="M8 7 4.5 10.5 8 14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M5 10.5h7.5a4.5 4.5 0 110 9H11" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+          </svg>
+        </button>
+        {canFullscreen && (
+          <button type="button" className={quickBtn} onClick={toggleFullscreen} aria-label={fullscreen ? "Exit fullscreen" : "Enter fullscreen"} title={fullscreen ? "Exit fullscreen" : "Enter fullscreen (F)"}>
+            {fullscreen ? (
+              <svg viewBox="0 0 24 24" className="h-5 w-5" aria-hidden>
+                <path d="M9 5v4H5M15 5v4h4M9 19v-4H5M15 19v-4h4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+              </svg>
+            ) : (
+              <svg viewBox="0 0 24 24" className="h-5 w-5" aria-hidden>
+                <path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+              </svg>
+            )}
           </button>
+        )}
+        <button type="button" className={`${iconBtn} cruise-menu-button`} onClick={() => setSettingsOpen(true)} aria-haspopup="dialog" aria-expanded={settingsOpen} aria-label="Menu" title="Menu (O)">
+          <svg viewBox="0 0 20 20" className="h-5 w-5" aria-hidden><path d="M3.5 6h13M3.5 10h13M3.5 14h13" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" /></svg>
+        </button>
+      </div>
 
       {settingsOpen && <SettingsPanel settings={settings} update={update} fps={fps} renderScale={renderScale} accent={accent} car={{ name: vehicle.name, aids: rig.carAids }} onClose={() => setSettingsOpen(false)}
-        hour={hourShown} road={seed} muted={muted} onMute={toggleMute} onFullscreen={toggleFullscreen}
-        onReset={() => { sceneRef.current?.resetToRoad(); setSettingsOpen(false); }}
+        hour={hourShown} road={seed} muted={muted} onMute={toggleMute}
         onNewRoad={() => {
           setSettingsOpen(false);
           setLoading(true);
@@ -769,7 +833,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       {ignition === "off" && !loading && !failed && (
         <div className="drive-start cruise-start">
           {stalled && <p className="cruise-stalled">Stalled</p>}
-          <IgnitionButton store={sim.store} onPress={press} pending={pending} subscribe={subscribe} />
+          <IgnitionButton store={sim.store} onPress={startPress} pending={pending} subscribe={subscribe} />
           <p className="text-xs text-zinc-300">
             {stalled ? "Knock it into neutral (N) or 1st, then start it again (I)" : "Start it up and take it for a drive"}
           </p>

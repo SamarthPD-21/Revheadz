@@ -19,8 +19,6 @@ function menu(patch: Partial<Settings> = {}) {
     road: 42,
     muted: false,
     onMute: () => undefined,
-    onFullscreen: () => undefined,
-    onReset: () => undefined,
     onNewRoad: () => undefined,
   }));
 }
@@ -36,7 +34,7 @@ describe("cruise menu", () => {
     for (const label of ["Field of view", "Engine volume", "Wind and rain volume", "ABS", "Traction control", "Stability control"]) {
       expect(html).toContain(`aria-label="${label}"`);
     }
-    for (const label of ["Autopilot", "Let time pass", "Adaptive resolution", "Show frame rate", "Glow (bloom)", "Clouds", "Mute", "Back to the road", "New road", "Fullscreen", "Resume drive"]) {
+    for (const label of ["Autopilot", "Let time pass", "Adaptive resolution", "Show frame rate", "Glow (bloom)", "Clouds", "Mute", "New road", "Resume drive"]) {
       expect(html).toContain(label);
     }
     expect(html).not.toContain('role="tab"');
@@ -44,6 +42,8 @@ describe("cruise menu", () => {
     expect(html).toContain("Car picker");
     expect(html).toContain("Instruments");
     expect(html).not.toContain("Driving instruments");
+    expect(html).not.toContain("Back to the road");
+    expect(html).not.toContain(">Fullscreen<");
   });
 
   it("uses the shared presets and shows custom graphics without choosing a false preset", () => {
