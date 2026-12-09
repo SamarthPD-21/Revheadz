@@ -202,6 +202,47 @@ describe("road clearance", () => {
 });
 
 describe("roadside earthwork meshes", () => {
+  it("closes each approach with a banked abutment seated below the terrain", () => {
+    for (const seed of [21, 42, 87]) {
+      const land = new Landscape(seed);
+      land.road.ensure(5000);
+      const bridge = (s: number) => {
+        const p = land.road.at(s);
+        return p.y - land.hills(p.x, p.z) > 12;
+      };
+      let transition = 0;
+      for (let s = 1000; s < 4500; s += 2) {
+        if (bridge(s) !== bridge(s + 2)) { transition = s; break; }
+      }
+      expect(transition).toBeGreaterThan(0);
+      const world = worldFor(land);
+      const chunk = (world as unknown as BuiltWorld).buildChunk(Math.floor(transition / 100));
+      const piers = chunk.getObjectByName("bridge piers") as THREE.InstancedMesh;
+      const matrix = new THREE.Matrix4();
+      const probe = new GroundProbe(land);
+      let found = false;
+      for (let i = 0; i < piers.count; i++) {
+        piers.getMatrixAt(i, matrix);
+        if (Math.abs(Math.hypot(matrix.elements[0], matrix.elements[2]) - 1.2) > 0.001) continue;
+        found = true;
+        const centre = new THREE.Vector3().setFromMatrixPosition(matrix).add(chunk.position);
+        for (const side of [-1, 1]) {
+          const bottom = new THREE.Vector3(0, -0.5, side * 0.5).applyMatrix4(matrix).add(chunk.position);
+          const top = new THREE.Vector3(0, 0.5, side * 0.5).applyMatrix4(matrix).add(chunk.position);
+          expect(bottom.y).toBeLessThan(probe.groundY(bottom.x, bottom.z).y);
+          expect(top.y).toBeGreaterThan(probe.groundY(top.x, top.z).y + 8);
+        }
+        const [rx, rz] = rightOf(land.road.at(transition).heading);
+        const left = new THREE.Vector3(0, 0.5, -0.5).applyMatrix4(matrix);
+        const right = new THREE.Vector3(0, 0.5, 0.5).applyMatrix4(matrix);
+        expect((right.x - left.x) * rx + (right.z - left.z) * rz).toBeGreaterThan(10);
+        expect(Number.isFinite(centre.y)).toBe(true);
+      }
+      expect(found).toBe(true);
+      world.dispose();
+    }
+  });
+
   it("plants barrier posts on the same verge that supports the car", () => {
     const land = new Landscape(21);
     land.road.ensure(12000);
@@ -212,18 +253,21 @@ describe("roadside earthwork meshes", () => {
     let count = 0;
     for (const s of [1500, 3300, 9200]) {
       const chunk = built.buildChunk(Math.floor(s / 100));
-      const posts = chunk.getObjectByName("barrier posts") as THREE.InstancedMesh;
-      for (let i = 0; i < posts.count; i++) {
-        posts.getMatrixAt(i, matrix);
-        const x = matrix.elements[12] + chunk.position.x;
-        const z = matrix.elements[14] + chunk.position.z;
-        const y = matrix.elements[13] + chunk.position.y;
-        expect(Math.abs(y - probe.at(x, z).y)).toBeLessThan(0.03);
-        count++;
+      for (const name of ["barrier posts", "timber posts"]) {
+        const posts = chunk.getObjectByName(name) as THREE.InstancedMesh;
+        for (let i = 0; i < posts.count; i++) {
+          posts.getMatrixAt(i, matrix);
+          const x = matrix.elements[12] + chunk.position.x;
+          const z = matrix.elements[14] + chunk.position.z;
+          const y = matrix.elements[13] + chunk.position.y;
+          expect(Math.abs(y - probe.at(x, z).y)).toBeLessThan(0.03);
+          count++;
+        }
       }
       const bank = chunk.getObjectByName("road earthwork") as THREE.Mesh;
       const deck = chunk.getObjectByName("bridge deck") as THREE.Mesh | undefined;
-      expect(bank.geometry.getAttribute("position").count + (deck?.geometry.getAttribute("position").count ?? 0)).toBeGreaterThanOrEqual(1200);
+      const vertices = (geometry: THREE.BufferGeometry) => geometry.index?.count ?? geometry.getAttribute("position").count;
+      expect(vertices(bank.geometry) + (deck ? vertices(deck.geometry) : 0)).toBeGreaterThanOrEqual(1200);
     }
     expect(count).toBeGreaterThan(0);
     world.dispose();

@@ -1,5 +1,5 @@
 import { STEP, WATER_Y, rightOf, sectionDrop, surfaceY, type RoadPoint } from "./road";
-import { VERGE_TOE, VERGE_LIP, bridgeAt, vergeHeight, vergeSection } from "./verge";
+import { VERGE_TOE, VERGE_LIP, abutmentBlend, bridgeAt, vergeHeight, vergeSection } from "./verge";
 import { Landscape, RoadDistance, WILD_M } from "./terrain";
 
 /** The near ground's mesh is a lattice this many metres apart (the world's tiles are built on it). */
@@ -122,8 +122,13 @@ export class GroundProbe {
       if (Math.abs(d) < halfWidth + 1.8) {
         y = Math.max(y, surfaceY(p, d) + sectionDrop(d, halfWidth));
         road = Math.abs(d) < halfWidth + 0.3;
-      } else if (Math.abs(d) < halfWidth + (bridgeAt(p, (x, z) => this.land.hills(x, z)) ? VERGE_LIP : VERGE_TOE)) {
-        y = Math.max(y, vergeHeight(vergeSection(p, d < 0 ? -1 : 1, (x, z) => this.groundY(x, z).y, bridgeAt(p, (x, z) => this.land.hills(x, z))), d));
+      } else {
+        const bridge = bridgeAt(p, (x, z) => this.land.hills(x, z));
+        const blend = abutmentBlend(p.y - this.land.hills(p.x, p.z));
+        const width = VERGE_TOE + (VERGE_LIP - VERGE_TOE) * blend;
+        if (Math.abs(d) < halfWidth + width) {
+          y = Math.max(y, vergeHeight(vergeSection(p, d < 0 ? -1 : 1, (x, z) => this.groundY(x, z).y, bridge ? true : blend), d));
+        }
       }
     }
     return { y, road, s, d, dry: g.dry, depth: Math.max(0, WATER_Y - y) };

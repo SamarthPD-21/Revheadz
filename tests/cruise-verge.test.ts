@@ -23,14 +23,14 @@ describe("road earthworks", () => {
         const [rx, rz] = rightOf(p.heading);
         for (const side of [-1, 1] as const) {
           const section = vergeSection(p, side, (x, z) => probe.groundY(x, z).y);
-          const [edge, toe] = [section[0], section[2]];
+          const [edge, toe] = [section[0], section[section.length - 1]];
           expect(edge[1]).toBeCloseTo(surfaceY(p, edge[0]) + sectionDrop(edge[0], p.halfWidth), 6);
           const terrain = probe.groundY(p.x + rx * toe[0], p.z + rz * toe[0]).y;
           expect(toe[1]).toBeLessThan(terrain);
           expect(terrain - toe[1]).toBeLessThan(0.081);
           const next = land.road.at(s + 2);
           const [nx, nz] = rightOf(next.heading);
-          const nextToe = vergeSection(next, side, (x, z) => probe.groundY(x, z).y)[2];
+          const nextToe = vergeSection(next, side, (x, z) => probe.groundY(x, z).y).at(-1)!;
           for (const t of [0.25, 0.5, 0.75]) {
             const x = (p.x + rx * toe[0]) * (1 - t) + (next.x + nx * nextToe[0]) * t;
             const z = (p.z + rz * toe[0]) * (1 - t) + (next.z + nz * nextToe[0]) * t;
@@ -56,8 +56,8 @@ describe("road earthworks", () => {
         if (!bridgeAt(p, (x, z) => land.hills(x, z))) continue;
         expect(p.y - probe.groundY(p.x, p.z).y).toBeGreaterThan(8);
         const section = vergeSection(p, 1, (x, z) => probe.groundY(x, z).y, true);
-        expect(section[2][0]).toBe(section[1][0]);
-        expect(section[1][1] - section[2][1]).toBeCloseTo(0.68);
+        expect(section.at(-1)![0]).toBe(section[1][0]);
+        expect(section[1][1] - section.at(-1)![1]).toBeCloseTo(0.68);
         bridges++;
       }
     }
