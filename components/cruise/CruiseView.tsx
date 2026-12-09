@@ -537,7 +537,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       {
         const u = scene.surface;
         const surface = u.depth > 0.05 ? "water" : u.offRoad ? "loose" : "road";
-        ambience.update(sim.state.speedKmh, scene.weather.rain, { slide: Math.max(u.slide, Math.max(0, (sim.state.wheelspin ?? 0) - 0.2), sim.state.locked ? 0.8 : 0), surface }, scene.weather.wet);
+        ambience.update(sim.state.speedKmh, scene.weather.rain, { slide: Math.max(u.slide, Math.max(0, (sim.state.wheelspin ?? 0) - 0.2), sim.state.locked ? 0.8 : 0), surface }, scene.weather.wet, scene.weather.snow ?? 0);
       }
       const keys = steerKeys.current;
       const targetSteer = clampUnit((STEER_RIGHT.some((k) => keys.has(k)) ? 1 : 0) - (STEER_LEFT.some((k) => keys.has(k)) ? 1 : 0) + touchSteer.current + tiltSteerRef.current);

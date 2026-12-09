@@ -13,3 +13,12 @@ export function winterGrip(offRoad: number, road: boolean, x: number, z = x): nu
   const patch = t * t * (3 - 2 * t);
   return road ? 0.28 + 0.16 * suitability + 0.1 * patch : 0.38 + 0.12 * suitability;
 }
+
+/** Fresh flakes build a thin layer over the packed winter surface over several minutes. */
+export function freshSnow(cover: number, snowfall: number, dt: number): number {
+  return Math.min(0.18, Math.max(0, cover) + Math.max(0, Math.min(1, snowfall)) * Math.max(0, dt) / 1800);
+}
+
+export function snowfallGrip(cover: number): number {
+  return 1 - Math.max(0, Math.min(0.18, cover)) * 0.35;
+}

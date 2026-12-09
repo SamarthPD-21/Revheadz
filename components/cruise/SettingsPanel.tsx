@@ -164,11 +164,11 @@ export function SettingsPanel({ settings: s, update, fps, renderScale, accent, c
           <Row label={`Road #${road}`} />
           <div className="menu-actions"><button type="button" className="chip" onClick={onNewRoad}>New road</button></div>
           </MenuSection>
-          <MenuSection label="Time, weather & season" value={`${String(Math.floor(hour)).padStart(2, "0")}:${String(Math.floor((hour % 1) * 60)).padStart(2, "0")} · ${s.weather === "changing" ? `Changing · ${weatherNow}` : s.weather} · ${s.season}`}>
+          <MenuSection label="Time, weather & season" value={`${String(Math.floor(hour)).padStart(2, "0")}:${String(Math.floor((hour % 1) * 60)).padStart(2, "0")} · ${s.weather === "changing" ? `Changing · ${s.season === "winter" ? weatherNow.replace("rain", "snow") : weatherNow}` : s.weather === "rain" && (s.seasonCycle ? weatherNow.includes("snow") : s.season === "winter") ? "snow" : s.weather} · ${s.season}`}>
             <Row label="Time of day" />
             <Segmented label="Time of day" options={MOMENTS} value={MOMENTS.find((m) => Math.abs(Number(m.id) - hour) < 0.12)?.id ?? ""} onPick={(v) => update({ hour: Number(v) })} />
             <Toggle label="Let time pass" on={s.cycle} onToggle={() => update({ cycle: !s.cycle, hour })} />
-            <Row label="Weather" /><Segmented label="Weather" options={WEATHERS} value={s.weather} onPick={(weather) => update({ weather })} />
+            <Row label="Weather" /><Segmented label="Weather" options={s.season === "winter" ? WEATHERS.map((w) => w.id === "rain" ? { ...w, label: "Snow" } : w) : WEATHERS} value={s.weather} onPick={(weather) => update({ weather })} />
             <Row label="Season" />
             <Segmented label="Season" options={SEASONS} value={s.season} onPick={(season) => update({ season })} />
             <Toggle label="Let seasons pass · 30 min each" on={s.seasonCycle} onToggle={() => update({ seasonCycle: !s.seasonCycle })} />

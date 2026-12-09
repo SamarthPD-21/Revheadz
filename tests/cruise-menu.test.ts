@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { SettingsPanel } from "../components/cruise/SettingsPanel";
 import { DEFAULTS, PRESETS, type Settings } from "../components/cruise/settings";
 
-function menu(patch: Partial<Settings> = {}) {
+function menu(patch: Partial<Settings> = {}, weatherNow = "light rain") {
   return renderToStaticMarkup(createElement(SettingsPanel, {
     settings: { ...DEFAULTS, ...patch },
     update: () => undefined,
@@ -16,7 +16,7 @@ function menu(patch: Partial<Settings> = {}) {
     carPicker: "Car picker",
     instruments: "Driving instruments",
     hour: 12.5,
-    weatherNow: "light rain",
+    weatherNow,
     road: 42,
     muted: false,
     onMute: () => undefined,
@@ -25,6 +25,15 @@ function menu(patch: Partial<Settings> = {}) {
 }
 
 describe("cruise menu", () => {
+  it("calls fixed winter precipitation snow in the summary and picker", () => {
+    const html = menu({ season: "winter", weather: "rain" });
+    expect(html).toContain("snow · winter");
+    expect(menu({ season: "summer", seasonCycle: true, weather: "rain" }, "snow")).toContain("snow · summer");
+    expect(menu({ season: "winter", weather: "changing" })).toContain("Changing · light snow");
+    expect(html).toContain('aria-pressed="true">Snow');
+    expect(menu({ season: "summer", weather: "rain" })).toContain("rain · summer");
+  });
+
   it("offers fixed seasons and a slow year alongside weather", () => {
     const html = menu({ season: "winter", seasonCycle: true });
     expect(html).toContain("Time, weather &amp; season");

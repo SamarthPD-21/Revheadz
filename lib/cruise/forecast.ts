@@ -1,9 +1,11 @@
+import type { Season } from "./seasons";
 import { mulberry32, smoothstep } from "./noise";
 
 export type Weather = "changing" | "clear" | "haze" | "fog" | "rain";
 export interface Forecast {
   cloud: number;
   rain: number;
+  snow?: number;
   haze: number;
   wet: number;
   label: string;
@@ -30,8 +32,9 @@ export function forecast(seed: number, seconds: number): Forecast {
   return { cloud, rain, haze: cloud * 0.08 + rain * 0.362, wet, label };
 }
 
-export function weatherAt(weather: Weather, seed: number, seconds: number): Forecast {
-  return weather === "changing" ? forecast(seed, seconds) : FIXED_WEATHER[weather];
+export function weatherAt(weather: Weather, seed: number, seconds: number, season: Season = "summer"): Forecast {
+  const current = weather === "changing" ? forecast(seed, seconds) : FIXED_WEATHER[weather];
+  return season === "winter" ? { ...current, snow: current.rain, rain: 0, wet: 0, haze: current.haze * (1 - current.rain * 0.55), label: current.label.replace("rain", "snow") } : current;
 }
 
 /** Multiplies the ground and tyre grip; standing water takes a little more away. */

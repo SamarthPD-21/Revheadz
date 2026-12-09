@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { drivingSeason, winterGrip, type Season } from "../../lib/cruise/seasons";
+import { drivingSeason, freshSnow, snowfallGrip, winterGrip, type Season } from "../../lib/cruise/seasons";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
@@ -115,6 +115,8 @@ export class CruiseScene {
   private readonly beams = Array.from({ length: 2 }, () => new THREE.SpotLight(0xfff1dc, 0, 140, 0.31, 0.75, 1.3));
   private beamOrigins: THREE.Vector3[] = [];
   private readonly rain: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>;
+  private readonly snow: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
+  private snowCover = 0;
   private readonly rainSeeds: Float32Array;
   private readonly pt: RoadPoint = { x: 0, y: 0, z: 0, heading: 0, curvature: 0, grade: 0 };
 
@@ -252,6 +254,19 @@ export class CruiseScene {
     this.rain.frustumCulled = false;
     this.rain.visible = false;
     this.scene.add(this.rain);
+    const snowMat = new THREE.PointsMaterial({ color: 0xeaf2ff, size: 0.085, transparent: true, opacity: 0.7, depthWrite: false });
+    snowMat.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace("#include <color_fragment>", `#include <color_fragment>
+        float edge = length(gl_PointCoord - vec2(0.5));
+        diffuseColor.a *= 1.0 - smoothstep(0.15, 0.5, edge);`);
+    };
+    const snowGeometry = new THREE.BufferGeometry();
+    snowGeometry.setAttribute("position", rg.getAttribute("position"));
+    snowGeometry.setIndex(Array.from({ length: n }, (_, i) => i * 2));
+    this.snow = new THREE.Points(snowGeometry, snowMat);
+    this.snow.frustumCulled = false;
+    this.snow.visible = false;
+    this.scene.add(this.snow);
     this.scene.add(this.puffs.points);
 
     this.composer = new EffectComposer(this.renderer);
@@ -530,6 +545,8 @@ export class CruiseScene {
     this.distance += Math.abs(v) * dt;
     this.spin = drive.wheelspin;
     this.applyLook(look, false);
+    this.snowCover = this.season === "winter" ? freshSnow(this.snowCover, this.weather.snow ?? 0, dt) : 0;
+    this.world.setSnow(this.snowCover);
     this.drive(drive, signedV, dt);
     const accel = dt > 0 ? (v - this.prevV) / dt : 0;
     this.accelSm = damp(this.accelSm, accel, 3, dt);
@@ -545,7 +562,7 @@ export class CruiseScene {
     this.world.update(this.camera.position.x, this.camera.position.z, this.s);
     this.updateLights(drive);
     this.placeCamera(dt, look.camera, v, false);
-    this.updateRain(this.weather.rain, v, heading);
+    this.updateRain(this.weather.snow || this.weather.rain, v, heading);
     this.world.animate(this.time, look.weather === "changing" ? this.weather.cloud * 0.3 + this.weather.rain * 0.7 : look.weather === "rain" ? 1 : look.weather === "fog" ? 0.25 : 0);
     this.kickUp(dt, v);
     this.flames.update(dt, this.time, Math.abs(v));
@@ -563,7 +580,7 @@ export class CruiseScene {
     const f = this.footing;
     if (!f) return { name: "Tarmac", mu: 1, loose: false };
     if (f.depth > 0.05) return { name: "Water", mu: 0.35, loose: true };
-    if (this.season === "winter") return { name: f.road ? "Packed snow / ice" : "Loose snow", mu: winterGrip(this.chassis.offRoad, f.road, this.fx, this.fz), loose: !f.road };
+    if (this.season === "winter") return { name: f.road ? "Packed snow / ice" : "Loose snow", mu: winterGrip(this.chassis.offRoad, f.road, this.fx, this.fz) * snowfallGrip(this.snowCover ?? 0), loose: !f.road };
     if (f.road) return this.atmo.light.wet > 0.05 ? { name: "Wet tarmac", mu: 1, loose: false } : { name: "Tarmac", mu: 1, loose: false };
     // grass grips better than loose dry dirt and sand
     return f.dry > 0.6 ? { name: "Dirt", mu: 0.55, loose: true } : { name: "Grass", mu: 0.64 - 0.1 * f.dry, loose: true };
@@ -1049,6 +1066,7 @@ export class CruiseScene {
     }
     const season = drivingSeason(start, this.time - this.seasonAt, cycle);
     const seasonChanged = season !== this.season;
+    if (seasonChanged) this.snowCover = 0;
     this.season = season;
     if (seasonChanged || force) this.world.setSeason(season);
     const now = performance.now() / 1000;
@@ -1068,7 +1086,7 @@ export class CruiseScene {
     }
     this.shownHour = easeHour(this.hourFrom, this.requestedHour, now - this.hourAt);
     if (!force && !seasonChanged && look.weather !== "changing" && this.shownHour === this.lastHour && look.weather === this.lastWeather) return;
-    this.weather = weatherAt(look.weather, this.seed, this.time);
+    this.weather = weatherAt(look.weather, this.seed, this.time, season);
     this.lastHour = this.shownHour;
     this.lastWeather = look.weather;
     this.atmo.set(this.shownHour, look.weather, this.scene, season, this.weather);
@@ -1212,7 +1230,10 @@ export class CruiseScene {
   }
 
   private updateRain(intensity: number, v: number, heading: number) {
-    this.rain.visible = intensity > 0;
+    const snow = this.season === "winter";
+    this.rain.visible = intensity > 0 && !snow;
+    this.snow.visible = intensity > 0 && snow;
+    this.snow.material.opacity = 0.7 * intensity;
     this.rain.material.opacity = 0.22 * intensity;
     if (!intensity) return;
     const pos = this.rain.geometry.getAttribute("position") as THREE.BufferAttribute;
@@ -1220,17 +1241,18 @@ export class CruiseScene {
     const c = this.camera.position;
     const n = this.rainSeeds.length / 3;
     const BOX = 26;
-    const FALL = 14;
+    const FALL = snow ? 1.2 : 14;
     const wrap = (v: number) => ((v % BOX) + BOX) % BOX - BOX / 2;
     // each drop has a fixed place in the world, wrapped into a box round the camera, so the
     // car drives through them; streaks slant back against its motion
     const fx = Math.cos(heading) * v * 0.025;
     const fz = Math.sin(heading) * v * 0.025;
     for (let i = 0; i < n; i++) {
-      const px = c.x + wrap(this.rainSeeds[i * 3] * BOX - c.x);
-      const pz = c.z + wrap(this.rainSeeds[i * 3 + 2] * BOX - c.z);
+      const phase = this.rainSeeds[i * 3 + 1] * Math.PI * 2;
+      const px = c.x + wrap(this.rainSeeds[i * 3] * BOX - c.x + (snow ? Math.sin(this.time * 0.65 + phase) * 1.3 : 0));
+      const pz = c.z + wrap(this.rainSeeds[i * 3 + 2] * BOX - c.z + (snow ? Math.cos(this.time * 0.45 + phase) * 0.8 : 0));
       const py = c.y - 6 + (1 - ((this.time * FALL) / BOX + this.rainSeeds[i * 3 + 1]) % 1) * BOX * 0.6;
-      arr.set([px, py, pz, px + fx * 0.6, py + 0.32, pz + fz * 0.6], i * 6);
+      arr.set([px, py, pz, px + (snow ? 0 : fx * 0.6), py + (snow ? 0 : 0.32), pz + (snow ? 0 : fz * 0.6)], i * 6);
     }
     pos.needsUpdate = true;
   }
@@ -1241,6 +1263,8 @@ export class CruiseScene {
     this.atmo.dispose();
     this.rain.geometry.dispose();
     this.rain.material.dispose();
+    this.snow.geometry.dispose();
+    this.snow.material.dispose();
     this.puffs.dispose();
     this.flames.dispose();
     this.skids.dispose();

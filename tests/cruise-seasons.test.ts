@@ -1,6 +1,9 @@
+import { roadPuddle, weatherAt } from "../lib/cruise/forecast";
+import * as THREE from "three";
 import { surfaceGrip } from "../lib/cruise/handling";
 import { describe, expect, it } from "vitest";
-import { drivingSeason, SEASONS, winterGrip } from "../lib/cruise/seasons";
+import { drivingSeason, freshSnow, snowfallGrip, SEASONS, winterGrip } from "../lib/cruise/seasons";
+import { Ambience } from "../components/cruise/ambience";
 import { CruiseScene } from "../components/cruise/scene";
 import { DEFAULTS } from "../components/cruise/settings";
 import { treeGeometry } from "../components/cruise/trees";
@@ -8,6 +11,94 @@ import { chassisOf, tractionLimit } from "../lib/cruise/handling";
 import { loadConfig } from "./helpers";
 
 describe("Cruise seasons", () => {
+  it("turns fixed and changing winter precipitation into dry snowfall", () => {
+    for (const choice of ["rain", "changing"] as const) {
+      for (let t = 0; t < 1500; t += 30) {
+        const summer = weatherAt(choice, 42, t);
+        const winter = weatherAt(choice, 42, t, "winter");
+        expect(winter.snow).toBe(summer.rain);
+        expect(winter.rain).toBe(0);
+        expect(winter.wet).toBe(0);
+        expect(winter.label).not.toContain("rain");
+        expect(roadPuddle(winter.wet, 20, 60)).toBe(0);
+        if (winter.snow) expect(winter.haze).toBeLessThan(summer.haze);
+      }
+    }
+  });
+
+  it("replaces the rain hiss and tyre spray with a quiet low hush", () => {
+    const param = () => ({ target: -1, setTargetAtTime(value: number) { this.target = value; } });
+    const rain = { gain: { gain: param() }, spray: { gain: param() } };
+    const wind = { gain: { gain: param() }, filter: { frequency: param() } };
+    const ambience = Object.assign(Object.create(Ambience.prototype), { ctx: { currentTime: 0 }, rain, wind, road: null });
+    const tyres = { slide: 0, surface: "road" };
+    const summer = weatherAt("rain", 42, 0);
+    ambience.update(60, summer.rain, tyres, summer.wet);
+    expect(rain.gain.gain.target).toBeGreaterThan(0);
+    expect(rain.spray.gain.target).toBeGreaterThan(0);
+    const windy = wind.filter.frequency.target;
+    const winter = weatherAt("rain", 42, 0, "winter");
+    ambience.update(60, winter.rain, tyres, winter.wet, winter.snow);
+    expect(rain.gain.gain.target).toBe(0);
+    expect(rain.spray.gain.target).toBe(0);
+    expect(wind.filter.frequency.target).toBeLessThan(windy);
+    expect(wind.gain.gain.target).toBeGreaterThan(0);
+    expect(wind.gain.gain.target).toBeLessThan(0.1);
+  });
+
+  it("uses soft snow points instead of rain streaks, with slow drift", () => {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(6), 3));
+    const scene = Object.assign(Object.create(CruiseScene.prototype), {
+      season: "winter", time: 1, camera: { position: new THREE.Vector3() },
+      rainSeeds: new Float32Array([0.2, 0.3, 0.4]),
+      rain: { geometry, visible: false, material: { opacity: 0 } },
+      snow: { visible: false, material: { opacity: 0 } },
+    });
+    scene.updateRain(1, 30, 0);
+    expect(scene.snow.visible).toBe(true);
+    expect(scene.rain.visible).toBe(false);
+    const first = Array.from(geometry.getAttribute("position").array);
+    expect(first.slice(0, 3)).toEqual(first.slice(3, 6));
+    scene.time += 0.1;
+    scene.updateRain(1, 30, 0);
+    const next = geometry.getAttribute("position");
+    expect(first[1] - next.getY(0)).toBeCloseTo(0.072, 4);
+    expect(first[0]).not.toBe(next.getX(0));
+    scene.season = "summer";
+    scene.updateRain(1, 30, 0);
+    expect(scene.snow.visible).toBe(false);
+    expect(scene.rain.visible).toBe(true);
+    expect(next.getY(1) - next.getY(0)).toBeCloseTo(0.32);
+    scene.updateRain(0, 0, 0);
+    expect(scene.rain.visible).toBe(false);
+    expect(scene.snow.visible).toBe(false);
+    geometry.dispose();
+  });
+
+  it("accumulates fresh snow slowly and composes it with packed snow grip", () => {
+    expect(freshSnow(0, 1, 1)).toBeLessThan(0.001);
+    expect(freshSnow(0, 0, 600)).toBe(0);
+    let cover = 0;
+    for (let i = 0; i < 600; i++) cover = freshSnow(cover, 1, 1);
+    expect(cover).toBe(0.18);
+    expect(freshSnow(0, 1, 600)).toBe(cover);
+    expect(snowfallGrip(0)).toBe(1);
+    for (const road of [true, false]) {
+      const packed = winterGrip(0.7, road, 100, 40);
+      expect(packed * snowfallGrip(cover)).toBeLessThan(packed);
+      expect(packed * snowfallGrip(cover)).toBeGreaterThan(packed * 0.9);
+    }
+    const scene = Object.assign(Object.create(CruiseScene.prototype), {
+      footing: { road: true, depth: 0, dry: 0.2 }, chassis: { tyre: 1.1, offRoad: 0.7 },
+      atmo: { light: { wet: 0 } }, weather: weatherAt("rain", 42, 600, "winter"),
+      season: "winter", snowCover: 0, fx: 100, fz: 40, heave: { velocity: 0 }, prevV: 0, airborne: false,
+    });
+    const packed = scene.grip();
+    scene.snowCover = cover;
+    expect(scene.grip()).toBeLessThan(packed);
+  });
+
   it("starts in summer and keeps the chosen season until cycling is enabled", () => {
     expect(DEFAULTS.season).toBe("summer");
     expect(DEFAULTS.seasonCycle).toBe(false);

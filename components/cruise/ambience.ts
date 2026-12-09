@@ -116,7 +116,7 @@ export class Ambience {
     if (this.ctx && this.master) ramp(this.master.gain, v, this.ctx, 0.05);
   }
 
-  update(speedKmh: number, raining: boolean | number, tyres: TyreSound = { slide: 0, surface: "road" }, wet = Number(raining)): void {
+  update(speedKmh: number, raining: boolean | number, tyres: TyreSound = { slide: 0, surface: "road" }, wet = Number(raining), snow = 0): void {
     speedKmh = Math.abs(speedKmh);
     const ctx = this.ctx;
     if (!ctx || !this.wind || !this.rain) return;
@@ -133,8 +133,8 @@ export class Ambience {
       ramp(road.squealF.frequency, 900 + 300 * tyres.slide + 60 * Math.sin(ctx.currentTime * 23), ctx, 0.05);
     }
     const v = Math.min(1, speedKmh / 260);
-    ramp(this.wind.gain.gain, 0.02 + 0.55 * v * v, ctx, 0.2);
-    ramp(this.wind.filter.frequency, 220 + 2400 * v, ctx, 0.2);
+    ramp(this.wind.gain.gain, 0.02 + 0.55 * v * v + snow * 0.025, ctx, 0.2);
+    ramp(this.wind.filter.frequency, (220 + 2400 * v) * (1 - snow * 0.35), ctx, 0.2);
     ramp(this.rain.gain.gain, Number(raining) * 0.16, ctx, 0.8);
     ramp(this.rain.spray.gain, wet * (tyres.surface === "loose" ? 0.08 : 0.35) * Math.min(1, speedKmh / 120), ctx, 0.3);
   }
