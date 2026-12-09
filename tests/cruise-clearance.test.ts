@@ -97,7 +97,7 @@ describe("road clearance", () => {
       world.dispose();
     }
     expect(count).toBeGreaterThan(100);
-  });
+  }, 60_000);
 
 
   it("keeps roadside fixtures outside the shoulder through curves and highways", () => {

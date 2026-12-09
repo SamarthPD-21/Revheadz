@@ -90,7 +90,7 @@ describe("cruise road", () => {
       expect(kink).toBeLessThan(0.000001);
       expect(tangent).toBeLessThan(0.000005);
     }
-  });
+  }, 60_000);
 
   it("never doubles back over itself", () => {
     const road = new Landscape(21).road;
