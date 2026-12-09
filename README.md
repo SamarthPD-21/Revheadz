@@ -117,15 +117,22 @@ An endless road you never drive the same way twice. Pick a machine at `/cruise`,
   curves, so a fast car stays planted instead of launching off them. The road is set into the land, with the
   terrain, trees and rocks kept clear of the tarmac and its shoulders
 - **Country that looks lived in**: mixed forest on the hillsides, ground that shifts between lush and dry grass,
-  bushes along the verges, grass and flowers close to the road, and distant hills fading blue into the haze
-- **Guardrails where a road would have them**: round the outside of the bends (both sides of the tight ones) and
-  along drops and embankments, on steel posts with reflectors. The straights are left open, with the odd field gate,
+  bushes along the verges, grass and flowers close to the road, and distant hills fading blue into the haze. Trees
+  are grown with real branches, bark and leaf clusters; close to the road they are full models, further out they
+  become lit cards that turn smoothly as you pass and thin out gently with distance
+- **Banks, bridges and barriers**: a raised road sits on grassy banks that ease into the land, and a high one crosses
+  on a bridge with piers. Barriers suit the road: steel guardrails round the outside of bends and along drops,
+  concrete dividers on the highways, stone walls with moss at their feet and weathered timber rails on country lanes,
+  and reflector posts on the sharp bends. The straights are left open, with the odd field gate,
   so there's plenty of room to run off into the country. Brush a rail and you slide along it in a shower of sparks;
   hit one square on and it costs you speed
 - **Anywhere you like**: you steer, and the whole map is yours. Drive across meadows, up hillsides and through the
   shallows. Go over a crest or off a ledge fast enough and the car leaves the ground. Hills pull you back and push you on, grass and dirt drag at the wheels, steep slopes slide you sideways and deep water stops you
-- **Day and weather**: let the day go by (an hour a minute) or jump to sunrise, day, golden hour, dusk or night; clear, hazy,
-  foggy or rainy. Headlights and glowing reflectors after dark, a sun that flares in the lens, clouds that drift and
+- **Seasons**: spring blossom and fresh leaves, deep summer green, autumn orange and red, or winter snow on the
+  ground and the trees with icy, packed-snow roads that grip far less. Pick one, or let them change every half hour
+- **Weather that changes as you drive**: cloud rolls in, rain soaks the road into shiny puddles and the tyres throw
+  spray, then it clears and the road slowly dries; in winter it snows instead. Or fix it at clear, hazy, foggy or rainy
+- **Day and night**: let the day go by (an hour a minute) or jump to sunrise, day, golden hour, dusk or night. Headlights and glowing reflectors after dark, a sun that flares in the lens, clouds that drift and
   glow at sunset, trees and grass that sway, lakes that ripple
 - **Your world is remembered**: come back and you're on the same road where you left it, with the map loaded from the
   browser. **Back to road** (`B`) puts you on the nearest bit of road
@@ -144,8 +151,11 @@ An endless road you never drive the same way twice. Pick a machine at `/cruise`,
   each one working
 - **Gears**: automatic, or manual on `E` / `Q`, where a car with a clutch pedal stalls like a real one (brake to a stop
   in gear and it dies: `N`, then `I`)
-- **Grip and traction**: every car has its own tyres and copes with dirt in its own way (the rally car best, slicks
-  hopeless), the driven wheels can only put down so much, and the HUD shows the surface and your grip on it
+- **Grip and traction**: every car has its own tyres and copes with dirt, wet and snow in its own way (the rally car
+  best, slicks hopeless), the driven wheels can only put down so much, and the HUD shows the surface and your grip on it
+- **Off the road**: grass and dirt let the car float and slide, the tail steps out under power, braking takes longer
+  and the springs work over the bumps, with a gentle camera sway and a soft tyre rumble, so exploring stays relaxing
+- **Hills**: with the engine off a car rolls downhill in any gear, held back only by engine compression
 - **Autopilot** (`T`): it drives for you, holding the speed you set, slowing for the bends it can see coming and
   steering along its lane (`A` / `D` move it across the road)
 
@@ -158,10 +168,10 @@ An endless road you never drive the same way twice. Pick a machine at `/cruise`,
   intakes in the flanks of the mid-engined cars; exhausts in the middle, at the corners or in fours
 - **Light and paint**: car paint and glass reflect the live sky, headlamps glow evenly on every car, and brake lights
   wash the road red at night
-- **Fire and smoke**: flames from the exhaust on backfires, overrun pops, the limiter and hard upshifts; tyre smoke
+- **Fire and smoke**: a hot core and ragged flame tongues from every exhaust pipe on backfires, overrun pops, the limiter and hard upshifts; tyre smoke
   pouring off a drift or a burnout; black rubber laid on the road and ruts torn in the grass
-- **Felt and heard**: the engine's own recordings, plus wind that builds with speed, the drone of the road, a crunch
-  off it, tyres squealing in a slide and a hum through the camera at speed
+- **Felt and heard**: the engine's own recordings, plus wind that builds with speed, the drone of the road, a soft rumble
+  off it, rain on the glass and wet tyres hissing, tyres squealing in a slide
 - **Bikes are in beta**: they ride, but their handling and models are still being tuned
 
 ### On screen
@@ -171,18 +181,22 @@ An endless road you never drive the same way twice. Pick a machine at `/cruise`,
 - **An odometer** with rolling drums counts each car's kilometres between visits, with a trip meter and a trip
   computer (distance, time on the move, average speed)
 - **Five cameras** (`C`): chase, far, bonnet, a high drone and a film camera by the road. Drag to look round the car
+- **One tap away**: camera, back to the road and fullscreen sit beside the menu button (stacked down the side on a
+  phone held upright), and a phone goes fullscreen when you start the engine
 
-### Settings
+### Menu
 
-The **Settings** button (`O`) has it all, applied as you change it and remembered:
+The menu button (`O`) opens one panel, applied as you change it and remembered. The everyday choices are up front,
+the finer ones folded under each section:
 
-- **Car**: manual or automatic gears, and the driver aids: as the car was built, or ABS, traction control and
-  stability control each on or off
-- **Display**: resolution (Auto adapts to hold the frame rate, or fix it from 50% to 150%), frame rate (60, 90 by
-  default, 120 or Max, paced exactly on faster screens), field of view and a frame counter
-- **Graphics**: presets from Low to Ultra, render distance (Near to Extreme: the horizon from 2 to 5.5 km), how thickly
-  trees and grass grow, shadows, glow and clouds
-- **Sound**: engine, and wind and rain, each on its own
+- **Car**: switch cars, manual or automatic gears, and the driver aids as built or each set yourself
+- **Time, weather & season**: the time of day, changing or fixed weather, and the season
+- **Camera and sound**: the camera and its field of view; engine, wind and rain volume
+- **Graphics**: one choice from Low to Ultra, with resolution (Auto adapts to hold the frame rate; a percentage is
+  drawn exactly as chosen, and phones render up to twice as sharp), frame rate, render distance, how thickly trees
+  and grass grow, shadows, glow and clouds underneath. New scenery is built a little at a time ahead of the car and
+  shadows follow it every frame, so even 250 km/h stays smooth
+- **Instruments**: the full dials, boost, odometer, trip computer and key help
 
 ## Quick start
 
