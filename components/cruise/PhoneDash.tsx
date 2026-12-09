@@ -2,7 +2,7 @@
 
 import { useRef } from "react";
 import type { SimState } from "../../lib/sim/types";
-import { gearLabel } from "../gaugeDraw";
+import { gearLabel, speedLabel } from "../gaugeDraw";
 import { useFrame } from "../useFrame";
 
 /** The road stays clear: speed, gear and a thin rev bar in one cluster. */
@@ -12,7 +12,7 @@ export function PhoneDash({ state, redlineRpm, accent }: { state: SimState; redl
   const revs = useRef<HTMLSpanElement>(null);
   const last = useRef({ kmh: -1, gear: "", rev: -1 });
   useFrame(() => {
-    const kmh = Math.round(state.speedKmh);
+    const kmh = speedLabel(state.speedKmh);
     const g = gearLabel(state.gear);
     const rev = Math.round(Math.min(1, state.rpm / redlineRpm) * 100);
     const was = last.current;

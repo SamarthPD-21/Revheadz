@@ -6,6 +6,7 @@ export interface SimState {
   load: number;
   /** -1 = reverse (Cruise only), 0 = neutral, 1..n */
   gear: number;
+  /** Signed along the selected gear: negative when rolling against it. */
   speedKmh: number;
   ignition: IgnitionState;
   limiterActive: boolean;
@@ -39,6 +40,8 @@ export interface SimInput {
   throttle: number;
   /** Brake, 0-1 */
   brake: number;
+  /** Clutch pedal, 0 engaged .. 1 released. */
+  clutch?: number;
   /** Slope of the ground along the car, rise per metre (+ uphill). Absent on the flat (the strip). */
   grade?: number;
   /**

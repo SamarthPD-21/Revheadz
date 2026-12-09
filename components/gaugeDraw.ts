@@ -137,3 +137,6 @@ export const smooth = (current: number, target: number, dt: number, rate: number
 
 /** What the gear readout shows: N for neutral, R for reverse (Cruise's one gear below neutral), else its number. */
 export const gearLabel = (gear: number): string => (gear === 0 ? "N" : gear < 0 ? "R" : String(gear));
+
+/** The speed a dial shows: always a magnitude, whichever way the car is rolling. */
+export const speedLabel = (kmh: number): number => Math.round(Math.abs(kmh));

@@ -90,6 +90,16 @@ describe("InputManager", () => {
   });
 });
 
+describe("the speed readout", () => {
+  it("shows a magnitude whichever way the car rolls", async () => {
+    const { speedLabel } = await import("../components/gaugeDraw");
+    expect(speedLabel(0)).toBe(0);
+    expect(speedLabel(42.4)).toBe(42);
+    expect(speedLabel(-8.6)).toBe(9);
+    expect(speedLabel(-0.4)).toBe(0);
+  });
+});
+
 describe("the gear readout", () => {
   it("shows R once reverse is selected below neutral, N in neutral, and the number otherwise", async () => {
     const { gearLabel } = await import("../components/gaugeDraw");

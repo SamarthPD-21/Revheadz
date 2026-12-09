@@ -291,7 +291,8 @@ export class Simulation {
 
     const gear = s.gear;
     // spinning wheels turn the gearbox faster than the road speed says
-    const wheelRpm = gear !== 0 ? this.gearbox.rpmFromSpeed(this.speedKmh(), gear) : 0;
+    const couplingSpeed = running ? Math.max(0, this.speedMs * 3.6 * (gear === -1 ? -1 : 1)) : this.speedKmh();
+    const wheelRpm = gear !== 0 ? this.gearbox.rpmFromSpeed(couplingSpeed, gear) : 0;
     const locked = this.wheelSlip ? wheelRpm * (1 + this.wheelSlip) : wheelRpm;
     let rpm: number;
     let clutchLocked = false;
@@ -422,6 +423,8 @@ export class Simulation {
     // 2. road speed (drive: what the engine puts through the wheels; force: everything)
     let drive = 0;
     let force = 0;
+    let resistance = 0;
+    const clutchShare = 1 - clamp(this.input.clutch ?? 0, 0, 1);
     const engaging = Boolean(this.shift && this.shift.cut <= 0);
     if (gear !== 0 && running && inCut && this.style.carry > 0 && this.shift?.direction === "up") {
       // a dual-clutch handover or a converter's overlap: most of the drive keeps flowing mid-shift
@@ -432,7 +435,9 @@ export class Simulation {
       const clutch = engaging ? this.engageProgress : 1;
       drive += toWheels(torque(rpm, firingThrottle) * converterGain) * clutch;
       if (clutchLocked) {
-        force -= toWheels(this.engine.brakingTorque(rpm)) * (1 - effThrottle);
+        const braking = toWheels(this.engine.brakingTorque(rpm)) * (1 - effThrottle) * clutchShare;
+        if (model) resistance += braking;
+        else force -= braking;
       }
     }
     // the tyres can only put down so much: past that, the wheels spin and the revs flare
@@ -453,16 +458,22 @@ export class Simulation {
       s.wheelspin = this.wheelSlip / 0.5;
     }
     // an electronic limiter eases the power off as the car reaches it
-    if (gear === -1) drive *= clamp((25 - this.speedKmh()) / 2, 0, 1);
-    else if (model?.topKmh) drive *= clamp((model.topKmh - this.speedKmh()) / 3, 0, 1);
-    force += drive;
+    if (gear === -1) drive *= clamp((25 + this.speedMs * 3.6) / 2, 0, 1);
+    else if (model?.topKmh) drive *= clamp((model.topKmh - this.speedMs * 3.6) / 3, 0, 1);
+    force += drive * (gear === -1 ? -1 : 1) * clutchShare;
     const mass = model ? model.massKg : this.cfg.dynamics.massKg;
-    const v = this.speedMs;
+    const v = Math.abs(this.speedMs);
     s.locked = false;
     s.abs = false;
-    if (v > 0) {
-      force -= 0.5 * AIR_DENSITY * (model ? model.cdA : this.cfg.dynamics.cdA) * v * v;
-      force -= ROLLING_RESISTANCE * mass * G;
+    if (model || v > 0) {
+      const drag = 0.5 * AIR_DENSITY * (model ? model.cdA : this.cfg.dynamics.cdA) * v * v;
+      if (model) {
+        resistance += drag;
+        resistance += ROLLING_RESISTANCE * mass * G;
+      } else {
+        force -= drag;
+        force -= ROLLING_RESISTANCE * mass * G;
+      }
       // progressive braking that eases off in the last metre per second, so stops aren't abrupt
       const ease = 0.35 + 0.65 * Math.min(1, v / 1.5);
       let braking = this.brake * ease * mass * (model ? model.brakeDecel : this.cfg.dynamics.brakeDecel);
@@ -484,8 +495,19 @@ export class Simulation {
         s.locked = v > 1; // (a crawl isn't a skid)
         s.abs = false;
       }
-      force -= braking;
-      if (this.input.resist) force -= this.input.resist;
+      if (model) {
+        resistance += braking;
+        if (this.input.resist) resistance += Math.abs(this.input.resist);
+      } else {
+        force -= braking;
+        if (this.input.resist) force -= this.input.resist;
+      }
+    }
+    if (model && !running && gear !== 0 && this.cfg.gearbox.type !== "auto") {
+      // Compression holds at rest, then weakens as the crank turns past each compression stroke.
+      const hold = toWheels(torque(eng.idleRpm, 0.3)) * clutchShare;
+      resistance += hold / (1 + v * 3);
+      clutchLocked = clutchShare > 0.99;
     }
     // gravity along a slope (only off the flat strip: the drag races never set it)
     const grade = this.input.grade;
@@ -499,10 +521,12 @@ export class Simulation {
       const n = clutchLocked && gear !== 0 ? this.gearbox.totalRatio(gear) : 0;
       inertia += (model.wheelInertia + model.engineInertia * n * n * model.efficiency) / (r * r);
     }
-    const prevSpeed = this.speedMs;
-    this.speedMs = Math.max(0, this.speedMs + (force / inertia) * dt);
-    // resistance can't push a stationary car backwards
-    if (prevSpeed === 0 && force < 0) this.speedMs = 0;
+    if (model) {
+      const driven = this.speedMs + (force / inertia) * dt;
+      this.speedMs = Math.sign(driven) * Math.max(0, Math.abs(driven) - (resistance / inertia) * dt);
+    } else {
+      this.speedMs = Math.max(0, this.speedMs + (force / inertia) * dt);
+    }
 
     // re-derive rpm from the updated speed when the clutch is locked
     if (clutchLocked) {
@@ -539,7 +563,7 @@ export class Simulation {
     // with the ignition off the rev counter has no power: it reads nothing even if the car
     // rolls in gear and turns the engine over
     s.rpm = s.ignition === "off" ? 0 : rpm;
-    s.speedKmh = this.speedKmh();
+    s.speedKmh = this.speedMs * 3.6 * (gear === -1 ? -1 : 1);
 
     // 4. events
     this.updateBackfire(dt, running);
@@ -547,7 +571,7 @@ export class Simulation {
   }
 
   private speedKmh(): number {
-    return this.speedMs * 3.6;
+    return Math.abs(this.speedMs) * 3.6;
   }
 
   private updateBackfire(dt: number, running: boolean) {
