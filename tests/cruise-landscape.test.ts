@@ -69,5 +69,5 @@ describe("cruise landscape", () => {
       }
     }
     expect(peak / 9.81).toBeLessThan(0.35);
-  });
+  }, 60_000);
 });

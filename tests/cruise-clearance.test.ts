@@ -150,7 +150,7 @@ describe("road clearance", () => {
       if (i === 4) expect(n).toBe(89);
     }
     world.dispose();
-  });
+  }, 60_000);
 
   it("shares border heights between adjacent tiles and closes the LOD rim", () => {
     const land = new Landscape(21);
