@@ -15,8 +15,10 @@ describe("cruise saved road", () => {
   it("returns an old road's saved position to its distance and lane on the reshaped road", () => {
     const { place, road } = restore({ x: -900, z: -900, yaw: 2, s: 8000, lane: 5.6 });
     const [rx, rz] = rightOf(road.heading);
-    expect(place.x).toBeCloseTo(road.x + rx * 5.6, 6);
-    expect(place.z).toBeCloseTo(road.z + rz * 5.6, 6);
+    const lane = Math.min(5.6, road.halfWidth! - 0.7);
+    expect(place.lane).toBe(lane);
+    expect(place.x).toBeCloseTo(road.x + rx * lane, 6);
+    expect(place.z).toBeCloseTo(road.z + rz * lane, 6);
     expect(place.yaw).toBe(road.heading);
     expect(place.roadVersion).toBe(ROAD_VERSION);
   });

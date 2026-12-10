@@ -1,4 +1,16 @@
-import { CAMERA_MODES, type CameraMode } from "./scene";
+export const CAMERA_MODES = ["chase", "far", "hood", "drone", "cinematic"] as const;
+export type CameraMode = typeof CAMERA_MODES[number];
+
+export function cameraModeOf(value: unknown): CameraMode {
+  if (typeof value !== "string") return "chase";
+  switch (value.toLowerCase()) {
+    case "chase": case "far": case "hood": case "drone": case "cinematic": return value.toLowerCase() as CameraMode;
+    case "bonnet": return "hood";
+    case "film": return "cinematic";
+    case "cockpit": case "interior": return "hood";
+    default: return "chase";
+  }
+}
 
 export const CAMERA_LABEL: Record<CameraMode, string> = {
   chase: "Chase",
