@@ -112,8 +112,8 @@ An endless road you never drive the same way twice. Pick a machine at `/cruise`,
 
 - **Grown from a seed as you drive**: rolling hills, forest, meadow and dry gold country, lakes, and mountain
   ranges whose slopes rise close beside the road, so it threads the valleys between them
-- **A road worth driving**: twisty climbs through the hills, fast sweepers in the valleys and long four-lane
-  highways where you can reach top speed. Bends flow into each other, and crests and dips follow real vertical
+- **A road worth driving**: country curves, mountain switchbacks with rock cuttings, fast sweepers in the valleys
+  and long four-lane highways where you can reach top speed. Bends flow into each other, and crests and dips follow real vertical
   curves, so a fast car stays planted instead of launching off them. The road is set into the land, with the
   terrain, trees and rocks kept clear of the tarmac and its shoulders
 - **Country that looks lived in**: mixed forest on the hillsides, ground that shifts between lush and dry grass,
@@ -134,6 +134,8 @@ An endless road you never drive the same way twice. Pick a machine at `/cruise`,
   spray, then it clears and the road slowly dries; in winter it snows instead. Or fix it at clear, hazy, foggy or rainy
 - **Day and night**: let the day go by (an hour a minute) or jump to sunrise, day, golden hour, dusk or night. Headlights and glowing reflectors after dark, a sun that flares in the lens, clouds that drift and
   glow at sunset, trees and grass that sway, lakes that ripple
+- **After dark**: stars, moon phases and street lamps along the road. Set headlights to Auto, On or Off;
+  `L` switches them and `H` toggles high beam
 - **Your world is remembered**: come back and you're on the same road where you left it, with the map loaded from the
   browser. **Back to road** (`B`) puts you on the nearest bit of road
 
@@ -158,6 +160,8 @@ An endless road you never drive the same way twice. Pick a machine at `/cruise`,
 - **Hills**: with the engine off a car rolls downhill in any gear, held back only by engine compression
 - **Autopilot** (`T`): it drives for you, holding the speed you set, slowing for the bends it can see coming and
   steering along its lane (`A` / `D` move it across the road)
+- **Game controllers**: the left stick steers, triggers work the throttle and brake, and the right stick looks around.
+  Navigate the menu with the controller too, with optional rumble over rough ground and on impacts
 
 ### The cars
 
@@ -171,7 +175,8 @@ An endless road you never drive the same way twice. Pick a machine at `/cruise`,
 - **Fire and smoke**: a hot core and ragged flame tongues from every exhaust pipe on backfires, overrun pops, the limiter and hard upshifts; tyre smoke
   pouring off a drift or a burnout; black rubber laid on the road and ruts torn in the grass
 - **Felt and heard**: the engine's own recordings, plus wind that builds with speed, the drone of the road, a soft rumble
-  off it, rain on the glass and wet tyres hissing, tyres squealing in a slide
+  off it, rain on the glass and wet tyres hissing, tyres squealing in a slide. The engine echoes under bridges and
+  beside rock walls
 - **Bikes are in beta**: they ride, but their handling and models are still being tuned
 
 ### On screen
@@ -180,14 +185,15 @@ An endless road you never drive the same way twice. Pick a machine at `/cruise`,
   are, guardrails along the edges and a mark every 500 m
 - **An odometer** with rolling drums counts each car's kilometres between visits, with a trip meter and a trip
   computer (distance, time on the move, average speed)
-- **Five cameras** (`C`): chase, far, bonnet, a high drone and a film camera by the road. Drag to look round the car
+- **Five cameras** (`C`): chase, far, bonnet, a high drone and Film. Spring follow smooths the chase views; drag or use
+  the right stick to look round the car. Film cuts between roadside, low and helicopter shots
 - **One tap away**: camera, back to the road and fullscreen sit beside the menu button (stacked down the side on a
   phone held upright), and a phone goes fullscreen when you start the engine
 
 ### Menu
 
-The menu button (`O`) opens one panel, applied as you change it and remembered. The everyday choices are up front,
-the finer ones folded under each section:
+The menu button (`O`) pauses the drive while the camera circles the car. Tiles open each section, with changes
+applied as you make them and remembered. Resume drive returns to the road:
 
 - **Car**: switch cars, manual or automatic gears, and the driver aids as built or each set yourself
 - **Time, weather & season**: the time of day, changing or fixed weather, and the season
@@ -234,7 +240,7 @@ npm run dev          # http://localhost:3000
 | `/` | | Search the Playground |
 
 In Cruise, `A` / `D` (or `←` / `→`) steer, `B` puts you back on the nearest road, `C` changes camera, `T` toggles the autopilot (then `W` / `S` set its speed), `G` switches
-manual and automatic gears, `O` opens the settings (`Esc` closes them) and `H` hides the HUD. Drag the mouse to look
+manual and automatic gears, `O` opens the settings (`Esc` closes them) and `U` hides the HUD. Drag the mouse to look
 round the car. On a touch screen there are steering arrows.
 
 In a drag race, Simple controls put everything on one button (`Space`, or tap): launch on the green, then shift on
