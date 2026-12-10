@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HIGHWAY_HALF, MIN_RADIUS, ROAD_HALF, STEP, highwayAt, roadHalfAt, WATER_Y } from "../lib/cruise/road";
+import { HIGHWAY_HALF, MAX_GRADE, MIN_RADIUS, ROAD_HALF, STEP, highwayAt, roadHalfAt, WATER_Y } from "../lib/cruise/road";
 import { Landscape, RoadDistance, ROAD_MARGIN } from "../lib/cruise/terrain";
 
 describe("cruise road", () => {
@@ -11,7 +11,7 @@ describe("cruise road", () => {
     expect(new Landscape(8).road.at(4000).x).not.toBeCloseTo(a.at(4000).x, 0);
   });
 
-  it("is smooth: no jumps, bends no tighter than 70 m, grades within 8%, always above water", () => {
+  it("is smooth: no jumps, bends no tighter than 70 m, grades within 10%, always above water", () => {
     const road = new Landscape(3).road;
     let prev = road.at(0);
     let straights = 0;
@@ -21,7 +21,7 @@ describe("cruise road", () => {
     for (let s = STEP; s < 30000; s += STEP) {
       const p = road.at(s);
       expect(Math.hypot(p.x - prev.x, p.z - prev.z)).toBeCloseTo(STEP, 1);
-      expect(Math.abs(p.y - prev.y)).toBeLessThanOrEqual(0.08 * STEP + 1e-9);
+      expect(Math.abs(p.y - prev.y)).toBeLessThanOrEqual(MAX_GRADE * STEP + 1e-9);
       expect(Math.abs(p.curvature)).toBeLessThanOrEqual(1 / MIN_RADIUS + 1e-12);
       expect(p.y).toBeGreaterThan(WATER_Y + 1.5);
       // curvature eases in and out of every bend, never steps
@@ -33,13 +33,13 @@ describe("cruise road", () => {
       prevK = p.curvature;
       prev = p;
     }
-    // Long highway runs between hill and sweeper districts.
-    expect(straights * STEP).toBeGreaterThan(1500);
+    // Short breathing spaces between country curves, switchbacks and sweepers.
+    expect(straights * STEP).toBeGreaterThan(300);
     expect(straights * STEP).toBeLessThan(30000 * 0.8);
-    expect(longest * STEP).toBeGreaterThan(4000);
+    expect(longest * STEP).toBeLessThanOrEqual(1200);
   });
 
-  it.each([3, 7, 21])("mixes hill bends, sweepers and a wide fast highway for seed %s", (seed) => {
+  it.each([3, 7, 21])("mixes country curves, mountain hairpins and wide valley sweepers for seed %s", (seed) => {
     const road = new Landscape(seed).road;
     let low = Infinity, high = -Infinity, climbs = 0, falls = 0;
     let tight = 0, sweeping = 0;
@@ -52,10 +52,10 @@ describe("cruise road", () => {
       if (Math.abs(p.curvature) > 1 / 200) tight++;
       if (Math.abs(p.curvature) > 1 / 1100 && Math.abs(p.curvature) < 1 / 450) sweeping++;
       const u = s % 18000;
-      if (u >= 7600 && u < 17400) {
+      if (u >= 11600 && u < 13400) {
         expect(p.halfWidth).toBe(HIGHWAY_HALF);
-        expect(Math.abs(p.curvature)).toBeLessThan(1 / 3000);
-        expect(Math.abs(p.grade)).toBeLessThanOrEqual(0.0251);
+        expect(Math.abs(p.curvature)).toBeLessThan(1 / 300);
+        expect(Math.abs(p.grade)).toBeLessThanOrEqual(MAX_GRADE);
       }
       expect(Math.abs(roadHalfAt(s + 2) - p.halfWidth!)).toBeLessThan(0.02);
     }
@@ -85,7 +85,7 @@ describe("cruise road", () => {
         tangent = Math.max(tangent, Math.abs((right.y - left.y) / 0.002 - b.grade));
       }
       expect(peak / 9.81).toBeLessThan(0.35);
-      expect(grade).toBeLessThanOrEqual(0.080001);
+      expect(grade).toBeLessThanOrEqual(MAX_GRADE + 0.000001);
       expect(low).toBeGreaterThan(1.5);
       expect(kink).toBeLessThan(0.000001);
       expect(tangent).toBeLessThan(0.000005);

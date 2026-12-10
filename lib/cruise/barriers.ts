@@ -1,5 +1,6 @@
+import { bridgeAt } from "./verge";
 import { hash2 } from "./noise";
-import { ROAD_HALF, highwayAt, roadHalfAt, rightOf, type RoadPoint } from "./road";
+import { ROAD_HALF, highwayAt, roadHalfAt, surfaceY, type RoadPoint } from "./road";
 import type { Landscape } from "./terrain";
 
 /** How far out from the centre line the guardrail stands, m (on the edge of the shoulder). */
@@ -12,7 +13,7 @@ export const CELL = 10;
 const OUTSIDE_K = 1 / 300;
 const BOTH_K = 1 / 140;
 /** A drop beside the road this deep (an embankment, a ravine, water) gets a rail too, m. */
-const DROP_M = 4;
+const DROP_M = 2;
 
 /**
  * Where the guardrails are, the way a road authority would put them: round the outside of
@@ -25,6 +26,8 @@ const DROP_M = 4;
 export type BarrierKind = "none" | "steel" | "jersey" | "stone" | "timber";
 
 export class Barriers {
+  private readonly hills = (x: number, z: number) => this.land.hills(x, z);
+  private readonly hazards = new Map<number, number>();
   private readonly raw = new Map<number, number>();
   private readonly fin = new Map<number, number>();
   private readonly pt: RoadPoint = { x: 0, y: 0, z: 0, heading: 0, curvature: 0, grade: 0 };
@@ -40,10 +43,10 @@ export class Barriers {
   kind(s: number, side: 1 | -1): BarrierKind {
     if (!this.has(s, side)) return "none";
     if (highwayAt(s) > 0.8) return "jersey";
-    const p = this.land.road.at(s);
-    const [rx, rz] = rightOf(p.heading);
+    if (bridgeAt(this.land.road.at(s, this.pt), this.hills)) return "steel";
+    const p = this.land.road.at(s, this.pt);
     const d = side * (p.halfWidth! + 14);
-    const drop = p.y - this.land.hills(p.x + rx * d, p.z + rz * d);
+    const drop = p.y - this.land.roadsideY(p, d);
     if (drop > DROP_M || Math.abs(p.curvature) > 1 / 180) return "steel";
     return hash2(Math.floor(s / 1200), 19, this.land.seed) & 1 ? "stone" : "timber";
   }
@@ -74,15 +77,33 @@ export class Barriers {
     const outside = k > 0 ? 1 : 2; // a right-hand bend (+) has its outside on the left
     if (Math.abs(k) > OUTSIDE_K) v |= outside;
     if (Math.abs(k) > BOTH_K) v |= 3;
-    // a drop off either side
-    const p = road.at(c * CELL + CELL / 2, this.pt);
-    const [rx, rz] = rightOf(p.heading);
-    for (const [side, bit] of [[-1, 1], [1, 2]] as const) {
-      const d = side * (p.halfWidth! + 14);
-      if (this.land.hills(p.x + rx * d, p.z + rz * d) < p.y - DROP_M) v |= bit;
-    }
+    v |= this.hazard(c);
     this.raw.set(c, v);
     return v;
+  }
+
+  private hazard(c: number): number {
+    const cached = this.hazards.get(c);
+    if (cached !== undefined) return cached;
+    let bits = 0;
+    for (let s = Math.max(0, c * CELL - 20); s <= c * CELL + 30; s += 2) {
+      const p = this.land.road.at(s, this.pt);
+      if (bridgeAt(p, this.hills)) { bits = 3; break; }
+      for (let side = -1; side <= 1; side += 2) {
+        const bit = side === -1 ? 1 : 2;
+        if (bits & bit) continue;
+        for (let offset = 6; offset <= 24; offset += 6) {
+          const d = side * (p.halfWidth! + offset);
+          if (surfaceY(p, d) - this.land.roadsideY(p, d) > DROP_M) {
+            bits |= bit;
+            break;
+          }
+        }
+      }
+      if (bits === 3) break;
+    }
+    this.hazards.set(c, bits);
+    return bits;
   }
 
   /** A rail, with gaps of up to 30 m in a run closed up. */
@@ -99,7 +120,7 @@ export class Barriers {
 
   /** A rail here once the gates are cut in. */
   private open(c: number, bit: number): boolean {
-    return this.filled(c, bit) && !this.gate(c, bit);
+    return (this.hazard(c) & bit) !== 0 || (this.filled(c, bit) && !this.gate(c, bit));
   }
 
   /** How long the run of rail through this cell is, in cells (counting up to 4 each way). */
@@ -112,12 +133,12 @@ export class Barriers {
 
   /** A field gate: a 20 m break, now and then, but never on a tight bend or above a drop. */
   private gate(c: number, bit: number): boolean {
+    for (let i = c - 3; i <= c + 3; i++) if (this.hazard(i) & bit) return false;
     for (const g of [c, c - 1]) {
       if (hash2(g, bit, this.land.seed) / 4294967296 < 0.035 && Math.abs(this.land.road.curvatureAt(g * CELL)) < BOTH_K) {
         const p = this.land.road.at(g * CELL + CELL / 2, this.pt);
-        const [rx, rz] = rightOf(p.heading);
         const d = (bit === 1 ? -1 : 1) * (p.halfWidth! + 14);
-        if (this.land.hills(p.x + rx * d, p.z + rz * d) > p.y - DROP_M) return true;
+        if (this.land.roadsideY(p, d) > p.y - DROP_M && !bridgeAt(p, this.hills)) return true;
       }
     }
     return false;

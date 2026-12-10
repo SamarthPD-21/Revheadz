@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Barriers, CELL } from "../lib/cruise/barriers";
+import { rightOf } from "../lib/cruise/road";
+import { bridgeAt } from "../lib/cruise/verge";
 import { Landscape } from "../lib/cruise/terrain";
 
 describe("guardrails", () => {
@@ -17,8 +19,13 @@ describe("guardrails", () => {
       if (v & outside) bendsRailed++;
     } else if (k < 1 / 1500 && [-60, -30, 30, 60].every((a) => Math.abs(land.road.curvatureAt(c * CELL + CELL / 2 + a)) < 1 / 1500)) {
       // a straight, well clear of the bends either end
-      straights++;
-      if (v) straightsRailed++;
+      const p = land.road.at(c * CELL + CELL / 2);
+      const [rx, rz] = rightOf(p.heading);
+      const safe = [-1, 1].every((side) => land.hills(p.x + rx * side * (p.halfWidth! + 14), p.z + rz * side * (p.halfWidth! + 14)) >= p.y - 4);
+      if (safe && !bridgeAt(p, (x, z) => land.hills(x, z))) {
+        straights++;
+        if (v) straightsRailed++;
+      }
     }
     if (v === 0) {
       open++;
@@ -31,11 +38,11 @@ describe("guardrails", () => {
     expect(bendsRailed / bends).toBeGreaterThan(0.85);
   });
 
-  it("leaves most straights open, with plenty of places to leave the road", () => {
-    expect(straights).toBeGreaterThan(20);
+  it("leaves safe straights open between the protected mountain bends", () => {
+    expect(straights).toBeGreaterThan(5);
     expect(straightsRailed / straights).toBeLessThan(0.5);
-    expect(open * CELL).toBeGreaterThan(3000);
-    expect(longestOpen * CELL).toBeGreaterThan(500);
+    expect(open * CELL).toBeGreaterThan(1000);
+    expect(longestOpen * CELL).toBeGreaterThan(100);
   });
 
   it("is the same rail every time for the same road", () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { impostorViews, sceneryDensity } from "../lib/cruise/scenery";
-import { abutmentBlend, vergeHeight, vergeSection } from "../lib/cruise/verge";
+import { BRIDGE_GAP, abutmentBlend, vergeHeight, vergeSection } from "../lib/cruise/verge";
 import { Landscape } from "../lib/cruise/terrain";
 
 describe("scenery coverage", () => {
@@ -40,15 +40,15 @@ describe("scenery coverage", () => {
 
 describe("bridge approaches", () => {
   it("eases into the abutment without a step or a sharp endpoint derivative", () => {
-    expect(abutmentBlend(7)).toBe(0);
-    expect(abutmentBlend(13)).toBe(1);
-    expect(abutmentBlend(10)).toBe(0.5);
-    expect(abutmentBlend(8.001)).toBeLessThan(1e-6);
-    expect(1 - abutmentBlend(11.999)).toBeLessThan(1e-6);
+    expect(abutmentBlend(1)).toBe(0);
+    expect(abutmentBlend(BRIDGE_GAP + 1)).toBe(1);
+    expect(abutmentBlend((2 + BRIDGE_GAP) / 2)).toBe(0.5);
+    expect(abutmentBlend(2.0001)).toBeLessThan(1e-6);
+    expect(1 - abutmentBlend(BRIDGE_GAP - 0.0001)).toBeLessThan(1e-6);
     const p = new Landscape(21).road.at(1500);
     for (const side of [-1, 1] as const) {
       let previous = vergeSection(p, side, () => p.y - 12, 0);
-      for (let clearance = 8; clearance <= 12; clearance += 0.01) {
+      for (let clearance = 2; clearance <= BRIDGE_GAP; clearance += 0.002) {
         const section = vergeSection(p, side, () => p.y - 12, abutmentBlend(clearance));
         expect(section).toHaveLength(8);
         for (let i = 0; i < section.length; i++) {
@@ -59,7 +59,7 @@ describe("bridge approaches", () => {
         previous = section;
       }
       const ground = (x: number, z: number) => p.y - 12 + Math.sin(x * 0.1) + Math.cos(z * 0.1);
-      for (const clearance of [8, 9, 10, 11, 11.99]) {
+      for (const clearance of [2, 2.3, 2.75, 3.2, BRIDGE_GAP - 0.001]) {
         const profile = vergeSection(p, side, ground, abutmentBlend(clearance));
         const toe = profile.at(-1)!;
         const rx = -Math.sin(p.heading), rz = Math.cos(p.heading);

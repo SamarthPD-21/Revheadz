@@ -1,3 +1,6 @@
+import { treeGeometry } from "../components/cruise/trees";
+import { IMPOSTOR_SIZE } from "../components/cruise/impostors";
+import { bridgeAt } from "../lib/cruise/verge";
 import * as THREE from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { World, PLANT_RADIUS, RANGES, type TileData } from "../components/cruise/world";
@@ -28,7 +31,7 @@ const triangleHeight = (land: Landscape, dist: RoadDistance, x: number, z: numbe
   const h = (i: number, j: number) => {
     const nx = (ix + i) * spacing, nz = (iz + j) * spacing;
     const [d, y] = dist.query(nx, nz);
-    return land.ground(nx, nz, d, y, spacing).y;
+    return land.ground(nx, nz, d, y, spacing, dist.lastS, dist.lastD).y;
   };
   return u + v <= 1 ? h(0, 0) * (1 - u - v) + h(1, 0) * u + h(0, 1) * v : h(1, 1) * (u + v - 1) + h(0, 1) * (1 - u) + h(1, 0) * (1 - v);
 };
@@ -71,6 +74,23 @@ describe("road clearance", () => {
     expect(dist.lastS).toBeCloseTo(9000.99, 2);
   });
 
+  it("includes both tree silhouettes, distant cards and maximum wind in plant footprints", () => {
+    for (const kind of ["pine", "broad", "bush"] as const) {
+      const geometry = treeGeometry(kind);
+      for (const attribute of ["position", "positionOther"]) {
+        const p = geometry.getAttribute(attribute);
+        for (let i = 0; i < p.count; i++) {
+          const wind = Math.max(0, p.getY(i) - 0.8) * 0.035 * 2.6 * Math.hypot(1.3, 0.7);
+          expect(Math.hypot(p.getX(i), p.getZ(i)) + wind).toBeLessThanOrEqual(PLANT_RADIUS[kind]);
+        }
+      }
+      const [width, height, bottom] = IMPOSTOR_SIZE[kind];
+      const wind = Math.max(0, bottom + height - 0.8) * 0.035 * 2.6 * Math.hypot(1.3, 0.7);
+      expect(width / 2 + wind).toBeLessThanOrEqual(PLANT_RADIUS[kind]);
+      geometry.dispose();
+    }
+  });
+
   it("keeps every plant footprint outside the shoulder, including distant tree cards", () => {
     let count = 0;
     for (const seed of [1, 21, 97]) {
@@ -79,7 +99,7 @@ describe("road clearance", () => {
       const world = worldFor(land);
       const built = world as unknown as BuiltWorld;
       const dist = new RoadDistance(land.road);
-      for (const s of [1500, 9000, 21000, 27000]) {
+      for (const s of [1500, 5200, 6200, 7200, 8200, 9200, 10400, 21000, 27000]) {
         const p = land.road.at(s);
         const ix = Math.floor(p.x / 160), iz = Math.floor(p.z / 160);
         built.buildTile(ix, iz);
@@ -208,7 +228,7 @@ describe("roadside earthwork meshes", () => {
       land.road.ensure(5000);
       const bridge = (s: number) => {
         const p = land.road.at(s);
-        return p.y - land.hills(p.x, p.z) > 12;
+        return bridgeAt(p, (x, z) => land.hills(x, z));
       };
       let transition = 0;
       for (let s = 1000; s < 4500; s += 2) {
@@ -230,7 +250,7 @@ describe("roadside earthwork meshes", () => {
           const bottom = new THREE.Vector3(0, -0.5, side * 0.5).applyMatrix4(matrix).add(chunk.position);
           const top = new THREE.Vector3(0, 0.5, side * 0.5).applyMatrix4(matrix).add(chunk.position);
           expect(bottom.y).toBeLessThan(probe.groundY(bottom.x, bottom.z).y);
-          expect(top.y).toBeGreaterThan(probe.groundY(top.x, top.z).y + 8);
+          expect(top.y).toBeGreaterThan(probe.groundY(top.x, top.z).y);
         }
         const [rx, rz] = rightOf(land.road.at(transition).heading);
         const left = new THREE.Vector3(0, 0.5, -0.5).applyMatrix4(matrix);
@@ -280,7 +300,7 @@ it("supports high decks with piers that end at the terrain triangles", () => {
   let at = 0;
   for (let s = 200; s < 18000; s += 100) {
     const p = land.road.at(s);
-    if (p.y - land.hills(p.x, p.z) > 15) { at = s; break; }
+    if (bridgeAt(p, (x, z) => land.hills(x, z)) && p.y - land.hills(p.x, p.z) > 15) { at = s; break; }
   }
   expect(at).toBeGreaterThan(0);
   const world = worldFor(land);
@@ -299,3 +319,29 @@ it("supports high decks with piers that end at the terrain triangles", () => {
   }
   world.dispose();
 });
+
+
+it("builds rock cuttings on mountain bends and decks on shallow valley gaps", () => {
+  const land = new Landscape(7);
+  land.road.ensure(18000);
+  const world = worldFor(land);
+  const built = world as unknown as BuiltWorld;
+  let cuttingS = 0, bridgeS = 0;
+  for (let s = 0; s < 18000; s += 10) {
+    const p = land.road.at(s);
+    if (s > 5000 && s < 9000 && Math.abs(p.curvature) > 1 / 125) cuttingS = s;
+    const clearance = p.y - land.hills(p.x, p.z);
+    if (s < 4000 && clearance > 5 && clearance < 10 && bridgeAt(p, (x, z) => land.hills(x, z))) bridgeS = s;
+  }
+  expect(cuttingS).toBeGreaterThan(0);
+  expect(bridgeS).toBeGreaterThan(0);
+  const mountain = built.buildChunk(Math.floor(cuttingS / 100));
+  const rock = mountain.getObjectByName("mountain cuttings") as THREE.Mesh;
+  expect(rock).toBeTruthy();
+  expect(rock.geometry.getAttribute("position").count).toBeLessThan(600);
+  const valley = built.buildChunk(Math.floor(bridgeS / 100));
+  expect(valley.getObjectByName("bridge deck")).toBeTruthy();
+  expect((valley.getObjectByName("bridge piers") as THREE.InstancedMesh).count).toBeGreaterThan(0);
+  expect(valley.getObjectByName("steel barrier")).toBeTruthy();
+  world.dispose();
+}, 60_000);

@@ -1,11 +1,11 @@
 import { clamp, fbm, gradientNoise, lerp, smoothstep, type Noise2 } from "./noise";
-import { HIGHWAY_HALF, Road, WATER_Y, STEP, roadHalfAt } from "./road";
+import { HIGHWAY_HALF, MAX_GRADE, Road, WATER_Y, STEP, mountainAt, type RoadPoint, roadHalfAt } from "./road";
 
 export type RGB = [number, number, number];
 
 /** Past this distance from the road the ground is left wild (mountains at full height), m. */
 export const WILD_M = 420;
-export const TERRAIN_VERSION = 4;
+export const TERRAIN_VERSION = 5;
 export const ROAD_MARGIN = 0.3;
 export const SHOULDER_M = 1.8;
 
@@ -79,20 +79,29 @@ export class Landscape {
     return smoothstep(-0.35, 0.45, fbm(this.nDry, x / 3200, z / 3200, 2));
   }
 
+  roadsideY(p: RoadPoint, d: number): number {
+    const base = this.hills(p.x - Math.sin(p.heading) * d, p.z + Math.cos(p.heading) * d);
+    return lerp(base, p.y - 1.8 + d * 0.65 * Math.tanh(p.curvature * 400), mountainAt(p.s ?? 0));
+  }
+
   /** The ground at a point, given its distance from the road and the road's height there. */
-  ground(x: number, z: number, roadDist: number, roadY: number, spacing = 4): Ground {
+  ground(x: number, z: number, roadDist: number, roadY: number, spacing = 4, roadS = 0, signedDist = 0): Ground {
     // the slopes start rising a stone's throw from the verge, so the road runs between them
     const wild = smoothstep(90, WILD_M, roadDist);
-    const raw = this.hills(x, z) + this.ridge(x, z) * wild;
+    const mountain = mountainAt(roadS) * (1 - smoothstep(220, 650, roadDist));
+    const hillside = mountain > 0 ? 0.65 * Math.tanh(this.road.curvatureAt(roadS) * 400) : 0;
+    const natural = this.hills(x, z) + this.ridge(x, z) * wild;
+    const raw = lerp(natural, roadY - 1.8 + signedDist * hillside, mountain);
     // a flat verge just under the road (clear of its banking), then a bank up or down to the land
-    const earthwork = Math.min(180, 55 + Math.abs(raw - roadY) * 5);
+    const earthwork = lerp(Math.min(180, 55 + Math.abs(raw - roadY) * 5), 22, mountain);
     // Every corner of a triangle crossing the shoulder must stay below its lowest edge.
     const pad = Math.SQRT2 * spacing;
     const cut = HIGHWAY_HALF + SHOULDER_M + pad;
     const blend = smoothstep(cut, cut + earthwork, roadDist);
-    const floor = roadY - ROAD_MARGIN - 0.95 - 0.05 * (HIGHWAY_HALF + SHOULDER_M) - 0.08 * pad;
+    const floor = roadY - ROAD_MARGIN - 0.95 - 0.05 * (HIGHWAY_HALF + SHOULDER_M) - MAX_GRADE * pad;
     const filled = lerp(floor, raw, blend);
-    const y = lerp(filled, Math.min(raw, filled), smoothstep(8, 12, roadY - raw));
+    const underRoad = raw - signedDist * hillside * mountain * (1 - blend);
+    const y = lerp(filled, Math.min(underRoad, filled), smoothstep(2, 4, roadY - underRoad));
 
     const dry = this.dryness(x, z);
     const tint = fbm(this.nTint, x / 90, z / 90, 2);
@@ -105,7 +114,7 @@ export class Landscape {
     const e = 2;
     const sx = (this.heightRaw(x + e, z, wild) - this.heightRaw(x - e, z, wild)) / (2 * e);
     const sz = (this.heightRaw(x, z + e, wild) - this.heightRaw(x, z - e, wild)) / (2 * e);
-    const slope = Math.hypot(sx, sz) * blend;
+    const slope = Math.max(Math.hypot(sx, sz), Math.abs(hillside) * mountain) * blend;
     c = mix(c, ROCK, smoothstep(0.45, 0.95, slope));
     const snowLine = 290 + tint * 45;
     c = mix(c, SNOW, smoothstep(snowLine, snowLine + 25, y) * (1 - smoothstep(0.9, 1.4, slope)));
@@ -142,6 +151,7 @@ export class RoadDistance {
   /** The road sample the last query found nearest (-1 if there was none). */
   lastIndex = -1;
   lastS = 0;
+  lastD = 0;
   halfWidth = HIGHWAY_HALF;
 
   constructor(private readonly road: Road) {}
@@ -171,6 +181,8 @@ export class RoadDistance {
       out[0] = Infinity;
       out[1] = 0;
       this.lastIndex = -1;
+      this.lastS = 0;
+      this.lastD = 0;
       return out;
     }
     let best = Infinity;
@@ -205,6 +217,9 @@ export class RoadDistance {
     }
     out[0] = Math.sqrt(best);
     out[1] = lerp(p[bk * 4 + 1], p[(bk + 1) * 4 + 1] ?? p[bk * 4 + 1], bestT);
+    const next = Math.min(bk + 1, this.count - 1);
+    const dx = p[next * 4] - p[bk * 4], dz = p[next * 4 + 2] - p[bk * 4 + 2];
+    this.lastD = ((z - p[bk * 4 + 2]) * dx - (x - p[bk * 4]) * dz) / STEP;
     this.lastS = (p[bk * 4 + 3] + bestT) * STEP;
     this.lastIndex = p[bk * 4 + 3];
     this.halfWidth = roadHalfAt(this.lastS);

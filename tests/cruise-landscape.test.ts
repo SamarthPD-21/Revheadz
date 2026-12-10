@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Landscape } from "../lib/cruise/terrain";
-import { highwayAt, rightOf, surfaceY } from "../lib/cruise/road";
+import { highwayAt, rightOf, surfaceY, mountainAt } from "../lib/cruise/road";
 import { GroundProbe } from "../lib/cruise/ground";
 
 describe("cruise landscape", () => {
@@ -11,14 +11,14 @@ describe("cruise landscape", () => {
         const p = land.road.at(s);
         const [rx, rz] = rightOf(p.heading);
         for (const side of [-1, 1]) {
-          let previous = land.ground(p.x, p.z, 0, p.y).y;
-          let previousRaised = p.y - land.hills(p.x, p.z) > 8;
+          let previous = land.ground(p.x, p.z, 0, p.y, 4, s, 0).y;
+          let previousRaised = p.y - land.hills(p.x, p.z) > 2;
           for (let d = 8; d <= 180; d += 2) {
-            const g = land.ground(p.x + rx * d * side, p.z + rz * d * side, d, p.y);
+            const g = land.ground(p.x + rx * d * side, p.z + rz * d * side, d, p.y, 4, s, d * side);
             expect(Number.isFinite(g.y)).toBe(true);
-            const raised = p.y - land.hills(p.x + rx * d * side, p.z + rz * d * side) > 8;
+            const raised = p.y - land.hills(p.x + rx * d * side, p.z + rz * d * side) > 2;
             // High spans leave natural ground below the deck; graded banks stay gentle.
-            if (d <= 30 && !raised && !previousRaised) expect(Math.abs(g.y - previous)).toBeLessThan(1);
+            if (d <= 30 && mountainAt(s) === 0 && !raised && !previousRaised) expect(Math.abs(g.y - previous)).toBeLessThan(1);
             previous = g.y;
             previousRaised = raised;
           }

@@ -1,3 +1,4 @@
+import { AcousticChunk, type AcousticSample } from "../../lib/cruise/acoustics";
 import * as THREE from "three";
 import { SEASONS, type Season } from "../../lib/cruise/seasons";
 import { treeGeometry, treeMaterial, treeShape, type Tree } from "./trees";
@@ -9,8 +10,8 @@ import { mergeVertices, mergeGeometries } from "three/examples/jsm/utils/BufferG
 import { gradientNoise, hash2, mulberry32, smoothstep } from "../../lib/cruise/noise";
 import { barrierAt, Barriers } from "../../lib/cruise/barriers";
 import type { Progress } from "../../lib/cruise/progress";
-import { HIGHWAY_HALF, ROAD_HALF, ROAD_SECTION, STEP, WATER_Y, rightOf, surfaceY, type RoadPoint } from "../../lib/cruise/road";
-import { abutmentBlend, bridgeAt, vergeSection, vergeHeight } from "../../lib/cruise/verge";
+import { HIGHWAY_HALF, ROAD_HALF, ROAD_SECTION, STEP, WATER_Y, mountainAt, rightOf, surfaceY, type RoadPoint } from "../../lib/cruise/road";
+import { abutmentBlend, bridgeAt, bridgeClearance, vergeSection, vergeHeight } from "../../lib/cruise/verge";
 import { GroundProbe, GRID_M } from "../../lib/cruise/ground";
 import { Landscape, RoadDistance, WILD_M, TERRAIN_VERSION, roadsideClearance } from "../../lib/cruise/terrain";
 
@@ -55,7 +56,7 @@ type TreeKind = "pine" | "broad" | "bush" | "rock" | "grass" | "flower";
 
 /** Colours here are picked as sRGB; vertex and instance colours are linear. */
 const lin = (c: number) => Math.pow(c, 2.2);
-export const PLANT_RADIUS: Record<TreeKind, number> = { pine: 4, broad: 4.5, bush: 2, rock: 1.8, grass: 0.6, flower: 0.4 };
+export const PLANT_RADIUS: Record<TreeKind, number> = { pine: 4, broad: 5, bush: 2.25, rock: 1.8, grass: 0.6, flower: 0.4 };
 const KINDS: TreeKind[] = ["pine", "broad", "bush", "rock", "grass", "flower"];
 /** How close new road has to come to built ground to make it rebuild (the road's verge and banks), m. */
 const REACH = 180;
@@ -1087,7 +1088,7 @@ export class World {
         const x = x0 + (i - 1) * step;
         const z = z0 + (j - 1) * step;
         dist.query(x, z, q);
-        const g = this.land.ground(x, z, q[0], q[1]);
+        const g = this.land.ground(x, z, q[0], q[1], 4, dist.lastS, dist.lastD);
         hs[j * B + i] = g.y;
         if (i >= 1 && j >= 1 && i <= N && j <= N) cols.set([lin(g.color[0]), lin(g.color[1]), lin(g.color[2])], ((j - 1) * N + (i - 1)) * 3);
       }
@@ -1135,7 +1136,7 @@ export class World {
         if (y === undefined) {
           const x = (ix + a) * FAR_STEP, z = (iz + b) * FAR_STEP;
           const [d, roadY] = dist.query(x, z);
-          y = this.land.ground(x, z, d, roadY, FAR_STEP).y;
+          y = this.land.ground(x, z, d, roadY, FAR_STEP, dist.lastS, dist.lastD).y;
           coarse.set(key, y);
         }
         return y;
@@ -1153,7 +1154,7 @@ export class World {
       pos[bottom * 3] = bx;
       // Collar points lie on the footing lattice, so no interpolation or new road lookup is needed.
       dist.query(x0 + bx, z0 + bz, q);
-      const groundY = this.land.ground(x0 + bx, z0 + bz, q[0], q[1]).y;
+      const groundY = this.land.ground(x0 + bx, z0 + bz, q[0], q[1], 4, dist.lastS, dist.lastD).y;
       pos[bottom * 3 + 1] = Math.min(groundY, coarseY(x0 + bx, z0 + bz)) - 0.08;
       pos[bottom * 3 + 2] = bz;
       nor.set(nor.subarray(top * 3, top * 3 + 3), bottom * 3);
@@ -1176,7 +1177,14 @@ export class World {
 
     // Closer spacing inside groves, with open ground between them.
     const plants: Tile["plants"] = { pine: [], broad: [], bush: [], rock: [], grass: [], flower: [] };
-    if (saved) for (const k of ["pine", "broad", "bush", "rock"] as const) plants[k] = Array.from(saved.plants[k]);
+    if (saved) for (const kind of ["pine", "broad", "bush", "rock"] as const) {
+      const source = saved.plants[kind];
+      for (let i = 0; i < source.length; i += 8) {
+        dist.query(source[i], source[i + 2], q);
+        if (q[0] < roadsideClearance(dist.halfWidth, PLANT_RADIUS[kind] * source[i + 4])) continue;
+        for (let j = 0; j < 8; j++) plants[kind].push(source[i + j]);
+      }
+    }
     const cells = saved ? 0 : Math.floor(TILE / 6);
     for (let j = 0; j < cells; j++) {
       for (let i = 0; i < cells; i++) {
@@ -1185,7 +1193,7 @@ export class World {
         const z = z0 + (j + rand()) * (TILE / cells);
         dist.query(x, z, q);
         if (q[0] < HIGHWAY_HALF + 6) continue;
-        const g = this.land.ground(x, z, q[0], q[1]);
+        const g = this.land.ground(x, z, q[0], q[1], 4, dist.lastS, dist.lastD);
         const roll = rand();
         let kind: TreeKind | null = null;
         const grove = smoothstep(-0.13, 0.18, this.woodland(x / 220, z / 220));
@@ -1365,7 +1373,7 @@ export class World {
             prepared = true;
           }
           this.farDist.query(x, z, q);
-          const g = this.land.ground(x, z, q[0], q[1], FAR_STEP);
+          const g = this.land.ground(x, z, q[0], q[1], FAR_STEP, this.farDist.lastS, this.farDist.lastD);
           if (this.farNext === FAR_SLOTS) {
             // full: start again (only points still in view get worked out again)
             this.farSlot.clear();
@@ -1449,6 +1457,15 @@ export class World {
     }
   }
 
+  sampleAcoustics(x: number, y: number, z: number, out: AcousticSample): void {
+    out.overhead = out.wall = out.passing = Infinity;
+    for (let i = 0; i < this.group.children.length; i++) {
+      const child = this.group.children[i];
+      const acoustics = child.userData.acoustics as AcousticChunk | undefined;
+      if (acoustics) acoustics.sample(x - child.position.x, y - child.position.y, z - child.position.z, out);
+    }
+  }
+
   private buildChunk(c: number): THREE.Group {
     const work = this.buildChunkSteps(c);
     let result = work.next();
@@ -1505,7 +1522,7 @@ export class World {
     const earth: number[] = [];
     const deck: number[] = [];
     const elevated = (p: RoadPoint) => bridgeAt(p, (x, z) => this.land.hills(x, z));
-    const approach = (p: RoadPoint): boolean | number => elevated(p) ? true : abutmentBlend(p.y - this.land.hills(p.x, p.z));
+    const approach = (p: RoadPoint): boolean | number => elevated(p) ? true : abutmentBlend(bridgeClearance(p, (x, z) => this.land.hills(x, z)));
     const boundary = (s: number) => {
       let lo = s, hi = s + STEP;
       const startsOnBridge = elevated(road.at(lo));
@@ -1557,7 +1574,7 @@ export class World {
       let sample = colors.get(key);
       if (!sample) {
         const [d, y] = dist.query(x, z);
-        sample = { color: this.land.ground(x, z, d, y).color.map(lin), verge: d - dist.halfWidth };
+        sample = { color: this.land.ground(x, z, d, y, 4, dist.lastS, dist.lastD).color.map(lin), verge: d - dist.halfWidth };
         colors.set(key, sample);
       }
       earthColors.push(...sample.color);
@@ -1597,6 +1614,43 @@ export class World {
       edge.name = "bridge deck";
       edge.receiveShadow = true;
       group.add(edge);
+    }
+    const cutting: number[] = [];
+    for (const side of [-1, 1] as const) {
+      let previous: number[][] | null = null;
+      for (let i = 0; i <= CHUNK; i += 2) {
+        const s = (i0 + i) * STEP;
+        if (mountainAt(s) < 0.5) {
+          previous = null;
+          continue;
+        }
+        const p = road.at(s);
+        if (p.curvature * side < 1 / 350 || elevated(p)) {
+          previous = null;
+          continue;
+        }
+        const [rx, rz] = rightOf(p.heading);
+        const ring = [14, 30].map((offset) => {
+          const d = side * (p.halfWidth! + offset);
+          const x = p.x + rx * d, z = p.z + rz * d;
+          return [x - ox, this.footing.groundY(x, z).y + 0.04 - oy, z - oz];
+        });
+        if (previous) {
+          if (side === 1) cutting.push(...previous[0], ...previous[1], ...ring[0], ...previous[1], ...ring[1], ...ring[0]);
+          else cutting.push(...previous[0], ...ring[0], ...previous[1], ...previous[1], ...ring[0], ...ring[1]);
+        }
+        previous = ring;
+        yield;
+      }
+    }
+    if (cutting.length) {
+      const cg = new THREE.BufferGeometry();
+      cg.setAttribute("position", new THREE.Float32BufferAttribute(cutting, 3));
+      cg.computeVertexNormals();
+      const rock = new THREE.Mesh(cg, this.wallMats.stone);
+      rock.name = "mountain cuttings";
+      rock.receiveShadow = true;
+      group.add(rock);
     }
     const piers = new THREE.InstancedMesh(this.pierGeo, this.wallMats.jersey, CHUNK + 5);
     piers.name = "bridge piers";
@@ -1815,6 +1869,18 @@ export class World {
     }
     posts.count = refl.count = n;
     group.add(posts, refl);
+    const obstacles: number[] = [];
+    const acousticMatrix = new THREE.Matrix4();
+    for (const mesh of [poles, piers, railPosts, timberPosts, posts]) {
+      for (let i = 0; i < mesh.count; i++) {
+        mesh.getMatrixAt(i, acousticMatrix);
+        const e = acousticMatrix.elements;
+        const halfHeight = mesh === piers ? Math.abs(e[5]) / 2 : 0;
+        const height = mesh === poles ? 9 : mesh === piers ? halfHeight : 1;
+        obstacles.push(e[12], e[13] - halfHeight, e[14], e[13] + height);
+      }
+    }
+    group.userData.acoustics = new AcousticChunk(new Float32Array(deck), new Float32Array(cutting), new Float32Array(obstacles));
     this.group.add(group);
     this.chunks.set(c, group);
     return group;

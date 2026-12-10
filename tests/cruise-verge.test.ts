@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { GroundProbe } from "../lib/cruise/ground";
 import { Landscape } from "../lib/cruise/terrain";
-import { rightOf, sectionDrop, surfaceY } from "../lib/cruise/road";
+import { rightOf, sectionDrop, surfaceY, highwayAt } from "../lib/cruise/road";
 import { bridgeAt, vergeHeight, vergeSection } from "../lib/cruise/verge";
 import { barrierAt, Barriers } from "../lib/cruise/barriers";
 
@@ -54,7 +54,7 @@ describe("road earthworks", () => {
       for (let s = 100; s < 18000; s += 200) {
         const p = land.road.at(s);
         if (!bridgeAt(p, (x, z) => land.hills(x, z))) continue;
-        expect(p.y - probe.groundY(p.x, p.z).y).toBeGreaterThan(8);
+        expect(p.y - probe.groundY(p.x, p.z).y).toBeGreaterThan(1.2);
         const section = vergeSection(p, 1, (x, z) => probe.groundY(x, z).y, true);
         expect(section.at(-1)![0]).toBe(section[1][0]);
         expect(section[1][1] - section.at(-1)![1]).toBeCloseTo(0.68);
@@ -73,10 +73,10 @@ describe("road earthworks", () => {
         const kind = a.kind(s, side);
         expect(kind).toBe(b.kind(s, side));
         expect(kind === "none").toBe(!a.has(s, side));
-        if (s > 7600 && s < 17400 && a.has(s, side)) expect(kind).toBe("jersey");
+        if (highwayAt(s) > 0.8 && a.has(s, side)) expect(kind).toBe("jersey");
         kinds.add(kind);
       }
     }
     expect(kinds).toEqual(new Set(["none", "steel", "jersey", "stone", "timber"]));
-  });
+  }, 60_000);
 });

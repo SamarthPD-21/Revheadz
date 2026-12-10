@@ -1,5 +1,7 @@
-import { STEP, WATER_Y, rightOf, sectionDrop, surfaceY, type RoadPoint } from "./road";
-import { VERGE_TOE, VERGE_LIP, abutmentBlend, bridgeAt, vergeHeight, vergeSection } from "./verge";
+import type { Barriers } from "./barriers";
+import { barrierAt } from "./barriers";
+import { STEP, WATER_Y, sectionDrop, surfaceY, type RoadPoint } from "./road";
+import { VERGE_TOE, VERGE_LIP, abutmentBlend, bridgeAt, bridgeClearance, vergeHeight, vergeSection } from "./verge";
 import { Landscape, RoadDistance, WILD_M } from "./terrain";
 
 /** The near ground's mesh is a lattice this many metres apart (the world's tiles are built on it). */
@@ -27,11 +29,15 @@ export interface Footing {
  * road is. For a car driving freely over the map.
  */
 export class GroundProbe {
+  private readonly hills = (x: number, z: number) => this.land.hills(x, z);
   private readonly dist: RoadDistance;
   /** Lattice points worked out so far: a slot each in one flat array (height, dryness). */
   private readonly lattice = new Map<number, number>();
   private readonly data = new Float32Array(LATTICE_SLOTS * 2);
   private next = 0;
+  private readonly cameraGround = { y: 0, dry: 0 };
+  private readonly cameraKeys = new Float64Array(32768).fill(NaN);
+  private readonly cameraHeights = new Float64Array(32768);
   private centre = { x: Infinity, z: Infinity };
   private readonly q: [number, number] = [0, 0];
   private readonly pt: RoadPoint = { x: 0, y: 0, z: 0, heading: 0, curvature: 0, grade: 0 };
@@ -50,6 +56,7 @@ export class GroundProbe {
   /** Forgets cached ground (call when the road has been laid somewhere new). */
   reset(): void {
     this.lattice.clear();
+    this.cameraKeys.fill(NaN);
     this.next = 0;
     this.centre = { x: Infinity, z: Infinity };
   }
@@ -61,7 +68,7 @@ export class GroundProbe {
       const x = i * GRID_M;
       const z = j * GRID_M;
       this.dist.query(x, z, this.q);
-      const g = this.land.ground(x, z, this.q[0], this.q[1]);
+      const g = this.land.ground(x, z, this.q[0], this.q[1], GRID_M, this.dist.lastS, this.dist.lastD);
       if (this.next === LATTICE_SLOTS) {
         this.lattice.clear();
         this.next = 0;
@@ -75,7 +82,7 @@ export class GroundProbe {
   }
 
   /** The ground mesh's height at a point (its two triangles per cell, split the same way). */
-  groundY(x: number, z: number): { y: number; dry: number } {
+  groundY(x: number, z: number, out = { y: 0, dry: 0 }): { y: number; dry: number } {
     this.around(x, z);
     const fx = x / GRID_M;
     const fz = z / GRID_M;
@@ -89,11 +96,49 @@ export class GroundProbe {
     const h01 = d[this.node(i, j + 1) * 2];
     const h11 = d[this.node(i + 1, j + 1) * 2];
     const y = u + v <= 1 ? h00 + u * (h10 - h00) + v * (h01 - h00) : h11 + (1 - u) * (h01 - h11) + (1 - v) * (h10 - h11);
-    return { y, dry: d[this.node(i, j) * 2 + 1] };
+    out.y = y;
+    out.dry = d[this.node(i, j) * 2 + 1];
+    return out;
   }
 
-  at(x: number, z: number): Footing {
-    const g = this.groundY(x, z);
+  cameraHeight(x: number, z: number, rails: Barriers): number {
+    const ix = Math.floor(x), iz = Math.floor(z);
+    const key = (ix + 1_000_000) * 2_000_003 + iz + 1_000_000;
+    const slot = ((ix * 73856093) ^ (iz * 19349663)) & 32767;
+    if (this.cameraKeys[slot] === key) return this.cameraHeights[slot];
+    x = ix + 0.5; z = iz + 0.5;
+    let y = Math.max(
+      this.groundY(ix, iz, this.cameraGround).y,
+      this.groundY(ix + 1, iz, this.cameraGround).y,
+      this.groundY(ix, iz + 1, this.cameraGround).y,
+      this.groundY(ix + 1, iz + 1, this.cameraGround).y,
+    );
+    this.dist.query(x, z, this.q);
+    const i = this.dist.lastIndex;
+    if (i < 0 || this.q[0] > 600) return this.storeCameraHeight(slot, key, y);
+    let p = this.land.road.at(i * STEP, this.pt);
+    const s = Math.max(0, i * STEP + (x - p.x) * Math.cos(p.heading) + (z - p.z) * Math.sin(p.heading));
+    p = this.land.road.at(s, this.pt);
+    const d = -(x - p.x) * Math.sin(p.heading) + (z - p.z) * Math.cos(p.heading);
+    const across = Math.abs(d);
+    const bridge = bridgeAt(p, this.hills);
+    const shoulder = bridge ? VERGE_LIP : VERGE_TOE;
+    if (across < p.halfWidth! + shoulder + 0.75) y = Math.max(y, surfaceY(p, d) + 0.15);
+    if (Math.abs(across - barrierAt(s)) < 1.65 && (rails.has(s, d < 0 ? -1 : 1) || rails.has(s - 1, d < 0 ? -1 : 1) || rails.has(s + 1, d < 0 ? -1 : 1))) {
+      y = Math.max(y, surfaceY(p, d) + 1.65);
+    }
+    return this.storeCameraHeight(slot, key, y);
+  }
+
+  private storeCameraHeight(slot: number, key: number, height: number): number {
+    this.cameraKeys[slot] = key;
+    this.cameraHeights[slot] = height;
+    return height;
+  }
+
+  at(x: number, z: number, out?: Footing): Footing {
+    const g = this.groundY(x, z, this.cameraGround);
+    const dry = g.dry;
     let y = g.y;
     let road = false;
     let s = NaN;
@@ -116,21 +161,22 @@ export class GroundProbe {
         s = Math.max(0, s + along / Math.max(0.5, 1 - p.curvature * across));
         p = this.land.road.at(s, this.pt);
       }
-      const [rx, rz] = rightOf(p.heading);
-      d = (x - p.x) * rx + (z - p.z) * rz;
+      d = -(x - p.x) * Math.sin(p.heading) + (z - p.z) * Math.cos(p.heading);
       const halfWidth = p.halfWidth!;
       if (Math.abs(d) < halfWidth + 1.8) {
         y = Math.max(y, surfaceY(p, d) + sectionDrop(d, halfWidth));
         road = Math.abs(d) < halfWidth + 0.3;
       } else {
-        const bridge = bridgeAt(p, (x, z) => this.land.hills(x, z));
-        const blend = abutmentBlend(p.y - this.land.hills(p.x, p.z));
+        const bridge = bridgeAt(p, this.hills);
+        const blend = abutmentBlend(bridgeClearance(p, this.hills));
         const width = VERGE_TOE + (VERGE_LIP - VERGE_TOE) * blend;
         if (Math.abs(d) < halfWidth + width) {
           y = Math.max(y, vergeHeight(vergeSection(p, d < 0 ? -1 : 1, (x, z) => this.groundY(x, z).y, bridge ? true : blend), d));
         }
       }
     }
-    return { y, road, s, d, dry: g.dry, depth: Math.max(0, WATER_Y - y) };
+    const result = out ?? { y: 0, road: false, s: 0, d: 0, dry: 0, depth: 0 };
+    result.y = y; result.road = road; result.s = s; result.d = d; result.dry = dry; result.depth = Math.max(0, WATER_Y - y);
+    return result;
   }
 }

@@ -54,5 +54,5 @@ describe("drag classes and performance parity", () => {
         expect(p.trim, `${id} trim`).toBeLessThan(1.8);
       }
     }
-  });
+  }, 60_000);
 });

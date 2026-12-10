@@ -1,12 +1,27 @@
 import { smoothstep } from "./noise";
-import { rightOf, sectionDrop, surfaceY, type RoadPoint } from "./road";
+import { WATER_Y, mountainAt, rightOf, sectionDrop, surfaceY, type RoadPoint } from "./road";
 
 export const VERGE_TOE = 12;
 export const VERGE_LIP = 3.4;
 
-export const bridgeAt = (p: RoadPoint, hills: (x: number, z: number) => number): boolean => p.y - hills(p.x, p.z) > 12;
+/** Begin the deck before a 4 m gap, allowing for the terrain lattice. */
+export const BRIDGE_GAP = 3.5;
 
-export const abutmentBlend = (clearance: number): number => smoothstep(8, 12, clearance);
+export function roadTerrainY(p: RoadPoint, hills: (x: number, z: number) => number, d = 0): number {
+  const base = hills(p.x - Math.sin(p.heading) * d, p.z + Math.cos(p.heading) * d);
+  return base + (p.y - 1.8 - base) * mountainAt(p.s ?? 0);
+}
+
+/** Include lane edges, shallow water and room for the terrain lattice and banking. */
+export function bridgeClearance(p: RoadPoint, hills: (x: number, z: number) => number): number {
+  const half = p.halfWidth ?? 4.2;
+  const base = roadTerrainY(p, hills);
+  return Math.max(p.y - base, surfaceY(p, -half) - roadTerrainY(p, hills, -half), surfaceY(p, half) - roadTerrainY(p, hills, half), BRIDGE_GAP + WATER_Y - base);
+}
+
+export const bridgeAt = (p: RoadPoint, hills: (x: number, z: number) => number): boolean => bridgeClearance(p, hills) > BRIDGE_GAP;
+
+export const abutmentBlend = (clearance: number): number => smoothstep(2, BRIDGE_GAP, clearance);
 
 export function vergeSection(p: RoadPoint, side: 1 | -1, ground: (x: number, z: number) => number, bridge: boolean | number = false): [number, number][] {
   const half = p.halfWidth!;

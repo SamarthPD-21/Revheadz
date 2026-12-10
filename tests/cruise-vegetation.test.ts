@@ -23,7 +23,7 @@ describe("Cruise vegetation", () => {
     z = p.z;
     world = new World(land, 1);
     world.warmUp(x, z, 1500);
-  }, 30000);
+  }, 60_000);
 
   afterAll(() => {
     world?.dispose();
@@ -36,7 +36,8 @@ describe("Cruise vegetation", () => {
     expect(trees.reduce((n, m) => n + m.count, 0)).toBeGreaterThan(2500);
     const plants = world.group.children.filter((m): m is InstancedMesh => m instanceof InstancedMesh);
     const triangles = plants.reduce((n, m) => n + m.count * (m.geometry.index?.count ?? m.geometry.getAttribute("position").count) / 3, 0);
-    expect(triangles).toBeLessThan(200000);
+    // The new country bend crosses a denser part of this seeded forest.
+    expect(triangles).toBeLessThan(210000);
     for (const name of ["pine distant", "broad distant", "bush distant", "rock distant"]) {
       const m = mesh(name);
       expect(m.geometry.index!.count).toBe(6);

@@ -4,12 +4,12 @@ import { mulberry32, smoothstep } from "./noise";
 export const ROAD_HALF = 4.2;
 export const HIGHWAY_HALF = 7.8;
 /** Shape version for saved road positions and terrain tiles. */
-export const ROAD_VERSION = 6;
+export const ROAD_VERSION = 7;
 
-/** Broad highway shoulders taper over 600 m at either end of each 18 km district. */
+/** Broad valley shoulders taper over 600 m at either end of the sweepers. */
 export function highwayAt(s: number): number {
   const u = Math.max(0, s) % 18000;
-  return smoothstep(7000, 7600, u) * (1 - smoothstep(17400, 18000, u));
+  return smoothstep(11000, 11600, u) * (1 - smoothstep(13400, 14000, u));
 }
 
 export const roadHalfAt = (s: number): number => ROAD_HALF + (HIGHWAY_HALF - ROAD_HALF) * highwayAt(s);
@@ -19,8 +19,8 @@ export const LANE_OFFSET = 1.9;
 export const STEP = 2;
 /** The sea (and every lake) sits at this height; the road never dips below it. */
 export const WATER_Y = 0;
-/** The steepest the road ever climbs or falls, as a fraction (8%). */
-const MAX_GRADE = 0.08;
+/** The steepest the road ever climbs or falls, as a fraction (10%). */
+export const MAX_GRADE = 0.10;
 /** At 400 km/h this asks for less than 0.28 g, including the district transitions. */
 const MAX_VERTICAL_CURVATURE = 0.00022;
 /** The road's height is the ground's averaged over this many samples either side. */
@@ -41,6 +41,7 @@ export interface RoadPoint {
   /** Rise per metre. */
   grade: number;
   halfWidth?: number;
+  s?: number;
   /** Rise across the road, eased over a long transition. */
   bank?: number;
 }
@@ -78,11 +79,27 @@ export const surfaceY = (p: RoadPoint, d: number): number => p.y - (p.bank ?? ba
 /** The right-hand side of the road at this heading (y up, so right is (-sin, cos)). */
 export const rightOf = (heading: number): [number, number] => [-Math.sin(heading), Math.cos(heading)];
 
-/**
- * Districts alternate hill bends, open sweepers and a long highway. Corners ease in and
- * out, with the heading kept near a slowly wandering aim so the route never folds back.
- * Pieces are planned in seed order, independent of how far ahead the road is queried.
- */
+export type Stretch = "country" | "mountain" | "valley";
+
+export function stretchAt(s: number): Stretch {
+  const u = Math.max(0, s) % 18000;
+  return u >= 4000 && u < 11000 ? "mountain" : u >= 11000 && u < 14000 ? "valley" : "country";
+}
+
+/** A complete climb, rounded summit and descent in each mountain district. */
+export function mountainHeightAt(s: number): number {
+  const u = Math.max(0, s) % 18000;
+  if (u <= 4000 || u >= 11000) return 0;
+  return 280 * Math.sin(Math.PI * (u - 4000) / 7000) ** 2;
+}
+
+/** Fade the supporting hillside into the surrounding country at the mountain's feet. */
+export function mountainAt(s: number): number {
+  const u = Math.max(0, s) % 18000;
+  return smoothstep(4000, 4600, u) * (1 - smoothstep(10400, 11000, u));
+}
+
+/** Seeded pieces with eased curvature and a forward corridor between switchbacks. */
 class Plan {
   /** Per piece: where it starts (m), its length, its full curvature (0 on a straight), its transition. */
   private readonly start: number[] = [];
@@ -113,32 +130,25 @@ class Plan {
   private next() {
     const r = this.rand;
     const u = this.end % 18000;
-    const highway = u >= 7000;
-    const sweeper = u >= 4000 && !highway;
-    const remaining = (highway ? 18000 : sweeper ? 7000 : 4000) - u;
-    if (remaining < 180) {
+    const mountain = stretchAt(this.end) === "mountain";
+    const valley = stretchAt(this.end) === "valley";
+    const remaining = (u < 4000 ? 4000 : mountain ? 11000 : valley ? 14000 : 18000) - u;
+    if (remaining < 140) {
       this.push(remaining, 0, 0);
       return;
     }
-    this.aim += (r() - 0.5) * 0.18;
-    // Enough uninterrupted room for the fast cars to stretch their legs.
-    if (highway && r() < 0.65) {
-      this.push(Math.min(remaining, 2800 + r() * 2200), 0, 0);
-      return;
-    }
-    const pick = r();
-    const radius = highway ? 3500 + r() * 5000 : sweeper ? 450 + r() * 650 : pick < 0.25 ? MIN_RADIUS + r() * 60 : 150 + r() * 220;
-    let angle = highway ? 0.12 + r() * 0.22 : sweeper ? 0.35 + r() * 0.55 : 0.6 + r() * 1.3;
+    this.aim = Math.max(-0.08, Math.min(0.08, this.aim + (r() - 0.5) * 0.04));
+    const radius = mountain ? 78 + r() * 42 : valley ? 380 + r() * 420 : 180 + r() * 260;
     const dev = this.heading - this.aim;
-    let sign = Math.abs(dev) > 0.6 ? -Math.sign(dev) : r() < 0.7 ? -this.lastSign : this.lastSign;
-    if (1.4 - sign * dev < 0.3) sign = -sign;
-    angle = Math.min(angle, Math.max(0.05, 1.4 - sign * dev));
-    const length = Math.min(remaining, Math.max(220, angle * radius + 90 + radius * 0.18));
-    const ease = Math.min(length / 2, 90 + radius * 0.18);
-    this.push(length, sign * Math.min(1 / radius, angle / (length - ease)), ease);
+    const sign = mountain || Math.abs(dev) > 0.6 ? (dev > 0 ? -1 : 1) : r() < 0.8 ? -this.lastSign : this.lastSign;
+    const angle = mountain ? Math.min(2.8, 1.42 - sign * dev) : Math.min(0.55 + r() * 0.75, 1.42 - sign * dev);
+    const transition = mountain ? 65 : 80 + radius * 0.12;
+    const length = Math.min(remaining, Math.max(180, Math.max(0.1, angle) * radius + transition));
+    const ease = Math.min(length / 2, transition);
+    this.push(length, sign * Math.min(1 / radius, Math.max(0.1, angle) / (length - ease)), ease);
     this.lastSign = sign;
-    if (!highway && remaining - length > 100 && r() < 0.35) {
-      this.push(Math.min(remaining - length, 50 + r() * (sweeper ? 300 : 100)), 0, 0);
+    if (!mountain && remaining - length > 160 && r() < 0.16) {
+      this.push(Math.min(remaining - length, 120 + r() * 360), 0, 0);
     }
   }
 
@@ -203,7 +213,7 @@ export class Road {
 
   constructor(
     seed: number,
-    /** The lie of the land the road follows (no mountains: those keep away from it). */
+    /** The rolling ground underneath the planned mountain profile. */
     private readonly groundAt: (x: number, z: number) => number,
   ) {
     const rand = mulberry32(seed ^ 0x5eed);
@@ -262,7 +272,7 @@ export class Road {
       sum += this.ground.data[j];
       n++;
     }
-    const target = Math.max(WATER_Y + 1.6, sum / n);
+    const target = Math.max(WATER_Y + 1.6, sum / n) + mountainHeightAt(i * STEP);
     const bankTarget = bankOf(this.curvatureAt(i * STEP + 80));
     if (i === 0) {
       this.banks.push(bankTarget);
@@ -281,10 +291,7 @@ export class Road {
     }
     const prev = this.ys.data[i - 1];
     const grade = this.grades.data[i - 1];
-    const s = i * STEP;
-    // Start easing the grade before the fast district, and keep it gentle until its end.
-    const highway = Math.max(highwayAt(s - 600), highwayAt(s), highwayAt(s + 600));
-    const limit = MAX_GRADE + (0.025 - MAX_GRADE) * highway;
+    const limit = MAX_GRADE;
     const acceleration = Math.max(-MAX_VERTICAL_CURVATURE, Math.min(MAX_VERTICAL_CURVATURE,
       (target - prev) / (220 * 220) - 2 * grade / 220));
     let next = Math.max(-limit, Math.min(limit, grade + acceleration * STEP));
@@ -313,12 +320,12 @@ export class Road {
     const f = s / STEP;
     const i = Math.min(Math.floor(f), this.ys.length - 2);
     const t = f - i;
-    const L = (a: Float64Array) => a[i] + (a[i + 1] - a[i]) * t;
     const h0 = this.hs.data[i];
     const h1 = this.hs.data[i + 1];
     const w = t * t * (3 - 2 * t);
     const a = t * (1 - t) * (1 - t) * STEP;
     const b = t * t * (t - 1) * STEP;
+    out.s = s;
     out.x = this.xs.data[i] * (1 - w) + this.xs.data[i + 1] * w + Math.cos(h0) * a + Math.cos(h1) * b;
     out.z = this.zs.data[i] * (1 - w) + this.zs.data[i + 1] * w + Math.sin(h0) * a + Math.sin(h1) * b;
     const g0 = this.grades.data[i];
@@ -327,7 +334,7 @@ export class Road {
     const rate = this.bankRates.data[i];
     const dr = this.bankRates.data[i + 1] - rate;
     out.bank = this.banks.data[i] + STEP * (rate * t + dr * t * t / 2);
-    out.heading = L(this.hs.data);
+    out.heading = h0 + (h1 - h0) * t;
     out.curvature = this.curvatureAt(s);
     out.halfWidth = roadHalfAt(s);
     out.grade = g0 + dg * t;
