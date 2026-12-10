@@ -33,7 +33,7 @@ describe("road safety", () => {
       const land = new Landscape(seed), rails = new Barriers(land);
       for (let s = 0; s <= 36000; s += 2) {
         const p = land.road.at(s);
-        const bridge = bridgeAt(p, (x, z) => land.hills(x, z));
+        const bridge = bridgeAt(p, (x, z) => land.hills(x, z), (x, z) => land.supportHeight(x, z));
         for (const side of [-1, 1] as const) {
           const d = side * (p.halfWidth! + 24);
           if (bridge || surfaceY(p, d) - land.roadsideY(p, d) > 2) {

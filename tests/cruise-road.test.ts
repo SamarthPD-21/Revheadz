@@ -111,7 +111,7 @@ describe("cruise road", () => {
     const dist = new RoadDistance(road);
     const p = road.at(3000);
     dist.prepare(p.x - 50, p.z - 50, p.x + 50, p.z + 50, 450);
-    const [d, y] = dist.query(p.x, p.z);
+    const [d, y] = dist.terrainQuery(p.x, p.z);
     expect(d).toBeLessThan(1);
     const bed = land.ground(p.x, p.z, d, y).y;
     expect(bed).toBeLessThanOrEqual(p.y - ROAD_MARGIN);
@@ -120,7 +120,7 @@ describe("cruise road", () => {
     const r: [number, number] = [-Math.sin(p.heading), Math.cos(p.heading)];
     const vx = p.x + r[0] * (ROAD_HALF + 0.5);
     const vz = p.z + r[1] * (ROAD_HALF + 0.5);
-    const [dv, yv] = dist.query(vx, vz);
+    const [dv, yv] = dist.terrainQuery(vx, vz);
     expect(dv).toBeCloseTo(ROAD_HALF + 0.5, 0);
     expect(land.ground(vx, vz, dv, yv).y).toBeCloseTo(bed, 1);
   });
@@ -136,7 +136,7 @@ describe("cruise road", () => {
     for (let i = 0; i <= 40; i++) for (let j = 0; j <= 40; j++) {
       const x = p.x - 80 + i * 4;
       const z = p.z - 80 + j * 4;
-      dist.query(x, z, q);
+      dist.terrainQuery(x, z, q);
       land.ground(x, z, q[0], q[1]);
     }
     const ms = performance.now() - t0;

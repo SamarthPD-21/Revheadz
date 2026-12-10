@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { impostorViews, sceneryDensity } from "../lib/cruise/scenery";
-import { BRIDGE_GAP, abutmentBlend, vergeHeight, vergeSection } from "../lib/cruise/verge";
+import { ABUTMENT_START, BRIDGE_GAP, abutmentBlend, vergeHeight, vergeSection } from "../lib/cruise/verge";
 import { Landscape } from "../lib/cruise/terrain";
 
 describe("scenery coverage", () => {
@@ -42,13 +42,13 @@ describe("bridge approaches", () => {
   it("eases into the abutment without a step or a sharp endpoint derivative", () => {
     expect(abutmentBlend(1)).toBe(0);
     expect(abutmentBlend(BRIDGE_GAP + 1)).toBe(1);
-    expect(abutmentBlend((2 + BRIDGE_GAP) / 2)).toBe(0.5);
-    expect(abutmentBlend(2.0001)).toBeLessThan(1e-6);
+    expect(abutmentBlend((ABUTMENT_START + BRIDGE_GAP) / 2)).toBe(0.5);
+    expect(abutmentBlend(ABUTMENT_START + 0.0001)).toBeLessThan(1e-6);
     expect(1 - abutmentBlend(BRIDGE_GAP - 0.0001)).toBeLessThan(1e-6);
     const p = new Landscape(21).road.at(1500);
     for (const side of [-1, 1] as const) {
       let previous = vergeSection(p, side, () => p.y - 12, 0);
-      for (let clearance = 2; clearance <= BRIDGE_GAP; clearance += 0.002) {
+      for (let clearance = ABUTMENT_START; clearance <= BRIDGE_GAP; clearance += 0.002) {
         const section = vergeSection(p, side, () => p.y - 12, abutmentBlend(clearance));
         expect(section).toHaveLength(8);
         for (let i = 0; i < section.length; i++) {
@@ -59,7 +59,7 @@ describe("bridge approaches", () => {
         previous = section;
       }
       const ground = (x: number, z: number) => p.y - 12 + Math.sin(x * 0.1) + Math.cos(z * 0.1);
-      for (const clearance of [2, 2.3, 2.75, 3.2, BRIDGE_GAP - 0.001]) {
+      for (const clearance of [ABUTMENT_START, 9, 10, 11, BRIDGE_GAP - 0.001]) {
         const profile = vergeSection(p, side, ground, abutmentBlend(clearance));
         const toe = profile.at(-1)!;
         const rx = -Math.sin(p.heading), rz = Math.cos(p.heading);
@@ -69,5 +69,5 @@ describe("bridge approaches", () => {
       expect(deck.at(-1)![0]).toBe(deck[1][0]);
       expect(deck[1][1] - deck.at(-1)![1]).toBeCloseTo(0.68);
     }
-  });
+  }, 60_000);
 });

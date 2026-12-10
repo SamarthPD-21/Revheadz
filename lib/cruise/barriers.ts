@@ -26,6 +26,7 @@ const DROP_M = 2;
 export type BarrierKind = "none" | "steel" | "jersey" | "stone" | "timber";
 
 export class Barriers {
+  private readonly support = (x: number, z: number) => this.land.supportHeight(x, z);
   private readonly hills = (x: number, z: number) => this.land.hills(x, z);
   private readonly hazards = new Map<number, number>();
   private readonly raw = new Map<number, number>();
@@ -43,7 +44,7 @@ export class Barriers {
   kind(s: number, side: 1 | -1): BarrierKind {
     if (!this.has(s, side)) return "none";
     if (highwayAt(s) > 0.8) return "jersey";
-    if (bridgeAt(this.land.road.at(s, this.pt), this.hills)) return "steel";
+    if (bridgeAt(this.land.road.at(s, this.pt), this.hills, this.support)) return "steel";
     const p = this.land.road.at(s, this.pt);
     const d = side * (p.halfWidth! + 14);
     const drop = p.y - this.land.roadsideY(p, d);
@@ -88,7 +89,7 @@ export class Barriers {
     let bits = 0;
     for (let s = Math.max(0, c * CELL - 20); s <= c * CELL + 30; s += 2) {
       const p = this.land.road.at(s, this.pt);
-      if (bridgeAt(p, this.hills)) { bits = 3; break; }
+      if (bridgeAt(p, this.hills, this.support)) { bits = 3; break; }
       for (let side = -1; side <= 1; side += 2) {
         const bit = side === -1 ? 1 : 2;
         if (bits & bit) continue;
@@ -138,7 +139,7 @@ export class Barriers {
       if (hash2(g, bit, this.land.seed) / 4294967296 < 0.035 && Math.abs(this.land.road.curvatureAt(g * CELL)) < BOTH_K) {
         const p = this.land.road.at(g * CELL + CELL / 2, this.pt);
         const d = (bit === 1 ? -1 : 1) * (p.halfWidth! + 14);
-        if (this.land.roadsideY(p, d) > p.y - DROP_M && !bridgeAt(p, this.hills)) return true;
+        if (this.land.roadsideY(p, d) > p.y - DROP_M && !bridgeAt(p, this.hills, this.support)) return true;
       }
     }
     return false;

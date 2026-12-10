@@ -48,14 +48,12 @@ export function gradientNoise(seed: number): Noise2 {
     const Y = yf & 255;
     const dx = x - xf;
     const dy = y - yf;
-    const g = (ix: number, iy: number, ox: number, oy: number) => {
-      const h = perm[perm[ix] + iy];
-      return gx[h] * ox + gy[h] * oy;
-    };
-    const n00 = g(X, Y, dx, dy);
-    const n10 = g(X + 1, Y, dx - 1, dy);
-    const n01 = g(X, Y + 1, dx, dy - 1);
-    const n11 = g(X + 1, Y + 1, dx - 1, dy - 1);
+    const h00 = perm[perm[X] + Y], h10 = perm[perm[X + 1] + Y];
+    const h01 = perm[perm[X] + Y + 1], h11 = perm[perm[X + 1] + Y + 1];
+    const n00 = gx[h00] * dx + gy[h00] * dy;
+    const n10 = gx[h10] * (dx - 1) + gy[h10] * dy;
+    const n01 = gx[h01] * dx + gy[h01] * (dy - 1);
+    const n11 = gx[h11] * (dx - 1) + gy[h11] * (dy - 1);
     const u = fade(dx);
     const v = fade(dy);
     const a = n00 + u * (n10 - n00);

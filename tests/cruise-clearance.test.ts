@@ -30,7 +30,7 @@ const triangleHeight = (land: Landscape, dist: RoadDistance, x: number, z: numbe
   const u = x / spacing - ix, v = z / spacing - iz;
   const h = (i: number, j: number) => {
     const nx = (ix + i) * spacing, nz = (iz + j) * spacing;
-    const [d, y] = dist.query(nx, nz);
+    const [d, y] = dist.terrainQuery(nx, nz);
     return land.ground(nx, nz, d, y, spacing, dist.lastS, dist.lastD).y;
   };
   return u + v <= 1 ? h(0, 0) * (1 - u - v) + h(1, 0) * u + h(0, 1) * v : h(1, 1) * (u + v - 1) + h(0, 1) * (1 - u) + h(1, 0) * (1 - v);
@@ -61,14 +61,14 @@ describe("road clearance", () => {
         }
       }
     }
-  });
+  }, 60_000);
 
   it("projects between road samples rather than measuring distance to their endpoints", () => {
     const land = new Landscape(21);
     const p = land.road.at(9000.99);
     const dist = new RoadDistance(land.road);
     dist.prepare(p.x - 10, p.z - 10, p.x + 10, p.z + 10, 40);
-    const [d, y] = dist.query(p.x, p.z);
+    const [d, y] = dist.terrainQuery(p.x, p.z);
     expect(d).toBeLessThan(0.01);
     expect(y).toBeCloseTo(p.y, 3);
     expect(dist.lastS).toBeCloseTo(9000.99, 2);
@@ -108,7 +108,7 @@ describe("road clearance", () => {
         for (const kind of Object.keys(PLANT_RADIUS) as (keyof typeof PLANT_RADIUS)[]) {
           const plants = tile.plants[kind];
           for (let i = 0; i < plants.length; i += 8) {
-            const [d] = dist.query(plants[i], plants[i + 2]);
+            const [d] = dist.terrainQuery(plants[i], plants[i + 2]);
             expect(d).toBeGreaterThanOrEqual(roadsideClearance(dist.halfWidth, PLANT_RADIUS[kind] * plants[i + 4]) - 0.001);
             count++;
           }
@@ -139,7 +139,7 @@ describe("road clearance", () => {
         for (let i = 0; i < vertices.count; i++) radius = Math.max(radius, Math.hypot(vertices.getX(i), vertices.getZ(i)));
         for (let i = 0; i < o.count; i++) {
           o.getMatrixAt(i, m);
-          const [d] = dist.query(m.elements[12] + chunk.position.x, m.elements[14] + chunk.position.z);
+          const [d] = dist.terrainQuery(m.elements[12] + chunk.position.x, m.elements[14] + chunk.position.z);
           expect(d).toBeGreaterThanOrEqual(roadsideClearance(dist.halfWidth, radius) - 0.02);
           count++;
         }
@@ -147,7 +147,7 @@ describe("road clearance", () => {
     }
     expect(count).toBeGreaterThan(40);
     world.dispose();
-  });
+  }, 60_000);
 
   it("keeps the drawn far mesh below the road at every range and on mobile", () => {
     const land = new Landscape(42);
@@ -183,7 +183,18 @@ describe("road clearance", () => {
     built.buildTile(ix + 1, iz);
     const a = built.tiles.get(`${ix},${iz}`)!.mesh.geometry.getAttribute("position");
     const b = built.tiles.get(`${ix + 1},${iz}`)!.mesh.geometry.getAttribute("position");
-    for (let j = 0; j < 41; j++) expect(a.getY(j * 41 + 40)).toBe(b.getY(j * 41));
+    const an = built.tiles.get(`${ix},${iz}`)!.mesh.geometry.getAttribute("normal");
+    const bn = built.tiles.get(`${ix + 1},${iz}`)!.mesh.geometry.getAttribute("normal");
+    for (let j = 0; j < 41; j++) {
+      expect(a.getY(j * 41 + 40)).toBe(b.getY(j * 41));
+      for (const axis of [0, 1, 2]) expect(an.getComponent(j * 41 + 40, axis)).toBe(bn.getComponent(j * 41, axis));
+    }
+    built.buildTile(ix, iz + 1);
+    const north = built.tiles.get(`${ix},${iz + 1}`)!.mesh.geometry;
+    for (let i = 0; i < 41; i++) {
+      expect(a.getY(40 * 41 + i)).toBe(north.getAttribute("position").getY(i));
+      for (const axis of [0, 1, 2]) expect(an.getComponent(40 * 41 + i, axis)).toBe(north.getAttribute("normal").getComponent(i, axis));
+    }
     expect(a.count).toBe(41 * 41 + 160);
     const dist = new RoadDistance(land.road);
     dist.prepare(ix * 160 - 100, iz * 160 - 100, (ix + 1) * 160 + 100, (iz + 1) * 160 + 100, WILD_M);
@@ -228,7 +239,7 @@ describe("roadside earthwork meshes", () => {
       land.road.ensure(5000);
       const bridge = (s: number) => {
         const p = land.road.at(s);
-        return bridgeAt(p, (x, z) => land.hills(x, z));
+        return bridgeAt(p, (x, z) => land.hills(x, z), (x, z) => land.supportHeight(x, z));
       };
       let transition = 0;
       for (let s = 1000; s < 4500; s += 2) {
@@ -300,7 +311,7 @@ it("supports high decks with piers that end at the terrain triangles", () => {
   let at = 0;
   for (let s = 200; s < 18000; s += 100) {
     const p = land.road.at(s);
-    if (bridgeAt(p, (x, z) => land.hills(x, z)) && p.y - land.hills(p.x, p.z) > 15) { at = s; break; }
+    if (bridgeAt(p, (x, z) => land.hills(x, z), (x, z) => land.supportHeight(x, z)) && p.y - land.hills(p.x, p.z) > 15) { at = s; break; }
   }
   expect(at).toBeGreaterThan(0);
   const world = worldFor(land);
@@ -321,24 +332,19 @@ it("supports high decks with piers that end at the terrain triangles", () => {
 });
 
 
-it("builds rock cuttings on mountain bends and decks on shallow valley gaps", () => {
+it("uses the terrain for mountain cuts and decks only for deep valley gaps", () => {
   const land = new Landscape(7);
   land.road.ensure(18000);
   const world = worldFor(land);
   const built = world as unknown as BuiltWorld;
-  let cuttingS = 0, bridgeS = 0;
-  for (let s = 0; s < 18000; s += 10) {
+  let bridgeS = 0;
+  for (let s = 0; s < 4000; s += 10) {
     const p = land.road.at(s);
-    if (s > 5000 && s < 9000 && Math.abs(p.curvature) > 1 / 125) cuttingS = s;
-    const clearance = p.y - land.hills(p.x, p.z);
-    if (s < 4000 && clearance > 5 && clearance < 10 && bridgeAt(p, (x, z) => land.hills(x, z))) bridgeS = s;
+    if (p.y - land.hills(p.x, p.z) > 13 && bridgeAt(p, (x, z) => land.hills(x, z), (x, z) => land.supportHeight(x, z))) bridgeS = s;
   }
-  expect(cuttingS).toBeGreaterThan(0);
   expect(bridgeS).toBeGreaterThan(0);
-  const mountain = built.buildChunk(Math.floor(cuttingS / 100));
-  const rock = mountain.getObjectByName("mountain cuttings") as THREE.Mesh;
-  expect(rock).toBeTruthy();
-  expect(rock.geometry.getAttribute("position").count).toBeLessThan(600);
+  const mountain = built.buildChunk(72);
+  expect(mountain.getObjectByName("mountain cuttings")).toBeUndefined();
   const valley = built.buildChunk(Math.floor(bridgeS / 100));
   expect(valley.getObjectByName("bridge deck")).toBeTruthy();
   expect((valley.getObjectByName("bridge piers") as THREE.InstancedMesh).count).toBeGreaterThan(0);

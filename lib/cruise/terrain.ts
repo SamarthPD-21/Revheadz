@@ -1,15 +1,39 @@
 import { clamp, fbm, gradientNoise, lerp, smoothstep, type Noise2 } from "./noise";
-import { HIGHWAY_HALF, MAX_GRADE, Road, WATER_Y, STEP, mountainAt, type RoadPoint, roadHalfAt } from "./road";
+import { HIGHWAY_HALF, MAX_GRADE, Road, WATER_Y, STEP, type RoadPoint, roadHalfAt } from "./road";
 
 export type RGB = [number, number, number];
 
-/** Past this distance from the road the ground is left wild (mountains at full height), m. */
-export const WILD_M = 420;
-export const TERRAIN_VERSION = 5;
+/** Road lookup reach includes the widest rock cuts and mountain foothills. */
+export const WILD_M = 2000;
+const RIDGE_BLEND_M = 420;
+export const TERRAIN_VERSION = 7;
 export const ROAD_MARGIN = 0.3;
 export const SHOULDER_M = 1.8;
 
 export const roadsideClearance = (halfWidth: number, radius: number) => halfWidth + SHOULDER_M + ROAD_MARGIN + radius;
+
+export const FILL_SLOPE = Math.tan(28 * Math.PI / 180);
+export const ROCK_SLOPE = Math.tan(48 * Math.PI / 180);
+
+function terraceAt(t: number, steps: number): number {
+  const level = t * steps;
+  return (Math.floor(level) + smoothstep(0.15, 0.85, level % 1)) / steps;
+}
+
+export function earthworkHeight(raw: number, floor: number, distance: number, formation: number, rock = false): number {
+  const delta = raw - floor;
+  const exposure = rock ? smoothstep(12, 28, delta) : 0;
+  const benches = rock ? smoothstep(18, 36, delta) : 0;
+  const slope = lerp(FILL_SLOPE, ROCK_SLOPE, exposure);
+  const width = Math.max(18, Math.abs(delta) * lerp(1.6, 3.3, benches) / slope);
+  let t = smoothstep(formation, formation + width, distance);
+  if (benches > 0 && t > 0 && t < 1) {
+    const steps = Math.max(2, Math.floor(delta / 8));
+    const terraced = lerp(terraceAt(t, steps), terraceAt(t, steps + 1), smoothstep(0, 1, delta / 8 - steps));
+    t = lerp(t, terraced, benches);
+  }
+  return lerp(floor, raw, t);
+}
 
 // greens closer to real grass than to paint: a little grey and yellow in them
 const LUSH: RGB = [0.23, 0.35, 0.15];
@@ -41,6 +65,8 @@ export interface Ground {
  */
 export class Landscape {
   readonly road: Road;
+  private readonly support = new Map<number, number>();
+  private readonly supportSamples = new Map<number, number>();
   private readonly nBase: Noise2;
   private readonly nHill: Noise2;
   private readonly nMask: Noise2;
@@ -71,8 +97,18 @@ export class Landscape {
     // (mountains most of the way: the slow mask leaves the odd plain between ranges)
     const mask = smoothstep(-0.12, 0.4, fbm(this.nMask, x / 2400, z / 2400, 3));
     if (mask <= 0) return 0;
-    const r = 1 - Math.abs(fbm(this.nRidge, x / 1100, z / 1100, 4, 0.48));
-    return r * r * 330 * mask;
+    const wx = x / 950 + this.nHill(x / 1700, z / 1700) * 0.8;
+    const wz = z / 950 + this.nBase(x / 1500 + 23, z / 1500) * 0.8;
+    let ridges = 0, amplitude = 1, frequency = 1, weight = 1;
+    for (let octave = 0; octave < 4; octave++) {
+      const crest = 1 - Math.abs(this.nRidge(wx * frequency + octave * 17.3, wz * frequency - octave * 9.1));
+      const ridge = crest * crest;
+      ridges += ridge * amplitude * weight;
+      weight = clamp(ridge * 1.6, 0, 1);
+      amplitude *= 0.46;
+      frequency *= 2.05;
+    }
+    return ridges * 190 * mask;
   }
 
   dryness(x: number, z: number): number {
@@ -80,28 +116,70 @@ export class Landscape {
   }
 
   roadsideY(p: RoadPoint, d: number): number {
-    const base = this.hills(p.x - Math.sin(p.heading) * d, p.z + Math.cos(p.heading) * d);
-    return lerp(base, p.y - 1.8 + d * 0.65 * Math.tanh(p.curvature * 400), mountainAt(p.s ?? 0));
+    return this.naturalHeight(p.x - Math.sin(p.heading) * d, p.z + Math.cos(p.heading) * d, Math.abs(d), p.s ?? 0);
   }
 
-  /** The ground at a point, given its distance from the road and the road's height there. */
-  ground(x: number, z: number, roadDist: number, roadY: number, spacing = 4, roadS = 0, signedDist = 0): Ground {
-    // the slopes start rising a stone's throw from the verge, so the road runs between them
-    const wild = smoothstep(90, WILD_M, roadDist);
-    const mountain = mountainAt(roadS) * (1 - smoothstep(220, 650, roadDist));
-    const hillside = mountain > 0 ? 0.65 * Math.tanh(this.road.curvatureAt(roadS) * 400) : 0;
-    const natural = this.hills(x, z) + this.ridge(x, z) * wild;
-    const raw = lerp(natural, roadY - 1.8 + signedDist * hillside, mountain);
-    // a flat verge just under the road (clear of its banking), then a bank up or down to the land
-    const earthwork = lerp(Math.min(180, 55 + Math.abs(raw - roadY) * 5), 22, mountain);
-    // Every corner of a triangle crossing the shoulder must stay below its lowest edge.
+  naturalHeight(x: number, z: number, roadDist: number, roadS: number): number {
+    void roadS;
+    const wild = smoothstep(45, RIDGE_BLEND_M, roadDist);
+    return this.hills(x, z) + this.supportHeight(x, z) + (wild > 0 ? this.ridge(x, z) * wild : 0);
+  }
+
+  supportHeight(x: number, z: number): number {
+    const ix = Math.floor(x / 128), iz = Math.floor(z / 128);
+    const u = x / 128 - ix, v = z / 128 - iz;
+    const a = this.supportNode(ix, iz), b = this.supportNode(ix + 1, iz);
+    const c = this.supportNode(ix, iz + 1), d = this.supportNode(ix + 1, iz + 1);
+    return lerp(lerp(a, b, u), lerp(c, d, u), v);
+  }
+
+  private supportNode(ix: number, iz: number): number {
+    const key = (ix + 1_000_000) * 2_000_003 + iz + 1_000_000;
+    let height = this.support.get(key) ?? 0;
+    const from = this.supportSamples.get(key) ?? 0;
+    if (from !== this.road.samples) {
+      if (this.support.size >= 65536) {
+        this.support.clear();
+        this.supportSamples.clear();
+      }
+      height = Math.max(height, this.road.mountainSupport(ix * 128, iz * 128, from));
+      this.support.set(key, height);
+      this.supportSamples.set(key, this.road.samples);
+    }
+    return height;
+  }
+
+  height(x: number, z: number, roadDist: number, roadY: number, spacing = 4, roadS = 0): number {
+    const raw = this.naturalHeight(x, z, roadDist, roadS);
+    return this.formedHeight(x, z, raw, roadDist, roadY, spacing);
+  }
+
+  private formedHeight(x: number, z: number, raw: number, roadDist: number, roadY: number, spacing: number): number {
     const pad = Math.SQRT2 * spacing;
-    const cut = HIGHWAY_HALF + SHOULDER_M + pad;
-    const blend = smoothstep(cut, cut + earthwork, roadDist);
+    const formation = HIGHWAY_HALF + SHOULDER_M + pad;
     const floor = roadY - ROAD_MARGIN - 0.95 - 0.05 * (HIGHWAY_HALF + SHOULDER_M) - MAX_GRADE * pad;
-    const filled = lerp(floor, raw, blend);
-    const underRoad = raw - signedDist * hillside * mountain * (1 - blend);
-    const y = lerp(filled, Math.min(underRoad, filled), smoothstep(2, 4, roadY - underRoad));
+    const rock = raw - floor > 12;
+    const detail = this.nTint(x / 19, z / 19) * 0.65 * smoothstep(formation, formation + 12, roadDist);
+    const profile = earthworkHeight(raw, floor, roadDist, formation, rock);
+    const cutWeight = raw > floor ? smoothstep(0, 1, (raw - profile) / (raw - floor)) : 0;
+    const filled = profile + detail * smoothstep(12, 28, raw - floor) * cutWeight;
+    return lerp(filled, Math.min(raw, filled), smoothstep(8, 12, roadY - raw));
+  }
+
+  ground(x: number, z: number, roadDist: number, roadY: number, spacing = 4, roadS = 0, signedDist = 0): Ground {
+    const raw = this.naturalHeight(x, z, roadDist, roadS);
+    const pad = Math.SQRT2 * spacing;
+    const formation = HIGHWAY_HALF + SHOULDER_M + pad;
+    const floor = roadY - ROAD_MARGIN - 0.95 - 0.05 * (HIGHWAY_HALF + SHOULDER_M) - MAX_GRADE * pad;
+    const rock = raw - floor > 12;
+    const y = this.formedHeight(x, z, raw, roadDist, roadY, spacing);
+    const blend = smoothstep(formation, formation + 25, roadDist);
+    const e = 2;
+    const sx = (this.hills(x + e, z) - this.hills(x - e, z)) / (2 * e);
+    const sz = (this.hills(x, z + e) - this.hills(x, z - e)) / (2 * e);
+    const across = Math.abs(earthworkHeight(raw, floor, roadDist + e, formation, rock) - earthworkHeight(raw, floor, Math.max(0, roadDist - e), formation, rock)) / (2 * e);
+    const slope = Math.max(Math.hypot(sx, sz) * blend, across);
+    void signedDist;
 
     const dry = this.dryness(x, z);
     const tint = fbm(this.nTint, x / 90, z / 90, 2);
@@ -110,12 +188,8 @@ export class Landscape {
     const patch = smoothstep(0.18, 0.5, fbm(this.nTint, x / 420 + 31, z / 420 - 17, 2));
     c = mix(c, STRAW, patch * 0.38 * (1 - dry));
     c = scale(c, 1 + tint * 0.14);
-    // steepness, from the land's slope at this point
-    const e = 2;
-    const sx = (this.heightRaw(x + e, z, wild) - this.heightRaw(x - e, z, wild)) / (2 * e);
-    const sz = (this.heightRaw(x, z + e, wild) - this.heightRaw(x, z - e, wild)) / (2 * e);
-    const slope = Math.max(Math.hypot(sx, sz), Math.abs(hillside) * mountain) * blend;
     c = mix(c, ROCK, smoothstep(0.45, 0.95, slope));
+    c = mix(c, ROCK, smoothstep(8, 22, raw - floor) * (1 - smoothstep(formation + 8, formation + 30, roadDist)) * 0.5);
     const snowLine = 290 + tint * 45;
     c = mix(c, SNOW, smoothstep(snowLine, snowLine + 25, y) * (1 - smoothstep(0.9, 1.4, slope)));
     // a strip of beach at the water's edge, darker where the water's wet it
@@ -131,10 +205,6 @@ export class Landscape {
     trees *= smoothstep(WATER_Y + 2, WATER_Y + 4, y) * (1 - smoothstep(snowLine - 30, snowLine, y));
     return { y, color: c, trees: clamp(trees, 0, 1), dry };
   }
-
-  private heightRaw(x: number, z: number, wild: number) {
-    return this.hills(x, z) + this.ridge(x, z) * wild;
-  }
 }
 
 const mix = (a: RGB, b: RGB, t: number): RGB => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
@@ -146,6 +216,8 @@ const scale = (a: RGB, k: number): RGB => [a[0] * k, a[1] * k, a[2] * k];
  */
 export class RoadDistance {
   private coarse: number[] = [];
+  private blendSamples: number[] = [];
+  private bounds = new Float64Array(0);
   private pts: Float64Array = new Float64Array(0);
   private count = 0;
   /** The road sample the last query found nearest (-1 if there was none). */
@@ -169,9 +241,20 @@ export class RoadDistance {
       this.pts[k * 4 + 2] = z;
       this.pts[k * 4 + 3] = i;
     });
+    this.blendSamples = [];
+    for (let k = 0; k < idx.length; k++) if (idx[k] % 8 === 0) this.blendSamples.push(k);
     this.coarse = [];
     for (let k = 0; k < this.count; k += 8) this.coarse.push(k);
     if (this.count && this.coarse[this.coarse.length - 1] !== this.count - 1) this.coarse.push(this.count - 1);
+    this.bounds = new Float64Array(this.coarse.length * 4);
+    for (let c = 0; c < this.coarse.length; c++) {
+      let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+      for (let k = this.coarse[c]; k <= Math.min(this.count - 1, this.coarse[c] + 8); k++) {
+        minX = Math.min(minX, this.pts[k * 4]); maxX = Math.max(maxX, this.pts[k * 4]);
+        minZ = Math.min(minZ, this.pts[k * 4 + 2]); maxZ = Math.max(maxZ, this.pts[k * 4 + 2]);
+      }
+      this.bounds.set([minX, minZ, maxX, maxZ], c * 4);
+    }
   }
 
   /** [distance, road height there] for a point; [Infinity, 0] with no road nearby. */
@@ -196,13 +279,15 @@ export class RoadDistance {
         bk = k;
       }
     }
-    const reach = Math.sqrt(best) + 8 * STEP;
     let bestT = 0;
-    // Refine every nearby block, including separate passes through the same tile.
+    // Bounds include every segment endpoint, including separate passes through the tile.
     for (let c = 0; c < this.coarse.length; c++) {
       const start = this.coarse[c];
-      if (Math.hypot(p[start * 4] - x, p[start * 4 + 2] - z) > reach) continue;
-      for (let k = Math.max(0, start - 8); k < Math.min(this.count - 1, start + 8); k++) {
+      const b = c * 4;
+      const dxBox = Math.max(0, this.bounds[b] - x, x - this.bounds[b + 2]);
+      const dzBox = Math.max(0, this.bounds[b + 1] - z, z - this.bounds[b + 3]);
+      if (dxBox * dxBox + dzBox * dzBox > best) continue;
+      for (let k = start; k < Math.min(this.count - 1, start + 8); k++) {
         if (p[(k + 1) * 4 + 3] !== p[k * 4 + 3] + 1) continue;
         const dx = p[(k + 1) * 4] - p[k * 4];
         const dz = p[(k + 1) * 4 + 2] - p[k * 4 + 2];
@@ -225,4 +310,24 @@ export class RoadDistance {
     this.halfWidth = roadHalfAt(this.lastS);
     return out;
   }
+
+  terrainQuery(x: number, z: number, out: [number, number] = [0, 0]): [number, number] {
+    this.query(x, z, out);
+    if (!Number.isFinite(out[0]) || out[0] <= 12) return out;
+    const p = this.pts;
+    const blend = Math.min(80, Math.max(16, out[0] * 0.5));
+    const reachSquared = (out[0] + blend) ** 2;
+    let weight = 0, height = 0;
+    for (const k of this.blendSamples) {
+      const dx = p[k * 4] - x, dz = p[k * 4 + 2] - z;
+      const distanceSquared = dx * dx + dz * dz;
+      if (distanceSquared >= reachSquared) continue;
+      const w = 1 - smoothstep(out[0] * out[0], reachSquared, distanceSquared);
+      weight += w;
+      height += w * p[k * 4 + 1];
+    }
+    if (weight > 0) out[1] = lerp(out[1], height / weight, smoothstep(12, 28, out[0]));
+    return out;
+  }
+
 }

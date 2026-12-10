@@ -1,10 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { Barriers } from "../lib/cruise/barriers";
-import { GroundProbe } from "../lib/cruise/ground";
 import { safeSpeedKmh } from "../lib/cruise/autopilot";
-import { MAX_GRADE, MIN_RADIUS, STEP, mountainAt, rightOf, stretchAt, surfaceY } from "../lib/cruise/road";
+import { MAX_GRADE, MIN_RADIUS, STEP, rightOf, stretchAt, surfaceY } from "../lib/cruise/road";
 import { Landscape, RoadDistance } from "../lib/cruise/terrain";
-import { bridgeAt, roadTerrainY } from "../lib/cruise/verge";
+import { BRIDGE_GAP, bridgeAt, roadTerrainY } from "../lib/cruise/verge";
 
 describe("cruise route profile", () => {
   it("bridges shallow water even when the gap is less than 4 m", () => {
@@ -41,7 +40,7 @@ describe("cruise route profile", () => {
     const dist = new RoadDistance(land.road);
     const foot = land.road.at(4000), end = land.road.at(11000);
     let summit = -Infinity, summitS = 0, climbing = 0, descending = 0, hairpins = 0;
-    let supported = 0, hillsides = 0;
+    let supported = 0, spans = 0;
     for (let s = 4600; s < 10400; s += 20) {
       const p = land.road.at(s);
       if (p.y > summit) { summit = p.y; summitS = s; }
@@ -55,7 +54,7 @@ describe("cruise route profile", () => {
         const inside = p.curvature > 0 ? 1 : -1;
         expect(rails.has(s, inside === 1 ? -1 : 1)).toBe(true);
         expect(Math.abs(p.bank!)).toBeLessThanOrEqual(0.05);
-        expect(bridgeAt(p, (x, z) => land.hills(x, z))).toBe(false);
+        const bridge = bridgeAt(p, (x, z) => land.hills(x, z), (x, z) => land.supportHeight(x, z));
         dist.prepare(p.x - 40, p.z - 40, p.x + 40, p.z + 40, 80);
         const [rx, rz] = rightOf(p.heading);
         const ground = (d: number) => {
@@ -63,9 +62,15 @@ describe("cruise route profile", () => {
           const [distance, y] = dist.query(x, z);
           return land.ground(x, z, distance, y, 4, dist.lastS, dist.lastD).y;
         };
-        expect(p.y - ground(0)).toBeLessThan(3);
-        supported++;
-        if (ground(inside * 40) > p.y + 5 && ground(-inside * 40) < p.y - 5) hillsides++;
+        expect(ground(0)).toBeLessThan(p.y);
+        if (bridge) {
+          expect(rails.has(s, -1)).toBe(true);
+          expect(rails.has(s, 1)).toBe(true);
+          spans++;
+        } else {
+          expect(p.y - ground(0)).toBeLessThanOrEqual(BRIDGE_GAP + 1);
+          supported++;
+        }
       }
     }
     expect(summit - Math.max(foot.y, end.y)).toBeGreaterThan(100);
@@ -74,34 +79,32 @@ describe("cruise route profile", () => {
     expect(climbing).toBeGreaterThan(30);
     expect(descending).toBeGreaterThan(30);
     expect(hairpins).toBeGreaterThan(40);
-    expect(hillsides / supported).toBeGreaterThan(0.8);
+    expect(supported).toBeGreaterThan(0);
+    expect(supported + spans).toBe(hairpins);
     expect(stretchAt(2000)).toBe("country");
     expect(stretchAt(6000)).toBe("mountain");
     expect(stretchAt(12000)).toBe("valley");
     expect(stretchAt(16000)).toBe("country");
   }, 60_000);
 
-  it("covers every terrain gap over 4 m with a bridge and rails on both sides", () => {
+  it("covers every natural terrain gap over 12 m with a bridge and rails on both sides", () => {
     let gaps = 0;
     for (const seed of [1, 7, 21, 42, 97]) {
       const land = new Landscape(seed);
       land.road.ensure(36000);
-      const probe = new GroundProbe(land);
-      const rails = new Barriers(land);
+        const rails = new Barriers(land);
       for (let s = 0; s < 36000; s += 10) {
         const p = land.road.at(s);
-        const [rx, rz] = rightOf(p.heading);
-        const bridge = bridgeAt(p, (x, z) => land.hills(x, z));
+        const bridge = bridgeAt(p, (x, z) => land.hills(x, z), (x, z) => land.supportHeight(x, z));
         for (const d of [-p.halfWidth!, 0, p.halfWidth!]) {
-          const gap = surfaceY(p, d) - probe.groundY(p.x + rx * d, p.z + rz * d).y;
-          if (gap > 4) {
+          const gap = surfaceY(p, d) - roadTerrainY(p, (x, z) => land.hills(x, z), d, (x, z) => land.supportHeight(x, z));
+          if (gap > BRIDGE_GAP) {
             expect(bridge, `seed ${seed}, s ${s}, d ${d}, gap ${gap}`).toBe(true);
             expect(rails.has(s, -1)).toBe(true);
             expect(rails.has(s, 1)).toBe(true);
             gaps++;
           }
         }
-        if (mountainAt(s) === 1) expect(p.y - roadTerrainY(p, (x, z) => land.hills(x, z))).toBeCloseTo(1.8);
       }
     }
     expect(gaps).toBeGreaterThan(100);

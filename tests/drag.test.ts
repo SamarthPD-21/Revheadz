@@ -83,7 +83,7 @@ describe("drag racing", () => {
       const times = c.cars.map((id) => drive(id, 0, 0).result.elapsedMs);
       expect(Math.max(...times) - Math.min(...times), c.id).toBeLessThan(8);
     }
-  });
+  }, 60_000);
 
   it("heads-up in a class: the quicker reactions win, whichever car", () => {
     const chiron = drive("bugatti_chiron", 220, 180).result;

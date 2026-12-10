@@ -22,7 +22,7 @@ describe("guardrails", () => {
       const p = land.road.at(c * CELL + CELL / 2);
       const [rx, rz] = rightOf(p.heading);
       const safe = [-1, 1].every((side) => land.hills(p.x + rx * side * (p.halfWidth! + 14), p.z + rz * side * (p.halfWidth! + 14)) >= p.y - 4);
-      if (safe && !bridgeAt(p, (x, z) => land.hills(x, z))) {
+      if (safe && !bridgeAt(p, (x, z) => land.hills(x, z), (x, z) => land.supportHeight(x, z))) {
         straights++;
         if (v) straightsRailed++;
       }

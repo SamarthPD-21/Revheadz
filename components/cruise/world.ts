@@ -10,7 +10,7 @@ import { mergeVertices, mergeGeometries } from "three/examples/jsm/utils/BufferG
 import { gradientNoise, hash2, mulberry32, smoothstep } from "../../lib/cruise/noise";
 import { barrierAt, Barriers } from "../../lib/cruise/barriers";
 import type { Progress } from "../../lib/cruise/progress";
-import { HIGHWAY_HALF, ROAD_HALF, ROAD_SECTION, STEP, WATER_Y, mountainAt, rightOf, surfaceY, type RoadPoint } from "../../lib/cruise/road";
+import { HIGHWAY_HALF, ROAD_HALF, ROAD_SECTION, STEP, WATER_Y, rightOf, roadHalfAt, surfaceY, type RoadPoint } from "../../lib/cruise/road";
 import { abutmentBlend, bridgeAt, bridgeClearance, vergeSection, vergeHeight } from "../../lib/cruise/verge";
 import { GroundProbe, GRID_M } from "../../lib/cruise/ground";
 import { Landscape, RoadDistance, WILD_M, TERRAIN_VERSION, roadsideClearance } from "../../lib/cruise/terrain";
@@ -680,11 +680,13 @@ export class World {
             vec3 rock = texture2D( uRock, vGround.xz / 18.0 ).rgb;
             vec3 weights = pow( abs( normalize(vSlope) ), vec3(4.0) );
             weights /= max(0.001, weights.x + weights.y + weights.z);
-            if (uGroundQuality > 0.5 && weights.y < 0.95) {
+            if (weights.y < 0.95) {
               rock = rock * weights.y
                 + texture2D( uRock, vGround.zy / 18.0 ).rgb * weights.x
                 + texture2D( uRock, vGround.xy / 18.0 ).rgb * weights.z;
             }
+            float strata = sin(vGround.y * 1.6 + clump * 2.5 + mottled);
+            rock *= 0.82 + 0.18 * smoothstep(-0.65, 0.3, strata);
             float slope = 1.0 - abs(normalize(vSlope).y);
             float stone = smoothstep(0.065 + mottled * 0.035, 0.28, slope);
             float verge = (1.0 - smoothstep(1.0, 6.5, vVerge)) * smoothstep(-1.0, 1.0, vVerge);
@@ -1002,15 +1004,20 @@ export class World {
       stale = true;
     }
     // the far ground near it too: forget those lattice points, and lay the far ground again
-    const r = Math.ceil(WILD_M / FAR_STEP);
-    let farStale = false;
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
     for (let i = from; i < road.samples; i += 10) {
       const [x, , z] = road.sample(i);
-      const gx0 = Math.round(x / FAR_STEP);
-      const gz0 = Math.round(z / FAR_STEP);
-      for (let gx = gx0 - r; gx <= gx0 + r; gx++) {
-        for (let gz = gz0 - r; gz <= gz0 + r; gz++) farStale = this.farSlot.delete((gx + 100000) * 200003 + (gz + 100000)) || farStale;
-      }
+      x0 = Math.min(x0, x); z0 = Math.min(z0, z);
+      x1 = Math.max(x1, x); z1 = Math.max(z1, z);
+    }
+    const reach = WILD_M + 10 * STEP + FAR_STEP;
+    let farStale = false;
+    for (const key of this.farSlot.keys()) {
+      const x = (Math.floor(key / 200003) - 100000) * FAR_STEP;
+      const z = (key % 200003 - 100000) * FAR_STEP;
+      if (x < x0 - reach || x > x1 + reach || z < z0 - reach || z > z1 + reach) continue;
+      this.farSlot.delete(key);
+      farStale = true;
     }
     this.fresh = this.fresh.filter(({ key }) => {
       const [ix, iz] = key.split(",").map(Number);
@@ -1083,14 +1090,19 @@ export class World {
     const hs = saved ? saved.hs : new Float32Array(B * B);
     const cols = saved ? saved.cols : new Float32Array(N * N * 3);
     const q: [number, number] = [0, 0];
+    const vergeSamples = new Float32Array(N * N);
     for (let j = 0; j < (saved ? 0 : B); j++) {
       for (let i = 0; i < B; i++) {
         const x = x0 + (i - 1) * step;
         const z = z0 + (j - 1) * step;
-        dist.query(x, z, q);
-        const g = this.land.ground(x, z, q[0], q[1], 4, dist.lastS, dist.lastD);
-        hs[j * B + i] = g.y;
-        if (i >= 1 && j >= 1 && i <= N && j <= N) cols.set([lin(g.color[0]), lin(g.color[1]), lin(g.color[2])], ((j - 1) * N + (i - 1)) * 3);
+        dist.terrainQuery(x, z, q);
+        if (i >= 1 && j >= 1 && i <= N && j <= N) {
+          const g = this.land.ground(x, z, q[0], q[1], 4, dist.lastS, dist.lastD);
+          hs[j * B + i] = g.y;
+          vergeSamples[(j - 1) * N + i - 1] = q[0] - (dist.lastIndex >= 0 ? roadHalfAt(dist.lastIndex * STEP) : ROAD_HALF);
+          const k = ((j - 1) * N + (i - 1)) * 3;
+          cols[k] = lin(g.color[0]); cols[k + 1] = lin(g.color[1]); cols[k + 2] = lin(g.color[2]);
+        } else hs[j * B + i] = this.land.height(x, z, q[0], q[1], 4, dist.lastS);
       }
       yield;
     }
@@ -1108,9 +1120,10 @@ export class World {
     for (let j = 0; j < N; j++) {
       for (let i = 0; i < N; i++) {
         const k = (j * N + i) * 3;
-        dist.query(x0 + i * step, z0 + j * step, q);
-        const half = dist.lastIndex >= 0 ? this.land.road.at(dist.lastIndex * STEP, this.pt).halfWidth! : ROAD_HALF;
-        verge[j * N + i] = q[0] - half;
+        if (saved) {
+          dist.terrainQuery(x0 + i * step, z0 + j * step, q);
+          verge[j * N + i] = q[0] - (dist.lastIndex >= 0 ? roadHalfAt(dist.lastIndex * STEP) : ROAD_HALF);
+        } else verge[j * N + i] = vergeSamples[j * N + i];
         const h = (a: number, b: number) => hs[(j + 1 + b) * B + (i + 1 + a)];
         pos[k] = i * step;
         pos[k + 1] = h(0, 0);
@@ -1135,8 +1148,8 @@ export class World {
         let y = coarse.get(key);
         if (y === undefined) {
           const x = (ix + a) * FAR_STEP, z = (iz + b) * FAR_STEP;
-          const [d, roadY] = dist.query(x, z);
-          y = this.land.ground(x, z, d, roadY, FAR_STEP, dist.lastS, dist.lastD).y;
+          const [d, roadY] = dist.terrainQuery(x, z);
+          y = this.land.height(x, z, d, roadY, FAR_STEP, dist.lastS);
           coarse.set(key, y);
         }
         return y;
@@ -1153,8 +1166,8 @@ export class World {
       const bz = z + (z === 0 ? -16 : z === TILE ? 16 : 0);
       pos[bottom * 3] = bx;
       // Collar points lie on the footing lattice, so no interpolation or new road lookup is needed.
-      dist.query(x0 + bx, z0 + bz, q);
-      const groundY = this.land.ground(x0 + bx, z0 + bz, q[0], q[1], 4, dist.lastS, dist.lastD).y;
+      dist.terrainQuery(x0 + bx, z0 + bz, q);
+      const groundY = this.land.height(x0 + bx, z0 + bz, q[0], q[1], 4, dist.lastS);
       pos[bottom * 3 + 1] = Math.min(groundY, coarseY(x0 + bx, z0 + bz)) - 0.08;
       pos[bottom * 3 + 2] = bz;
       nor.set(nor.subarray(top * 3, top * 3 + 3), bottom * 3);
@@ -1180,7 +1193,7 @@ export class World {
     if (saved) for (const kind of ["pine", "broad", "bush", "rock"] as const) {
       const source = saved.plants[kind];
       for (let i = 0; i < source.length; i += 8) {
-        dist.query(source[i], source[i + 2], q);
+        dist.terrainQuery(source[i], source[i + 2], q);
         if (q[0] < roadsideClearance(dist.halfWidth, PLANT_RADIUS[kind] * source[i + 4])) continue;
         for (let j = 0; j < 8; j++) plants[kind].push(source[i + j]);
       }
@@ -1191,7 +1204,7 @@ export class World {
         const rand = mulberry32(hash2(ix * cells + i, iz * cells + j, this.land.seed));
         const x = x0 + (i + rand()) * (TILE / cells);
         const z = z0 + (j + rand()) * (TILE / cells);
-        dist.query(x, z, q);
+        dist.terrainQuery(x, z, q);
         if (q[0] < HIGHWAY_HALF + 6) continue;
         const g = this.land.ground(x, z, q[0], q[1], 4, dist.lastS, dist.lastD);
         const roll = rand();
@@ -1239,7 +1252,7 @@ export class World {
         if (green < 0.15 || keep > Math.min(0.75, green * 1.6) || y < WATER_Y + 0.8) continue;
         const x = x0 + lx;
         const z = z0 + lz;
-        dist.query(x, z, q);
+        dist.terrainQuery(x, z, q);
         if (q[0] < HIGHWAY_HALF + 2) continue;
         const toSrgb = (c: number) => Math.pow(c, 1 / 2.2);
         const sc = 0.6 + rand() * 0.8;
@@ -1353,6 +1366,7 @@ export class World {
     const geo = this.far.geometry;
     const pos = new THREE.BufferAttribute(new Float32Array(F * F * 3), 3);
     const col = new THREE.BufferAttribute(new Float32Array(F * F * 3), 3);
+    const heights = new Float32Array(F * F);
     // Duck only under tiles that have actually arrived, including on the circular rim.
     const covered = (x: number, z: number) => this.tiles.has(`${Math.floor(x / TILE)},${Math.floor(z / TILE)}`);
     let prepared = false;
@@ -1372,7 +1386,7 @@ export class World {
             this.farDist.prepare(ox, oz, ox + F * FAR_STEP, oz + F * FAR_STEP, WILD_M);
             prepared = true;
           }
-          this.farDist.query(x, z, q);
+          this.farDist.terrainQuery(x, z, q);
           const g = this.land.ground(x, z, q[0], q[1], FAR_STEP, this.farDist.lastS, this.farDist.lastD);
           if (this.farNext === FAR_SLOTS) {
             // full: start again (only points still in view get worked out again)
@@ -1387,6 +1401,7 @@ export class World {
         const y = d[slot * 4];
         const inside = covered(x - FAR_STEP, z - FAR_STEP) && covered(x + FAR_STEP, z - FAR_STEP) && covered(x - FAR_STEP, z + FAR_STEP) && covered(x + FAR_STEP, z + FAR_STEP);
         const k = j * F + i;
+        heights[k] = y;
         pos.setXYZ(k, x - ox, inside ? y - 14 : y - 0.6, z - oz);
         col.setXYZ(k, d[slot * 4 + 1], d[slot * 4 + 2], d[slot * 4 + 3]);
         if (i % 8 === 7) yield;
@@ -1398,8 +1413,8 @@ export class World {
       const back = Math.max(0, j - 1), front = Math.min(F - 1, j + 1);
       for (let i = 0; i < F; i++) {
         const left = Math.max(0, i - 1), right = Math.min(F - 1, i + 1);
-        const nx = (pos.getY(j * F + left) - pos.getY(j * F + right)) / ((right - left) * FAR_STEP);
-        const nz = (pos.getY(back * F + i) - pos.getY(front * F + i)) / ((front - back) * FAR_STEP);
+        const nx = (heights[j * F + left] - heights[j * F + right]) / ((right - left) * FAR_STEP);
+        const nz = (heights[back * F + i] - heights[front * F + i]) / ((front - back) * FAR_STEP);
         const length = Math.hypot(nx, 1, nz);
         const k = (j * F + i) * 3;
         normals[k] = nx / length;
@@ -1482,7 +1497,7 @@ export class World {
     const oy = origin.y;
     const oz = origin.z;
     dist.prepare(ox - 30, oz - 30, ox + 130, oz + 130, WILD_M);
-    const clear = (x: number, z: number, radius: number) => dist.query(x, z)[0] >= roadsideClearance(dist.halfWidth, radius);
+    const clear = (x: number, z: number, radius: number) => dist.terrainQuery(x, z)[0] >= roadsideClearance(dist.halfWidth, radius);
     const cols = SECTION.length;
     const pos: number[] = [];
     const uv: number[] = [];
@@ -1521,8 +1536,9 @@ export class World {
 
     const earth: number[] = [];
     const deck: number[] = [];
-    const elevated = (p: RoadPoint) => bridgeAt(p, (x, z) => this.land.hills(x, z));
-    const approach = (p: RoadPoint): boolean | number => elevated(p) ? true : abutmentBlend(bridgeClearance(p, (x, z) => this.land.hills(x, z)));
+    const support = (x: number, z: number) => this.land.supportHeight(x, z);
+    const elevated = (p: RoadPoint) => bridgeAt(p, (x, z) => this.land.hills(x, z), support);
+    const approach = (p: RoadPoint): boolean | number => elevated(p) ? true : abutmentBlend(bridgeClearance(p, (x, z) => this.land.hills(x, z), support));
     const boundary = (s: number) => {
       let lo = s, hi = s + STEP;
       const startsOnBridge = elevated(road.at(lo));
@@ -1573,7 +1589,7 @@ export class World {
       const key = `${x},${z}`;
       let sample = colors.get(key);
       if (!sample) {
-        const [d, y] = dist.query(x, z);
+        const [d, y] = dist.terrainQuery(x, z);
         sample = { color: this.land.ground(x, z, d, y, 4, dist.lastS, dist.lastD).color.map(lin), verge: d - dist.halfWidth };
         colors.set(key, sample);
       }
@@ -1619,38 +1635,21 @@ export class World {
     for (const side of [-1, 1] as const) {
       let previous: number[][] | null = null;
       for (let i = 0; i <= CHUNK; i += 2) {
-        const s = (i0 + i) * STEP;
-        if (mountainAt(s) < 0.5) {
-          previous = null;
-          continue;
-        }
-        const p = road.at(s);
-        if (p.curvature * side < 1 / 350 || elevated(p)) {
-          previous = null;
-          continue;
-        }
+        const p = road.at((i0 + i) * STEP);
         const [rx, rz] = rightOf(p.heading);
-        const ring = [14, 30].map((offset) => {
+        const ring: number[][] = [];
+        for (let offset = 14; offset <= 46; offset += 4) {
           const d = side * (p.halfWidth! + offset);
           const x = p.x + rx * d, z = p.z + rz * d;
-          return [x - ox, this.footing.groundY(x, z).y + 0.04 - oy, z - oz];
-        });
-        if (previous) {
-          if (side === 1) cutting.push(...previous[0], ...previous[1], ...ring[0], ...previous[1], ...ring[1], ...ring[0]);
-          else cutting.push(...previous[0], ...ring[0], ...previous[1], ...previous[1], ...ring[0], ...ring[1]);
+          ring.push([x - ox, this.footing.groundY(x, z).y - oy, z - oz]);
+        }
+        if (previous) for (let k = 0; k < ring.length - 1; k++) {
+          if (Math.max(ring[k][1], ring[k + 1][1]) < p.y - oy + 2) continue;
+          cutting.push(...previous[k], ...previous[k + 1], ...ring[k], ...previous[k + 1], ...ring[k + 1], ...ring[k]);
         }
         previous = ring;
         yield;
       }
-    }
-    if (cutting.length) {
-      const cg = new THREE.BufferGeometry();
-      cg.setAttribute("position", new THREE.Float32BufferAttribute(cutting, 3));
-      cg.computeVertexNormals();
-      const rock = new THREE.Mesh(cg, this.wallMats.stone);
-      rock.name = "mountain cuttings";
-      rock.receiveShadow = true;
-      group.add(rock);
     }
     const piers = new THREE.InstancedMesh(this.pierGeo, this.wallMats.jersey, CHUNK + 5);
     piers.name = "bridge piers";

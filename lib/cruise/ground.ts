@@ -29,6 +29,7 @@ export interface Footing {
  * road is. For a car driving freely over the map.
  */
 export class GroundProbe {
+  private readonly support = (x: number, z: number) => this.land.supportHeight(x, z);
   private readonly hills = (x: number, z: number) => this.land.hills(x, z);
   private readonly dist: RoadDistance;
   /** Lattice points worked out so far: a slot each in one flat array (height, dryness). */
@@ -67,15 +68,15 @@ export class GroundProbe {
     if (slot === undefined) {
       const x = i * GRID_M;
       const z = j * GRID_M;
-      this.dist.query(x, z, this.q);
-      const g = this.land.ground(x, z, this.q[0], this.q[1], GRID_M, this.dist.lastS, this.dist.lastD);
+      this.dist.terrainQuery(x, z, this.q);
+      const y = this.land.height(x, z, this.q[0], this.q[1], GRID_M, this.dist.lastS);
       if (this.next === LATTICE_SLOTS) {
         this.lattice.clear();
         this.next = 0;
       }
       slot = this.next++;
-      this.data[slot * 2] = g.y;
-      this.data[slot * 2 + 1] = g.dry;
+      this.data[slot * 2] = y;
+      this.data[slot * 2 + 1] = this.land.dryness(x, z);
       this.lattice.set(key, slot);
     }
     return slot;
@@ -121,7 +122,7 @@ export class GroundProbe {
     p = this.land.road.at(s, this.pt);
     const d = -(x - p.x) * Math.sin(p.heading) + (z - p.z) * Math.cos(p.heading);
     const across = Math.abs(d);
-    const bridge = bridgeAt(p, this.hills);
+    const bridge = bridgeAt(p, this.hills, this.support);
     const shoulder = bridge ? VERGE_LIP : VERGE_TOE;
     if (across < p.halfWidth! + shoulder + 0.75) y = Math.max(y, surfaceY(p, d) + 0.15);
     if (Math.abs(across - barrierAt(s)) < 1.65 && (rails.has(s, d < 0 ? -1 : 1) || rails.has(s - 1, d < 0 ? -1 : 1) || rails.has(s + 1, d < 0 ? -1 : 1))) {
@@ -167,8 +168,8 @@ export class GroundProbe {
         y = Math.max(y, surfaceY(p, d) + sectionDrop(d, halfWidth));
         road = Math.abs(d) < halfWidth + 0.3;
       } else {
-        const bridge = bridgeAt(p, this.hills);
-        const blend = abutmentBlend(bridgeClearance(p, this.hills));
+        const bridge = bridgeAt(p, this.hills, this.support);
+        const blend = abutmentBlend(bridgeClearance(p, this.hills, this.support));
         const width = VERGE_TOE + (VERGE_LIP - VERGE_TOE) * blend;
         if (Math.abs(d) < halfWidth + width) {
           y = Math.max(y, vergeHeight(vergeSection(p, d < 0 ? -1 : 1, (x, z) => this.groundY(x, z).y, bridge ? true : blend), d));

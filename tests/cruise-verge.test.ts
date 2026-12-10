@@ -53,7 +53,7 @@ describe("road earthworks", () => {
       const probe = new GroundProbe(land);
       for (let s = 100; s < 18000; s += 200) {
         const p = land.road.at(s);
-        if (!bridgeAt(p, (x, z) => land.hills(x, z))) continue;
+        if (!bridgeAt(p, (x, z) => land.hills(x, z), (x, z) => land.supportHeight(x, z))) continue;
         expect(p.y - probe.groundY(p.x, p.z).y).toBeGreaterThan(1.2);
         const section = vergeSection(p, 1, (x, z) => probe.groundY(x, z).y, true);
         expect(section.at(-1)![0]).toBe(section[1][0]);

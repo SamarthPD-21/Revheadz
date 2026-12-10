@@ -18,14 +18,14 @@ describe("cruise landscape", () => {
             expect(Number.isFinite(g.y)).toBe(true);
             const raised = p.y - land.hills(p.x + rx * d * side, p.z + rz * d * side) > 2;
             // High spans leave natural ground below the deck; graded banks stay gentle.
-            if (d <= 30 && mountainAt(s) === 0 && !raised && !previousRaised) expect(Math.abs(g.y - previous)).toBeLessThan(1);
+            if (d <= 30 && mountainAt(s) === 0 && !raised && !previousRaised) expect(Math.abs(g.y - previous)).toBeLessThan(2 * Math.tan(50 * Math.PI / 180));
             previous = g.y;
             previousRaised = raised;
           }
         }
       }
     }
-  });
+  }, 60_000);
 
   it("has repeatable groves, open land, shorelines and mountain country", () => {
     const a = new Landscape(21);

@@ -37,6 +37,7 @@ export class NightRoad {
   private readonly transform = new THREE.Object3D();
   private readonly point: RoadPoint = { x: 0, y: 0, z: 0, heading: 0, grade: 0, curvature: 0 };
   private cell = NaN;
+  private readonly support = (x: number, z: number) => this.land.supportHeight(x, z);
   private readonly hills = (x: number, z: number) => this.land.hills(x, z);
 
   constructor(private readonly land: Landscape) {
@@ -70,7 +71,7 @@ export class NightRoad {
       const p = this.land.road.at(distance, this.point);
       const bend = Math.abs(p.curvature) > 0.0018;
       const junction = i % 23 <= 2;
-      if (!bend && !junction && !bridgeAt(p, this.hills)) continue;
+      if (!bend && !junction && !bridgeAt(p, this.hills, this.support)) continue;
       const side = i % 2 ? -1 : 1;
       const offset = side * (roadHalfAt(distance) + 1.1);
       const rx = -Math.sin(p.heading), rz = Math.cos(p.heading);

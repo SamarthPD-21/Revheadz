@@ -341,6 +341,18 @@ export class Road {
     return out;
   }
 
+  mountainSupport(x: number, z: number, from = 0): number {
+    let height = 0;
+    for (let i = Math.ceil(from / 32) * 32; i < this.ys.length; i += 32) {
+      const dx = this.xs.data[i] - x, dz = this.zs.data[i] - z;
+      const squared = dx * dx + dz * dz;
+      if (squared >= 1100 * 1100) continue;
+      const distance = Math.sqrt(squared);
+      height = Math.max(height, mountainHeightAt(i * STEP) * (1 - smoothstep(100, 1100, distance)));
+    }
+    return height;
+  }
+
   /** Raw sample i: position and height (assumes it has been laid). */
   sample(i: number): [number, number, number] {
     return [this.xs.data[i], this.ys.data[i], this.zs.data[i]];
@@ -357,11 +369,22 @@ export class Road {
   samplesNear(x0: number, z0: number, x1: number, z1: number, every = 1): number[] {
     const out: number[] = [];
     const limit = this.ys.length;
-    for (let cx = Math.floor(x0 / 32); cx <= Math.floor(x1 / 32); cx++) {
-      for (let cz = Math.floor(z0 / 32); cz <= Math.floor(z1 / 32); cz++) {
-        const list = this.cells.get((cx + 32768) * 65536 + (cz + 32768));
-        if (!list) continue;
+    const cx0 = Math.floor(x0 / 32), cx1 = Math.floor(x1 / 32);
+    const cz0 = Math.floor(z0 / 32), cz1 = Math.floor(z1 / 32);
+    if ((cx1 - cx0 + 1) * (cz1 - cz0 + 1) > this.cells.size) {
+      for (const [key, list] of this.cells) {
+        const cx = Math.floor(key / 65536) - 32768;
+        const cz = key % 65536 - 32768;
+        if (cx < cx0 || cx > cx1 || cz < cz0 || cz > cz1) continue;
         for (const i of list) if (i < limit && i % every === 0) out.push(i);
+      }
+    } else {
+      for (let cx = cx0; cx <= cx1; cx++) {
+        for (let cz = cz0; cz <= cz1; cz++) {
+          const list = this.cells.get((cx + 32768) * 65536 + (cz + 32768));
+          if (!list) continue;
+          for (const i of list) if (i < limit && i % every === 0) out.push(i);
+        }
       }
     }
     return out.sort((a, b) => a - b);
