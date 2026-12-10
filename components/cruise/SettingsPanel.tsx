@@ -19,6 +19,7 @@ interface Props {
   onClose: () => void;
   carPicker: ReactNode;
   instruments: ReactNode;
+  instrumentsValue?: string;
   hour: number;
   weatherNow: string;
   road: number;
@@ -64,13 +65,15 @@ const SHADOWS: { id: Settings["shadows"]; label: string }[] = [
   { id: "high", label: "High" },
 ];
 
-export function SettingsPanel({ settings: s, update, fps, renderScale, accent, car, onClose, carPicker, instruments, hour, weatherNow, road, muted, onMute, onNewRoad }: Props) {
+export function SettingsPanel({ settings: s, update, fps, renderScale, accent, car, onClose, carPicker, instruments, instrumentsValue = "Gauges & trip", hour, weatherNow, road, muted, onMute, onNewRoad }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [tiltRefused, setTiltRefused] = useState(false);
   const preset = presetOf(s);
   useEffect(() => {
     const sheet = dialog.current!;
-    const previous = document.activeElement as HTMLElement | null;
+    const previous = document.activeElement instanceof HTMLElement && document.activeElement !== document.body && !sheet.contains(document.activeElement)
+      ? document.activeElement
+      : document.querySelector<HTMLButtonElement>(".cruise-quick-actions .cruise-menu-button");
     const overflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     sheet.showModal();
@@ -78,14 +81,13 @@ export function SettingsPanel({ settings: s, update, fps, renderScale, accent, c
     return () => {
       sheet.close();
       document.body.style.overflow = overflow;
-      previous?.focus();
+      requestAnimationFrame(() => previous?.focus());
     };
   }, []);
   return (
-    <dialog ref={dialog} className="cruise-menu" aria-labelledby="cruise-menu-title" onCancel={onClose} onKeyDown={(e) => {
+    <dialog ref={dialog} className="cruise-menu" aria-modal="true" aria-labelledby="cruise-menu-title" onCancel={(e) => { e.preventDefault(); onClose(); }} onKeyDown={(e) => {
       e.stopPropagation();
       if (e.key === "Tab") {
-        // Tab goes round the menu instead of out to the browser
         const stops = [...e.currentTarget.querySelectorAll<HTMLElement>("button, input, select, summary, [tabindex]:not([tabindex='-1'])")].filter((el) => !el.matches(":disabled") && el.offsetParent !== null);
         const edge = e.shiftKey ? stops[0] : stops[stops.length - 1];
         if (edge && document.activeElement === edge) {
@@ -99,9 +101,10 @@ export function SettingsPanel({ settings: s, update, fps, renderScale, accent, c
       }
     }} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="menu-sheet">
-        <header className="menu-heading"><div><small>CRUISE</small><h2 id="cruise-menu-title">Your drive</h2></div><button type="button" className="cruise-close" aria-label="Close menu" onClick={onClose}>×</button></header>
+        <header className="menu-heading"><div><small>CRUISE / PAUSED</small><h2 id="cruise-menu-title">Take a moment.</h2></div><button type="button" className="cruise-menu-button" aria-label="Resume drive" title="Resume drive (Esc / O)" onClick={onClose}><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden><path d="M3.5 6h13M3.5 10h13M3.5 14h13" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" /></svg></button></header>
+        <button type="button" className="menu-resume" onClick={onClose}>Resume drive <span aria-hidden>↗</span></button>
         <div className="menu-scroll">
-          <button type="button" className="menu-resume" onClick={onClose}>Resume drive <span aria-hidden>↗</span></button>
+        <div className="menu-tiles">
           <MenuSection label="Car" value={car.name}>
             {carPicker}
           <Row label="Gearbox" hint="G" />
@@ -164,7 +167,7 @@ export function SettingsPanel({ settings: s, update, fps, renderScale, accent, c
           <Row label={`Road #${road}`} />
           <div className="menu-actions"><button type="button" className="chip" onClick={onNewRoad}>New road</button></div>
           </MenuSection>
-          <MenuSection label="Time, weather & season" value={`${String(Math.floor(hour)).padStart(2, "0")}:${String(Math.floor((hour % 1) * 60)).padStart(2, "0")} · ${s.weather === "changing" ? `Changing · ${s.season === "winter" ? weatherNow.replace("rain", "snow") : weatherNow}` : s.weather === "rain" && (s.seasonCycle ? weatherNow.includes("snow") : s.season === "winter") ? "snow" : s.weather} · ${s.season}`}>
+          <MenuSection label="Time & weather" value={`${String(Math.floor(hour)).padStart(2, "0")}:${String(Math.floor((hour % 1) * 60)).padStart(2, "0")} · ${s.weather === "changing" ? `Changing · ${s.season === "winter" ? weatherNow.replace("rain", "snow") : weatherNow}` : s.weather === "rain" && (s.seasonCycle ? weatherNow.includes("snow") : s.season === "winter") ? "snow" : s.weather} · ${s.season}`}>
             <Row label="Time of day" />
             <Segmented label="Time of day" options={MOMENTS} value={MOMENTS.find((m) => Math.abs(Number(m.id) - hour) < 0.12)?.id ?? ""} onPick={(v) => update({ hour: Number(v) })} />
             <Toggle label="Let time pass" on={s.cycle} onToggle={() => update({ cycle: !s.cycle, hour })} />
@@ -180,14 +183,14 @@ export function SettingsPanel({ settings: s, update, fps, renderScale, accent, c
           <input type="range" min={45} max={85} step={1} value={s.fov} aria-label="Field of view" style={{ accentColor: accent }} onChange={(e) => update({ fov: Number(e.target.value) })} />
             </details>
           </MenuSection>
-          <MenuSection label="Sound" value={muted ? "Muted" : "On"}>
+          <MenuSection label="Sound" value={muted ? "Muted" : `Engine ${Math.round(s.engineVolume * 100)}% · World ${Math.round(s.worldVolume * 100)}%`}>
             <Toggle label="Mute" on={muted} onToggle={onMute} />
           <Row label="Engine" hint={`${Math.round(s.engineVolume * 100)}%`} />
           <input type="range" min={0} max={1} step={0.05} value={s.engineVolume} aria-label="Engine volume" style={{ accentColor: accent }} onChange={(e) => update({ engineVolume: Number(e.target.value) })} />
           <Row label="Wind and rain" hint={`${Math.round(s.worldVolume * 100)}%`} />
           <input type="range" min={0} max={1} step={0.05} value={s.worldVolume} aria-label="Wind and rain volume" style={{ accentColor: accent }} onChange={(e) => update({ worldVolume: Number(e.target.value) })} />
           </MenuSection>
-          <section className="menu-section menu-quality" aria-label="Graphics"><Row label="Graphics quality" hint={preset ? undefined : "Custom"} />
+          <MenuSection label="Graphics" value={PRESETS.find((p) => p.id === preset)?.label ?? "Custom"}><Row label="Graphics quality" hint={preset ? undefined : "Custom"} />
             <Segmented label="Quality preset" options={PRESETS} value={preset ?? ""} onPick={(id) => update({ ...PRESETS.find((p) => p.id === id)!.q })} />
             <details className="menu-more"><summary>More graphics options</summary>
           <Row label="Resolution limit" hint={`drawing at ${Math.round(renderScale * 100)}%`} />
@@ -212,8 +215,9 @@ export function SettingsPanel({ settings: s, update, fps, renderScale, accent, c
             <Toggle label="Clouds" on={s.clouds} onToggle={() => update({ clouds: !s.clouds })} />
           </div>
             </details>
-          </section>
-          <MenuSection label="Instruments" value="Gauges & trip" lazy>{instruments}</MenuSection>
+          </MenuSection>
+          <MenuSection label="Instruments" value={instrumentsValue} lazy>{instruments}</MenuSection>
+        </div>
           <div className="menu-footer"><span>Changes saved as you go</span></div>
         </div>
       </div>
@@ -229,7 +233,11 @@ const WEATHERS = [{ id: "changing", label: "Changing" }, { id: "clear", label: "
 function MenuSection({ label, value, children, lazy = false }: { label: string; value: string; children: ReactNode; lazy?: boolean }) {
   const [open, setOpen] = useState(false);
   return (
-    <details className="menu-section" onToggle={(e) => setOpen(e.currentTarget.open)}>
+    <details className="menu-section" name="cruise-tile" onToggle={(e) => {
+      const tile = e.currentTarget;
+      setOpen(tile.open);
+      if (tile.open) tile.parentElement?.querySelectorAll<HTMLDetailsElement>("details.menu-section").forEach((other) => { if (other !== tile) other.open = false; });
+    }}>
       <summary><span>{label}</span><span>{value}</span></summary>
       <div className="menu-content">{!lazy || open ? children : null}</div>
     </details>

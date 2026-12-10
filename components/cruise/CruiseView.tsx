@@ -263,9 +263,22 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   const toggleMute = () => setMuted((m) => !m);
   // the sound settings (and mute over them)
   useEffect(() => {
-    rig.audio.setVolume(muted ? 0 : settings.engineVolume);
+    rig.audio.setVolume(muted ? 0 : settings.engineVolume * (settingsOpen ? 0.12 : 1));
     rig.ambience.setVolume(muted ? 0 : settings.worldVolume);
-  }, [rig, muted, settings.engineVolume, settings.worldVolume]);
+  }, [rig, muted, settings.engineVolume, settings.worldVolume, settingsOpen]);
+  useEffect(() => {
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const apply = () => sceneRef.current?.setPaused(settingsOpen, motion.matches);
+    apply();
+    if (settingsOpen) {
+      rig.input.detach();
+      steerKeys.current.clear();
+      steerHeld.current = NO_STEER;
+      touchSteer.current = 0;
+    } else rig.input.attach();
+    motion.addEventListener("change", apply);
+    return () => motion.removeEventListener("change", apply);
+  }, [settingsOpen, rig, seed]);
   // the graphics settings, as they change
   useEffect(() => {
     sceneRef.current?.setGraphics(graphicsOf(settings));
@@ -483,6 +496,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     let fpsAt = performance.now();
     let lastGrip = 0;
     let filteredSteer = 0;
+    let driveTime = performance.now() / 1000;
 
     const tick = (now: number) => {
       raf = requestAnimationFrame(tick);
@@ -492,61 +506,65 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       if (!gate.tick(now, cap)) return;
       scene.pace(now - last, gate.targetMs(cap));
       // clamped at 0: a frame's timestamp can be a little before the performance.now() it started from
-      const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
+      const frameDt = Math.max(0, (now - last) / 1000);
+      const dt = scene.simulationDelta(frameDt);
       last = now;
       frames++;
-      input.apply(sim.input, now);
-      const running = sim.state.ignition === "running";
-      if (s.autopilot && running) {
-        // W and S set the speed it holds; it slows for bends it can see coming
-        const nudge = (input.levels(now).throttle > 0.5 ? 1 : 0) - (input.levels(now).brake > 0.5 ? 1 : 0);
-        if (nudge) {
-          setKmhRef.current = Math.min(Math.max(30, setKmhRef.current + nudge * 40 * dt), Math.min(320, maxKmh));
+      if (!scene.paused) {
+        driveTime += dt;
+        input.apply(sim.input, now);
+        const running = sim.state.ignition === "running";
+        if (s.autopilot && running) {
+          // W and S set the speed it holds; it slows for bends it can see coming
+          const nudge = (input.levels(now).throttle > 0.5 ? 1 : 0) - (input.levels(now).brake > 0.5 ? 1 : 0);
+          if (nudge) {
+            setKmhRef.current = Math.min(Math.max(30, setKmhRef.current + nudge * 40 * dt), Math.min(320, maxKmh));
+          }
+          const target = safeSpeedKmh(scene.bendAhead(260), setKmhRef.current);
+          const c = hold.update(sim.state.speedKmh, target, dt);
+          sim.input.throttle = c.throttle;
+          sim.input.brake = c.brake;
         }
-        const target = safeSpeedKmh(scene.bendAhead(260), setKmhRef.current);
-        const c = hold.update(sim.state.speedKmh, target, dt);
-        sim.input.throttle = c.throttle;
-        sim.input.brake = c.brake;
+        if (s.autopilot || s.gears === "auto") lastShift = autoShift(sim, vehicle, sim.input.throttle, driveTime, lastShift);
+        // the autopilot steers along its lane; otherwise the wheel is all yours
+        scene.setAutoSteer(s.autopilot && running);
+        const under = scene.surface;
+        const aids = s.aidsAsBuilt ? scene.carAids : s.aids;
+        scene.aids = aids;
+        sim.input.tc = aids.tc;
+        sim.input.abs = aids.abs;
+        sim.input.grade = scene.grade;
+        // what the tyres can put down here, and take on the brakes (grip, weight on the wheels, slope)
+        sim.input.traction = scene.traction;
+        sim.input.brakeGrip = scene.brakeGrip;
+        // with a clutch pedal and you on the gears, it can stall
+        sim.canStall = s.gears === "manual" && !s.autopilot;
+        // soft ground drags at the wheels (water much more, and deep water stops you dead), and the
+        // tyres take speed off through bends and slides
+        const soft = under.blocked ? 1.2 : under.depth > 0 ? 0.35 : under.offRoad ? 0.07 : 0;
+        const mass = sim.model?.massKg ?? vehicle.dynamics.massKg;
+        sim.input.resist = soft * 9.81 * mass * Math.min(1, sim.state.speedKmh / 15 + (under.blocked ? 1 : 0)) + scene.scrub;
+        // stability control cuts the power while it's catching the car
+        if (scene.escActive) sim.input.throttle *= 0.4;
+        sim.advance(dt);
+        if (sim.state.speedKmh > 1) tripS += dt;
+        odoRef.current += (sim.state.speedKmh / 3.6) * dt * 0.001;
+        audio.update(sim.state);
+        if (s.cycle) hourRef.current = (hourRef.current + dt * HOURS_PER_S) % 24;
+        {
+          const u = scene.surface;
+          const surface = u.depth > 0.05 ? "water" : u.offRoad ? "loose" : "road";
+          ambience.update(sim.state.speedKmh, scene.weather.rain, { slide: Math.max(u.slide, Math.max(0, (sim.state.wheelspin ?? 0) - 0.2), sim.state.locked ? 0.8 : 0), surface }, scene.weather.wet, scene.weather.snow ?? 0);
+        }
+        const keys = steerKeys.current;
+        const targetSteer = clampUnit((STEER_RIGHT.some((k) => keys.has(k)) ? 1 : 0) - (STEER_LEFT.some((k) => keys.has(k)) ? 1 : 0) + touchSteer.current + tiltSteerRef.current);
+        filteredSteer = filterSteering(filteredSteer, targetSteer, sim.state.speedKmh / 3.6, dt);
       }
-      if (s.autopilot || s.gears === "auto") lastShift = autoShift(sim, vehicle, sim.input.throttle, now / 1000, lastShift);
-      // the autopilot steers along its lane; otherwise the wheel is all yours
-      scene.setAutoSteer(s.autopilot && running);
-      const under = scene.surface;
-      const aids = s.aidsAsBuilt ? scene.carAids : s.aids;
-      scene.aids = aids;
-      sim.input.tc = aids.tc;
-      sim.input.abs = aids.abs;
-      sim.input.grade = scene.grade;
-      // what the tyres can put down here, and take on the brakes (grip, weight on the wheels, slope)
-      sim.input.traction = scene.traction;
-      sim.input.brakeGrip = scene.brakeGrip;
-      // with a clutch pedal and you on the gears, it can stall
-      sim.canStall = s.gears === "manual" && !s.autopilot;
-      // soft ground drags at the wheels (water much more, and deep water stops you dead), and the
-      // tyres take speed off through bends and slides
-      const soft = under.blocked ? 1.2 : under.depth > 0 ? 0.35 : under.offRoad ? 0.07 : 0;
-      const mass = sim.model?.massKg ?? vehicle.dynamics.massKg;
-      sim.input.resist = soft * 9.81 * mass * Math.min(1, sim.state.speedKmh / 15 + (under.blocked ? 1 : 0)) + scene.scrub;
-      // stability control cuts the power while it's catching the car
-      if (scene.escActive) sim.input.throttle *= 0.4;
-      sim.advance(dt);
-      if (sim.state.speedKmh > 1) tripS += dt;
-      odoRef.current += (sim.state.speedKmh / 3.6) * dt * 0.001;
-      audio.update(sim.state);
-      if (s.cycle) hourRef.current = (hourRef.current + dt * HOURS_PER_S) % 24;
-      {
-        const u = scene.surface;
-        const surface = u.depth > 0.05 ? "water" : u.offRoad ? "loose" : "road";
-        ambience.update(sim.state.speedKmh, scene.weather.rain, { slide: Math.max(u.slide, Math.max(0, (sim.state.wheelspin ?? 0) - 0.2), sim.state.locked ? 0.8 : 0), surface }, scene.weather.wet, scene.weather.snow ?? 0);
-      }
-      const keys = steerKeys.current;
-      const targetSteer = clampUnit((STEER_RIGHT.some((k) => keys.has(k)) ? 1 : 0) - (STEER_LEFT.some((k) => keys.has(k)) ? 1 : 0) + touchSteer.current + tiltSteerRef.current);
-      filteredSteer = filterSteering(filteredSteer, targetSteer, sim.state.speedKmh / 3.6, dt);
-      const steer = filteredSteer;
-      scene.frame(dt, {
+      const runningNow = sim.state.ignition === "running";
+      scene.frame(scene.paused ? frameDt : dt, {
         speedKmh: sim.state.speedKmh, reverse: sim.state.gear === -1,
         throttle: sim.input.throttle, brake: sim.input.brake, wheelspin: sim.state.wheelspin ?? 0,
-        locked: Boolean(sim.state.locked), handbrake: sim.input.handbrake, steer, ignition: running,
+        locked: Boolean(sim.state.locked), handbrake: sim.input.handbrake, steer: filteredSteer, ignition: runningNow,
       }, { hour: hourRef.current, weather: s.weather, camera: s.camera, season: s.season, seasonCycle: s.seasonCycle });
       // heading back down the road, or up to where it's closed: tell them to turn round
       const warnEl = warnRef.current;
@@ -585,7 +603,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         }
         // the dash lights: each one flickers on while its aid is working
         const lights = gripEl.lastElementChild as HTMLElement;
-        const on = [sim.state.abs, aids.tc && (sim.state.wheelspin ?? 0) > 0.04, scene.escActive];
+        const on = [sim.state.abs, (s.aidsAsBuilt ? scene.carAids : s.aids).tc && (sim.state.wheelspin ?? 0) > 0.04, scene.escActive];
         on.forEach((lit, i) => (lights.children[i] as HTMLElement).classList.toggle("lit", Boolean(lit)));
       }
       // the slow-moving numbers on screen: a few times a second is plenty
@@ -684,7 +702,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   const { ignition } = useEngineState(sim.store);
   const accent = vehicle.ui.accent;
   const iconBtn =
-    "grid h-9 w-9 shrink-0 place-items-center rounded-full border border-white/10 bg-white/5 text-zinc-300 transition hover:border-white/25 hover:text-white active:scale-90";
+    "grid shrink-0 place-items-center";
   const quickBtn = `${iconBtn} cruise-quick-button`;
   const startPress = () => {
     if (sim.state.ignition === "off") requestAutoFullscreen();
@@ -692,7 +710,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   };
 
   return (
-    <main ref={mainRef} className="drive cruise" onContextMenu={blockTouchMenu} data-idle={idle && !settingsOpen ? "1" : undefined} data-hidden={hidden ? "1" : undefined} style={{ "--accent": accent } as React.CSSProperties}>
+    <main ref={mainRef} className="drive cruise" onContextMenu={blockTouchMenu} data-idle={idle && !settingsOpen ? "1" : undefined} data-hidden={hidden ? "1" : undefined} data-paused={settingsOpen ? "1" : undefined} style={{ "--accent": accent } as React.CSSProperties}>
       <canvas ref={canvasRef} className="cruise-canvas" aria-label={`Driving the ${vehicle.name} down an endless road`} />
       <div className="cruise-vignette" aria-hidden />
 
@@ -733,7 +751,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         </div>
       </header>
 
-      <div className="cruise-quick-actions">
+      <div className="cruise-quick-actions" role="group" aria-label="Quick controls">
         <button type="button" className={quickBtn} onClick={cycleCamera} aria-label="Cycle camera" title="Cycle camera (C)">
           <svg viewBox="0 0 24 24" className="h-5 w-5" aria-hidden>
             <path d="M7 7l1.2-2h4.2l1 1.5H17a2 2 0 012 2V17a2 2 0 01-2 2H7a2 2 0 01-2-2V8.5A1.5 1.5 0 016.5 7H7z" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
@@ -760,13 +778,13 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
             )}
           </button>
         )}
-        <button type="button" className={`${iconBtn} cruise-menu-button`} onClick={() => setSettingsOpen(true)} aria-haspopup="dialog" aria-expanded={settingsOpen} aria-label="Menu" title="Menu (O)">
+        <button type="button" className={`${iconBtn} cruise-menu-button`} onClick={() => setSettingsOpen((open) => !open)} aria-haspopup="dialog" aria-expanded={settingsOpen} aria-label="Menu" title="Menu (O)">
           <svg viewBox="0 0 20 20" className="h-5 w-5" aria-hidden><path d="M3.5 6h13M3.5 10h13M3.5 14h13" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" /></svg>
         </button>
       </div>
 
       {settingsOpen && <SettingsPanel settings={settings} update={update} fps={fps} renderScale={renderScale} accent={accent} car={{ name: vehicle.name, aids: rig.carAids }} onClose={() => setSettingsOpen(false)}
-        hour={hourShown} weatherNow={weatherShown} road={seed} muted={muted} onMute={toggleMute}
+        instrumentsValue={`${(trip.m / 1000).toFixed(1)} km · ${duration(trip.s)}`} hour={hourShown} weatherNow={weatherShown} road={seed} muted={muted} onMute={toggleMute}
         onNewRoad={() => {
           setSettingsOpen(false);
           setLoading(true);

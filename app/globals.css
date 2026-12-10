@@ -150,7 +150,7 @@ body {
   .drive-more-items input[type="range"] { display: none !important; }
   .drive-more-items > .segmented { display: flex; margin: 0.3rem 0.45rem; }
   .drive-more-items > .segmented > button { flex: 1; min-height: 2.5rem; }
-  .drive-more-label, .drive-more-items .cruise-btn-label { display: inline; font-size: 0.875rem; font-weight: 500; }
+  .drive-more-label { display: inline; font-size: 0.875rem; font-weight: 500; }
   /* touch targets in the header: a thumb, not a cursor */
   .drive-header .picker-trigger { min-height: 2.75rem; }
   .drive-more-caption { display: block; padding: 0.5rem 0.8rem 0; font-size: 0.75rem; font-weight: 500; color: #a1a1aa; }
@@ -1055,18 +1055,6 @@ button.menu-option:hover { background: #17171d; }
 .cruise-odo-trip b { color: #e4e4e7; font-weight: 700; }
 /* a lens's gentle fall-off towards the corners, over the 3D view and under the HUD */
 .cruise-vignette { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse 80% 75% at 50% 48%, transparent 58%, rgba(0, 0, 0, 0.32) 100%); }
-/* the settings button: a labelled pill where there's room, the cog alone on a phone */
-.cruise-settings-btn { width: auto !important; gap: 0.4rem; padding: 0 0.75rem; display: inline-flex !important; align-items: center; }
-.cruise-btn-label { font-size: 0.75rem; font-weight: 600; }
-@media (max-width: 640px) { .cruise-btn-label { display: none; } .cruise-settings-btn { padding: 0 0.55rem; } }
-/* settings: tabs along the top, a close button, and the frame counter in the corner */
-
-.cruise-tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid #27272a; margin: 0.1rem 0 0.35rem; }
-.cruise-tabs > button { flex: 1; padding: 0.4rem 0.2rem; font-size: 0.72rem; font-weight: 600; color: #a1a1aa; border-bottom: 2px solid transparent; margin-bottom: -1px; transition: color 0.15s, border-color 0.15s; }
-.cruise-tabs > button:hover { color: #fff; }
-.cruise-tabs > button[aria-selected="true"] { color: #fff; border-color: var(--accent); }
-.cruise-close { width: 1.6rem; height: 1.6rem; border-radius: 999px; font-size: 1.1rem; line-height: 1; color: #a1a1aa; }
-.cruise-close:hover { color: #fff; background: #27272a; }
 .cruise-fps { position: absolute; top: 4.4rem; left: 1rem; z-index: 5; font-family: var(--font-mono); font-size: 0.7rem; color: #a3e635; text-shadow: 0 1px 4px #000; pointer-events: none; }
 .cruise-chips { display: flex; flex-wrap: wrap; gap: 0.3rem; }
 .cruise-chips .chip { padding: 0.2rem 0.55rem; font-size: 0.68rem; }
@@ -1216,7 +1204,7 @@ button.menu-option:hover { background: #17171d; }
 }
 .cruise .drive-more-items > button { display: flex !important; align-items: center; justify-content: flex-start; gap: 0.8rem; width: 100% !important; height: auto !important; min-height: 2.75rem; padding: 0 0.8rem !important; border: 0 !important; border-radius: 0.7rem; background: transparent !important; color: #e4e4e7; text-align: left; }
 .cruise .drive-more-items > button:hover { background: rgba(255, 255, 255, 0.07) !important; }
-.cruise .drive-more-label, .cruise .drive-more-items .cruise-btn-label { display: inline; font-size: 0.875rem; font-weight: 500; }
+.cruise .drive-more-label { display: inline; font-size: 0.875rem; font-weight: 500; }
 @media (pointer: coarse) {
   .cruise-instruments { left: 50%; right: auto; bottom: var(--foot); transform: translateX(-50%); width: 10rem; padding: 0.6rem 0.85rem; }
   .cruise-instruments .phone-dash-gear { font-size: 1.7rem; }
@@ -1249,42 +1237,43 @@ button.menu-option:hover { background: #17171d; }
 .cruise-menu {
   --menu-accent: var(--accent, #78d6c4);
   position: fixed;
-  inset: 0 0 0 auto;
-  width: min(480px, 100%);
+  inset: 0;
+  width: 100%;
   height: 100dvh;
-  max-width: 100%;
-  max-height: 100dvh;
+  max-width: none;
+  max-height: none;
   margin: 0;
   padding: 0;
   border: 0;
-  background: transparent;
+  background: linear-gradient(90deg, rgb(9 12 18 / 65%), rgb(9 12 18 / 20%) 48%, transparent 78%);
   color: #edf3f1;
   overflow: hidden;
 }
-.cruise-menu::backdrop { background: rgb(3 8 10 / 55%); }
+.cruise-menu::backdrop { background: transparent; }
 .menu-sheet {
   display: flex;
   flex-direction: column;
+  width: min(460px, 44vw);
   height: 100%;
-  background: rgb(15 23 27 / 96%);
-  border-left: 1px solid rgb(255 255 255 / 12%);
-  box-shadow: -20px 0 80px rgb(0 0 0 / 35%);
-  backdrop-filter: blur(18px);
+  padding: max(24px, env(safe-area-inset-top)) 0 max(24px, env(safe-area-inset-bottom)) max(28px, env(safe-area-inset-left));
 }
-.menu-heading { display: flex; align-items: center; justify-content: space-between; padding: 22px 24px 16px; flex-shrink: 0; }
-.menu-heading small { font-size: 10px; letter-spacing: .2em; color: var(--menu-accent); }
-.menu-heading h2 { margin: 3px 0 0; font-size: 24px; font-weight: 600; letter-spacing: -.04em; }
-.cruise-menu .cruise-close { width: 44px; height: 44px; font-size: 26px; }
-.menu-scroll { overflow-y: auto; overscroll-behavior: contain; padding: 0 24px max(20px, env(safe-area-inset-bottom)); scrollbar-width: thin; min-height: 0; }
-.menu-resume { display: flex; justify-content: space-between; width: 100%; min-height: 50px; padding: 12px 16px; margin-bottom: 16px; border-radius: 12px; background: var(--menu-accent); color: #10241f; font-size: 14px; font-weight: 650; }
-.menu-section { border-top: 1px solid rgb(255 255 255 / 10%); }
-.menu-section > summary { display: flex; justify-content: space-between; align-items: center; gap: 14px; min-height: 62px; cursor: pointer; list-style: none; font-size: 14px; }
-.menu-section > summary::after { content: "+"; color: #a0b5b0; font-size: 20px; }
+.menu-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 20px; flex-shrink: 0; }
+.menu-heading small { font-family: var(--font-mono); font-size: 10px; letter-spacing: .2em; color: var(--menu-accent); }
+.menu-heading h2 { margin: 6px 0 0; font-family: var(--font-display); font-size: 36px; font-weight: 600; line-height: 1; letter-spacing: -.02em; }
+.menu-scroll { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; min-height: 0; padding: 3px; margin: -3px; }
+.menu-resume { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: 50px; flex-shrink: 0; padding: 12px 18px; margin-bottom: 16px; border-radius: 1.25rem; background: var(--menu-accent); color: #10241f; font-family: var(--font-mono); font-size: 14px; font-weight: 650; }
+.menu-resume:hover { filter: brightness(1.1); }
+.menu-tiles { display: grid; gap: 8px; }
+.menu-section { min-width: 0; border: 1px solid rgb(255 255 255 / 10%); border-radius: 1.25rem; background: linear-gradient(135deg, rgb(9 12 18 / 85%), rgb(9 12 18 / 50%)); backdrop-filter: blur(16px); }
+.menu-section > summary { position: relative; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 5px; min-height: 76px; padding: 14px 44px 14px 18px; cursor: pointer; list-style: none; }
+.menu-section > summary::after { position: absolute; right: 18px; top: 50%; transform: translateY(-50%); content: "+"; color: #a0b5b0; font-family: var(--font-mono); font-size: 20px; }
 .menu-section[open] > summary::after { content: "−"; }
-.menu-section > summary > span:first-child { flex: 1; font-weight: 550; }
-.menu-section > summary > span:nth-child(2) { max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #a0b5b0; font-size: 12px; text-transform: capitalize; }
+.menu-section[open] { border-color: color-mix(in srgb, var(--menu-accent) 45%, transparent); }
+.menu-section > summary:hover { color: var(--menu-accent); }
+.menu-section > summary > span:first-child { font-size: 16px; font-weight: 550; }
+.menu-section > summary > span:nth-child(2) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #a0b5b0; font-family: var(--font-mono); font-size: 11px; text-transform: capitalize; }
 .cruise-menu summary::-webkit-details-marker { display: none; }
-.menu-content { padding: 0 0 18px; }
+.menu-content { padding: 0 18px 18px; }
 .cruise-menu .cruise-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 14px 0 8px; }
 .cruise-menu .cruise-label { color: #dce6e3; text-transform: none; letter-spacing: 0; font-size: 13px; }
 .cruise-menu .cruise-hint { color: #91a7a1; font-size: 11px; text-align: right; }
@@ -1300,7 +1289,6 @@ button.menu-option:hover { background: #17171d; }
 .menu-more > summary { display: flex; align-items: center; min-height: 44px; color: #98aea7; font-size: 12px; cursor: pointer; list-style: none; }
 .menu-more > summary::after { content: "+"; margin-left: auto; }
 .menu-more[open] > summary::after { content: "−"; }
-.menu-quality { padding: 6px 0; }
 .menu-actions, .menu-footer { display: flex; align-items: center; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
 .menu-footer { border-top: 1px solid rgb(255 255 255 / 10%); padding-top: 16px; }
 .menu-footer > span { font-size: 11px; color: #91a7a1; }
@@ -1311,14 +1299,38 @@ button.menu-option:hover { background: #17171d; }
 .cruise-menu .track-gauge canvas { width: 100%; height: 100%; }
 .cruise-menu .cruise-control-help { margin-top: 8px; }
 .cruise-menu :focus-visible { outline: 2px solid var(--menu-accent); outline-offset: 3px; }
-.cruise-quick-actions { position: absolute; top: max(10px, env(safe-area-inset-top)); right: max(14px, env(safe-area-inset-right)); z-index: 41; display: flex; align-items: flex-start; gap: 8px; pointer-events: none; }
-.cruise-quick-actions > * { pointer-events: auto; }
-.cruise-quick-button, .cruise-menu-button { position: relative; background: rgb(12 19 23 / 78%); border-color: rgb(255 255 255 / 15%); color: #eef4f2; width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
-.cruise-quick-note { position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); padding: 3px 7px; border-radius: 999px; background: rgb(12 19 23 / 88%); border: 1px solid rgb(255 255 255 / 12%); color: #eef4f2; font-size: 10px; line-height: 1; white-space: nowrap; pointer-events: none; }
-@media (max-width: 600px) {
-  .menu-heading { padding: max(16px, env(safe-area-inset-top)) 20px 14px; }
-  .menu-scroll { padding-left: 20px; padding-right: 20px; }
-  .menu-section > summary { min-height: 60px; }
+.cruise-quick-actions { position: absolute; top: max(10px, env(safe-area-inset-top)); right: max(14px, env(safe-area-inset-right)); z-index: 41; display: flex; align-items: stretch; gap: 0; border: 1px solid rgb(255 255 255 / 10%); border-radius: 1.25rem; background: linear-gradient(135deg, rgb(9 12 18 / 85%), rgb(9 12 18 / 50%)); backdrop-filter: blur(16px); font-family: var(--font-mono); }
+.cruise-quick-button, .cruise-menu-button { display: grid; place-items: center; position: relative; background: transparent; border: 0; color: #eef4f2; width: 44px; height: 44px; min-width: 44px; min-height: 44px; border-radius: 0; }
+.cruise-quick-actions > :first-child { border-radius: 1.25rem 0 0 1.25rem; }
+.cruise-quick-actions > :last-child { border-radius: 0 1.25rem 1.25rem 0; }
+.cruise-quick-actions > * + * { border-left: 1px solid rgb(255 255 255 / 10%); }
+.cruise-quick-actions button:hover, .menu-heading .cruise-menu-button:hover { background: rgb(255 255 255 / 10%); color: var(--accent); }
+.cruise-quick-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.menu-heading .cruise-menu-button { border-radius: 1.25rem; border: 1px solid rgb(255 255 255 / 10%); background: rgb(9 12 18 / 50%); }
+.cruise-quick-note { position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); padding: 5px 8px; border-radius: 8px; background: rgb(9 12 18 / 88%); border: 1px solid rgb(255 255 255 / 10%); color: #eef4f2; font-size: 10px; line-height: 1; white-space: nowrap; pointer-events: none; }
+.cruise[data-paused="1"] > :not(.cruise-canvas):not(.cruise-menu):not(.cruise-vignette) { visibility: hidden; pointer-events: none; }
+@media (max-width: 700px), (pointer: coarse), (max-height: 600px) {
+  .cruise-menu { background: linear-gradient(90deg, rgb(9 12 18 / 60%), rgb(9 12 18 / 15%)); }
+  .menu-sheet { width: 100%; padding: max(12px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+  .menu-heading { margin-bottom: 12px; }
+  .menu-heading h2 { font-size: 28px; }
+  .menu-resume { min-height: 44px; margin-bottom: 12px; }
+  .menu-scroll { flex: 1; overflow: hidden; display: flex; flex-direction: column; }
+  .menu-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; min-height: 0; overflow: auto; scrollbar-width: thin; }
+  .menu-section > summary { min-height: 70px; padding: 12px 32px 12px 14px; }
+  .menu-section > summary::after { right: 12px; }
+  .menu-section[open] { grid-column: 1 / -1; }
+  .menu-tiles:has(> .menu-section[open]) > .menu-section:not([open]) { display: none; }
+  .menu-section[open] > summary { min-height: 48px; flex-direction: row; justify-content: flex-start; align-items: baseline; gap: 12px; }
+  .menu-sheet:has(.menu-section[open]) .menu-footer { display: none; }
+  .menu-content { max-height: max(120px, calc(100dvh - 190px)); overflow-y: auto; overscroll-behavior: contain; }
+  .menu-footer { margin-top: 10px; padding-top: 10px; }
+}
+@media (max-width: 520px) {
+  .menu-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cruise-menu *, .cruise-quick-actions * { transition: none; scroll-behavior: auto; }
 }
 .menu-car-picker input { width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid rgb(255 255 255 / 15%); border-radius: 9px; background: rgb(0 0 0 / 20%); font-size: 14px; }
 .menu-car-picker ul { margin-top: 8px; list-style: none; }
@@ -1333,6 +1345,9 @@ button.menu-option:hover { background: #17171d; }
 @media (max-width: 520px) {
   /* a narrow phone stacks them down the right edge so the car's name keeps the top bar */
   .cruise-quick-actions { flex-direction: column; }
+  .cruise-quick-actions > * + * { border-left: 0; border-top: 1px solid rgb(255 255 255 / 10%); }
+  .cruise-quick-actions > :first-child { border-radius: 1.25rem 1.25rem 0 0; }
+  .cruise-quick-actions > :last-child { border-radius: 0 0 1.25rem 1.25rem; }
   .cruise-quick-note { top: 50%; left: auto; right: calc(100% + 6px); transform: translateY(-50%); }
   .cruise-quick-note { pointer-events: none; }
   .cruise > .drive-header { padding-right: max(64px, calc(env(safe-area-inset-right) + 54px)); }

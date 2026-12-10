@@ -36,7 +36,7 @@ describe("cruise menu", () => {
 
   it("offers fixed seasons and a slow year alongside weather", () => {
     const html = menu({ season: "winter", seasonCycle: true });
-    expect(html).toContain("Time, weather &amp; season");
+    expect(html).toContain("Time &amp; weather");
     expect(html).toContain("Let seasons pass");
     for (const season of ["Spring", "Summer", "Autumn", "Winter"]) expect(html).toContain(season);
     expect(html).toContain('aria-pressed="true">Winter');
@@ -46,6 +46,13 @@ describe("cruise menu", () => {
     const html = menu();
     expect(html).toContain('<dialog');
     expect(html).toContain('aria-labelledby="cruise-menu-title"');
+    expect(html).toContain('aria-modal="true"');
+    expect(html.match(/name="cruise-tile"/g)).toHaveLength(6);
+    for (const tile of ["Car", "Time &amp; weather", "Camera", "Sound", "Graphics", "Instruments"]) {
+      expect(html).toContain(`<summary><span>${tile}</span>`);
+    }
+    expect(html).toContain("CRUISE / PAUSED");
+    expect(html).toContain('title="Resume drive (Esc / O)"');
     for (const group of ["Gearbox", "Steering", "Driver aids", "Time of day", "Weather", "Season", "Camera", "Quality preset", "Resolution", "Frame rate", "Render distance", "Trees and grass", "Shadows"]) {
       expect(html).toContain(`role="group" aria-label="${group}"`);
     }

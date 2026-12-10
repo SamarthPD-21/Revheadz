@@ -183,6 +183,13 @@ export class CruiseScene {
   private roll = 0;
   private distance = 0;
   private time = 0;
+  private lookTime = 0;
+  private previewHour = false;
+  private pauseActive = false;
+  private resumeFrame = false;
+  private pauseMotion = false;
+  private pauseAngle = 0;
+  private pauseCamera: { position: THREE.Vector3; quaternion: THREE.Quaternion; up: THREE.Vector3; fov: number } | null = null;
   weather = weatherAt("changing", 1, 0);
   /** Dragging the mouse turns the chase camera round the car; it drifts back when let go. */
   private orbit = { yaw: 0, pitch: 0, at: -10 };
@@ -487,6 +494,7 @@ export class CruiseScene {
 
   /** Turns the chase camera round the car (a mouse or finger drag, in pixels). */
   nudgeOrbit(dx: number, dy: number): void {
+    if (this.pauseActive) return;
     // (kept within a turn either way, so letting go swings it back the short way round)
     this.orbit.yaw = wrapAngle(this.orbit.yaw + dx * 0.006);
     this.orbit.pitch = THREE.MathUtils.clamp(this.orbit.pitch + dy * 0.004, -0.25, 0.9);
@@ -537,9 +545,68 @@ export class CruiseScene {
     return out;
   }
 
+  get paused(): boolean {
+    return this.pauseActive;
+  }
+
+  setPaused(paused: boolean, reducedMotion = false): void {
+    this.pauseMotion = !reducedMotion;
+    if (paused === this.pauseActive) return;
+    this.pauseActive = paused;
+    if (paused) {
+      this.previewHour = false;
+      this.pauseCamera = { position: this.camera.position.clone(), quaternion: this.camera.quaternion.clone(), up: this.camera.up.clone(), fov: this.camera.fov };
+      this.pauseAngle = this.yaw + 2.3;
+    } else {
+      const saved = this.pauseCamera;
+      if (saved) {
+        this.camera.position.copy(saved.position);
+        this.camera.quaternion.copy(saved.quaternion);
+        this.camera.up.copy(saved.up);
+        this.camera.fov = saved.fov;
+        this.camera.updateProjectionMatrix();
+      }
+      this.pauseCamera = null;
+      this.resumeFrame = true;
+    }
+  }
+
+  simulationDelta(dt: number): number {
+    if (this.pauseActive) return 0;
+    const limit = this.resumeFrame ? 1 / 60 : 0.1;
+    this.resumeFrame = false;
+    return Math.min(Math.max(dt, 0), limit);
+  }
+
+  private framePaused(dt: number, drive: Drive, look: Look): void {
+    if (look.hour !== this.requestedHour) this.previewHour = true;
+    if (this.previewHour) this.lookTime += Math.min(Math.max(dt, 0), 0.1);
+    this.applyLook(look, false);
+    if (this.pauseMotion) this.pauseAngle += Math.min(Math.max(dt, 0), 0.1) * 0.075;
+    const car = this.carRoot.position;
+    const radius = Math.max(7, this.car.length * 1.9);
+    this.camera.position.set(car.x + Math.cos(this.pauseAngle) * radius, car.y + radius * 0.38, car.z + Math.sin(this.pauseAngle) * radius);
+    this.camera.up.set(0, 1, 0);
+    this.camera.lookAt(car.x, car.y + 0.65, car.z);
+    this.camera.fov = this.fovBase;
+    this.camera.updateProjectionMatrix();
+    this.updateLights(drive);
+    this.updateRain(this.weather.snow || this.weather.rain, Math.abs(drive.speedKmh) / 3.6, this.yaw);
+    this.world.update(this.camera.position.x, this.camera.position.z, this.s);
+    this.atmo.follow(this.camera.position, car, this.time);
+    this.renderer.shadowMap.needsUpdate = true;
+    if (this.bloomOn) this.composer.render(0);
+    else this.renderer.render(this.scene, this.camera);
+  }
+
   frame(dt: number, drive: Drive, look: Look): void {
-    dt = Math.min(Math.max(dt, 0), 0.1);
+    if (this.pauseActive) {
+      this.framePaused(dt, drive, look);
+      return;
+    }
+    dt = this.simulationDelta(dt);
     this.time += dt;
+    this.lookTime += dt;
     const signedV = drive.speedKmh / 3.6;
     const v = Math.abs(signedV);
     this.distance += Math.abs(v) * dt;
@@ -1069,7 +1136,7 @@ export class CruiseScene {
     if (seasonChanged) this.snowCover = 0;
     this.season = season;
     if (seasonChanged || force) this.world.setSeason(season);
-    const now = performance.now() / 1000;
+    const now = this.lookTime;
     if (force || !Number.isFinite(this.requestedHour)) {
       this.shownHour = this.requestedHour = this.hourFrom = look.hour;
       this.hourAt = now - 2;
