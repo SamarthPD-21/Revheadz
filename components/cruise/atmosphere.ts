@@ -1,3 +1,4 @@
+import { moonPhase } from "../../lib/cruise/headlights";
 import * as THREE from "three";
 import { SEASONS, type Season } from "../../lib/cruise/seasons";
 import { Lensflare, LensflareElement } from "three/examples/jsm/objects/Lensflare.js";
@@ -59,7 +60,7 @@ export class Atmosphere {
   private readonly sky = new Sky();
   private readonly night: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
   private readonly stars: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
-  private readonly moonDisc: THREE.Mesh<THREE.CircleGeometry, THREE.MeshBasicMaterial>;
+  private readonly moonDisc: THREE.Mesh<THREE.CircleGeometry, THREE.ShaderMaterial>;
   private readonly clouds: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
   /** A band of haze along the horizon, the fog's colour, so distant land melts into the sky. */
   private readonly haze: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
@@ -83,7 +84,7 @@ export class Atmosphere {
   private readonly shadowFocus = new THREE.Vector3();
   private readonly cloudNoise: THREE.DataTexture;
 
-  constructor(private readonly renderer: THREE.WebGLRenderer) {
+  constructor(private readonly renderer: THREE.WebGLRenderer, seed = 42) {
     const noise = new Uint8Array(256 * 256);
     for (let y = 0; y < 256; y++) {
       for (let x = 0; x < 256; x++) {
@@ -151,7 +152,7 @@ export class Atmosphere {
     this.haze.renderOrder = 0;
     this.group.add(this.haze);
 
-    const rand = mulberry32(42);
+    const rand = mulberry32(seed);
     const n = 2600;
     const pos = new Float32Array(n * 3);
     const col = new Float32Array(n * 3);
@@ -171,7 +172,20 @@ export class Atmosphere {
     this.stars = new THREE.Points(sg, new THREE.PointsMaterial({ size: 1.6, sizeAttenuation: false, vertexColors: true, transparent: true, opacity: 0, depthWrite: false, fog: false }));
     this.group.add(this.stars);
 
-    this.moonDisc = new THREE.Mesh(new THREE.CircleGeometry(60, 32), new THREE.MeshBasicMaterial({ color: 0xe8ecff, transparent: true, opacity: 0, fog: false, depthWrite: false }));
+    this.moonDisc = new THREE.Mesh(new THREE.CircleGeometry(60, 32), new THREE.ShaderMaterial({
+      uniforms: { opacity: { value: 0 }, phase: { value: moonPhase(seed) } },
+      vertexShader: "varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }",
+      fragmentShader: `uniform float opacity, phase; varying vec2 vUv;
+        void main(){ vec2 p=vUv*2.0-1.0; float r=dot(p,p); if(r>1.0) discard;
+        vec3 n=vec3(p,sqrt(max(0.0,1.0-r)));
+        float lit=smoothstep(-0.025,0.025,dot(n,vec3(sin(phase),0.0,cos(phase))));
+        float terrain=0.9+0.1*sin(p.x*43.0)*sin(p.y*37.0);
+        gl_FragColor=vec4(vec3(0.80,0.86,1.0)*(0.025+lit*terrain),opacity);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        }`,
+      transparent: true, depthWrite: false,
+    }));
     this.group.add(this.moonDisc);
 
     // clouds: one wide layer high overhead, its shapes drawn per pixel from noise in world space
@@ -312,7 +326,7 @@ export class Atmosphere {
     this.flareElements.forEach(({ element, size }) => { element.size = size * flareScale; });
     this.moon.position.copy(this.sunDir).multiplyScalar(-60).setY(Math.abs(this.sunDir.y) * 60 + 20);
     // (a moonlit night: enough cool light to read the hills and the road edge by)
-    this.moon.intensity = 0.5 * night;
+    this.moon.intensity = (0.06 + 0.3 * (0.5 + 0.5 * Math.cos(this.moonDisc.material.uniforms.phase.value))) * night * (1 - cloudy * 0.8);
 
     this.hemi.color.copy(SKY_NIGHT).lerp(SKY_DAY, day).lerp(SKY_GOLD, golden * 0.4);
     this.hemi.groundColor.setRGB(0.22 * day + 0.03, 0.18 * day + 0.03, 0.12 * day + 0.04, THREE.SRGBColorSpace);
@@ -358,7 +372,7 @@ export class Atmosphere {
     this.night.material.uniforms.opacity.value = night * 0.97;
     (this.night.material.uniforms.horizon.value as THREE.Color).copy(fog).lerp(HORIZON, 0.5);
     this.stars.material.opacity = night * (1 - cloudy);
-    this.moonDisc.material.opacity = night * (1 - cloudy * 0.8);
+    this.moonDisc.material.uniforms.opacity.value = night * (1 - cloudy * 0.8);
     this.moonDisc.position.copy(this.moon.position).normalize().multiplyScalar(3900);
     this.moonDisc.lookAt(0, 0, 0);
 
