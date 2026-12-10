@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CameraSpring, cameraClearFraction, cameraFloor, cameraShake, cameraSpeedFov, dampCritical, filmDuration, filmShot, orbitRecentering } from "../lib/cruise/camera";
+import { clampFollowPitch, CameraSpring, cameraClearFraction, cameraFloor, cameraShake, cameraSpeedFov, dampCritical, dampTracking, filmDuration, filmShot, orbitRecentering } from "../lib/cruise/camera";
 import { cameraModeOf } from "../components/cruise/cameraMode";
 import { DEFAULTS, graphicsOf } from "../components/cruise/settings";
 import { createPadState, readPad } from "../lib/cruise/gamepad";
@@ -56,12 +56,12 @@ describe("cruise cameras", () => {
     expect(cameraClearFraction(origin, end, () => 3)).toBe(0);
   });
 
-  it("widens gently with speed, capped at ten degrees", () => {
+  it("widens gently with speed, capped at eight degrees", () => {
     expect(cameraSpeedFov(0)).toBe(0);
-    expect(cameraSpeedFov(40)).toBe(5);
-    expect(cameraSpeedFov(250 / 3.6)).toBeLessThan(10);
-    expect(cameraSpeedFov(200)).toBe(10);
-    expect(cameraSpeedFov(-200)).toBe(10);
+    expect(cameraSpeedFov(40)).toBe(4);
+    expect(cameraSpeedFov(250 / 3.6)).toBeLessThan(8);
+    expect(cameraSpeedFov(200)).toBe(8);
+    expect(cameraSpeedFov(-200)).toBe(8);
   });
 
   it("keeps road shake off through 180 km/h and respects its switch", () => {
@@ -82,6 +82,7 @@ describe("cruise cameras", () => {
     expect(filmDuration(1)).toBe(8);
     expect(filmShot(0, false, 0)).toBe("trackside");
     expect(filmShot(0, false, 1)).toBe("low");
+    expect(filmShot(0, false, 0.6)).toBe("orbit");
     expect(filmShot(0.01, false, 0)).toBe("helicopter");
     expect(filmShot(0, true, 0)).toBe("helicopter");
   });
@@ -89,7 +90,7 @@ describe("cruise cameras", () => {
   it("preserves saved values, maps old labels and defaults unknown values", () => {
     for (const value of ["chase", "far", "hood", "drone", "cinematic"] as const) expect(cameraModeOf(value)).toBe(value);
     expect(cameraModeOf("Bonnet")).toBe("hood");
-    expect(cameraModeOf("Film")).toBe("cinematic");
+    expect(cameraModeOf(" Film ")).toBe("cinematic");
     expect(cameraModeOf("cockpit")).toBe("hood");
     for (const value of [null, undefined, 123, "removed"]) expect(cameraModeOf(value)).toBe("chase");
     expect(DEFAULTS.shake).toBe(true);
@@ -105,5 +106,32 @@ describe("cruise cameras", () => {
     readPad(null, state);
     expect(state.lookX).toBe(0);
     expect(state.lookY).toBe(0);
+  });
+});
+
+
+describe("follow camera pitch", () => {
+  it("limits downward pitch without moving the arm sideways", () => {
+    const target = { x: 0, y: 2, z: 0 };
+    const position = { x: -10, y: 30, z: 0 };
+    clampFollowPitch(position, target);
+    expect(position.x).toBe(-10);
+    expect(Math.atan2(position.y - target.y, 10) * 180 / Math.PI).toBeCloseTo(25);
+  });
+});
+
+describe("moving camera springs", () => {
+  it("integrates a moving target identically under jittered and fixed frame times", () => {
+    for (const jitter of [false, true]) {
+      const state = { value: 0, velocity: 0, previousTarget: 0 };
+      let time = 0, frame = 0;
+      while (time < 1) {
+        const dt = Math.min(1 - time, jitter ? 0.008 + (frame++ % 17) * 0.001 : 1 / 60);
+        time += dt;
+        dampTracking(state, time, 7, dt);
+      }
+      expect(state.value).toBeCloseTo(1 - 2 / 7 + (2 / 7 + 1) * Math.exp(-7), 10);
+      expect(state.velocity).toBeCloseTo(1 - 8 * Math.exp(-7), 10);
+    }
   });
 });

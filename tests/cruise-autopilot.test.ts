@@ -1,3 +1,4 @@
+import { CruiseScene } from "../components/cruise/scene";
 import { describe, expect, it } from "vitest";
 import { SpeedHold, autoShift, safeSpeedKmh } from "../lib/cruise/autopilot";
 import { loadConfig, run, startedSim } from "./helpers";
@@ -53,4 +54,26 @@ describe("cruise autopilot", () => {
     expect(new SpeedHold().update(102, 100, 1 / 60).brake).toBe(0);
     expect(new SpeedHold().update(40, 100, 1 / 60).throttle).toBe(1);
   });
+});
+
+it("preserves a console steering override through starting and held driving input", () => {
+  const scene = Object.create(CruiseScene.prototype) as CruiseScene;
+  const state = scene as unknown as { autoSteer: boolean; s: number; probe: { at(): { d: number } } };
+  Object.assign(state, { autoSteer: false, s: 1500, probe: { at: () => ({ d: 1.8 }) } });
+  scene.syncAutoSteer(false, false);
+  scene.setAutoSteer(true);
+  scene.syncAutoSteer(false, true);
+  for (let frame = 0; frame < 180; frame++) {
+    scene.syncAutoSteer(false, true);
+    expect(state.autoSteer).toBe(true);
+  }
+  scene.syncAutoSteer(true, true);
+  expect(state.autoSteer).toBe(true);
+  scene.syncAutoSteer(false, true);
+  expect(state.autoSteer).toBe(false);
+  scene.syncAutoSteer(true, true);
+  for (let frame = 0; frame < 180; frame++) scene.syncAutoSteer(true, true);
+  expect(state.autoSteer).toBe(true);
+  scene.syncAutoSteer(true, false);
+  expect(state.autoSteer).toBe(false);
 });

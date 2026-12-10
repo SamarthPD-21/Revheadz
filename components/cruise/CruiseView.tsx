@@ -644,7 +644,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         }
         if (s.autopilot || s.gears === "auto") lastShift = autoShift(sim, vehicle, sim.input.throttle, driveTime, lastShift);
         // the autopilot steers along its lane; otherwise the wheel is all yours
-        scene.setAutoSteer(s.autopilot && running);
+        scene.syncAutoSteer(s.autopilot, running);
         const under = scene.surface;
         const aids = s.aidsAsBuilt ? scene.carAids : s.aids;
         scene.aids = aids;

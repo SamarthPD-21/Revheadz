@@ -72,7 +72,7 @@ export const DEFAULTS: Settings = {
   shadows: "on",
   bloom: true,
   clouds: true,
-  fov: 58,
+  fov: 60,
   shake: true,
   showFps: false,
   engineVolume: 0.8,

@@ -28,7 +28,7 @@ import { ExhaustFlames, SkidMarks } from "./effects";
 import { KEEP_BEHIND, Progress, WrongWay } from "../../lib/cruise/progress";
 
 import { type CameraMode } from "./cameraMode";
-import { CameraSpring, cameraClearFraction, cameraFloor, cameraShake, cameraSpeedFov, dampCritical, filmDuration, filmShot, orbitRecentering, type FilmShot } from "../../lib/cruise/camera";
+import { FollowRig, CameraSpring, cameraClearFraction, cameraFloor, cameraShake, cameraSpeedFov, dampCritical, filmDuration, filmShot, orbitRecentering, type FilmShot, clampFollowPitch } from "../../lib/cruise/camera";
 export { CAMERA_MODES, type CameraMode } from "./cameraMode";
 export type { Weather };
 
@@ -136,6 +136,8 @@ export class CruiseScene {
   s: number;
   /** The autopilot is steering (along its lane); otherwise the driver steers, wherever they like. */
   private autoSteer = false;
+  private autopilotSetting?: boolean;
+  private autopilotRunning?: boolean;
   /** Up-and-down: the car's vertical speed (m/s) and whether its wheels have left the ground. */
   private carVy = 0;
   private airborne = false;
@@ -154,7 +156,8 @@ export class CruiseScene {
   /** The car's offset across the road last step (to tell which way it crossed a rail line). */
   private lastD = NaN;
   private readonly railFooting = { y: 0, road: false, s: 0, d: 0, dry: 0, depth: 0 };
-  private cameraRoof = 2.6;
+  private cameraRoof = 1.8;
+  private readonly bonnetEye = new THREE.Vector3(1, 1.4, 0);
   private readonly aheadBends: { curvature: number; at: number }[] = [];
   private readonly railPosition: [number, number] = [0, 0];
   private impact: { share: number; strength: number } | null = null;
@@ -211,14 +214,17 @@ export class CruiseScene {
   private orbit = { yaw: 0, pitch: 0, at: -10 };
   private cine: { pos: THREE.Vector3; until: number; shot: FilmShot } | null = null;
   private readonly cinePosition = new THREE.Vector3();
+  private readonly cineState = { pos: this.cinePosition, until: 0, side: 1, shot: "trackside" as FilmShot };
+  private readonly followRig = new FollowRig();
   private readonly followSpring = new CameraSpring();
-  private readonly lookSpring = new CameraSpring();
-  private readonly headingSpring = { value: 0, velocity: 0 };
+  private readonly bonnetRoll = { value: 0, velocity: 0 };
+  private readonly droneBank = { value: 0, velocity: 0 };
   private readonly gradeSpring = { value: 0, velocity: 0 };
   private readonly cameraRoad: RoadPoint = { x: 0, y: 0, z: 0, heading: 0, curvature: 0, grade: 0 };
   private readonly cameraAnchor = new THREE.Vector3();
-  private readonly cameraHeight = (x: number, z: number) => this.probe.cameraHeight(x, z, this.world.barriers);
+  private readonly cameraHeight = this.solidCameraHeight.bind(this);
   private cameraArm = 1;
+  private readonly armSpring = { value: 1, velocity: 0 };
   private shakeAllowed = true;
   private readonly rand = mulberry32(77);
   private lastHour = NaN;
@@ -232,7 +238,6 @@ export class CruiseScene {
   private hourFrom = 12.5;
   private hourAt = 0;
   private readonly camLook = new THREE.Vector3();
-  private readonly cameraForward = new THREE.Vector3();
   private readonly cameraTarget = new THREE.Vector3();
   private readonly cameraPosition = new THREE.Vector3();
   private readonly lastCarPos = new THREE.Vector3();
@@ -243,7 +248,7 @@ export class CruiseScene {
   /** Glow round lights at night and in the wet. */
   private bloomAllowed = true;
   /** Field of view of the chase camera at a standstill, degrees. */
-  private fovBase = 58;
+  private fovBase = 60;
   private dpr = 1;
   private size = { w: 1, h: 1 };
   private camMode: CameraMode = "chase";
@@ -461,7 +466,27 @@ export class CruiseScene {
     const inner = this.car.root;
     inner.position.x = -this.car.length / 2; // the car's middle sits on the road point
     this.carRoot.add(inner);
-    this.cameraRoof = Math.max(2.6, new THREE.Box3().setFromObject(inner).max.y - this.carRoot.position.y + 0.8);
+    this.carRoot.updateWorldMatrix(true, true);
+    const inverse = this.carRoot.matrixWorld.clone().invert();
+    const bounds = new THREE.Box3();
+    const part = new THREE.Box3();
+    const matrix = new THREE.Matrix4();
+    inner.traverse((node) => {
+      if (!(node instanceof THREE.Mesh)) return;
+      node.geometry.computeBoundingBox();
+      matrix.multiplyMatrices(inverse, node.matrixWorld);
+      part.copy(node.geometry.boundingBox!).applyMatrix4(matrix);
+      bounds.union(part);
+    });
+    this.cameraRoof = Math.max(0.7, bounds.max.y);
+    const nose = bounds.max.x - (bounds.max.x - bounds.min.x) * 0.28;
+    const ray = new THREE.Raycaster();
+    const origin = new THREE.Vector3(nose, bounds.max.y + 1, 0).applyMatrix4(this.carRoot.matrixWorld);
+    const down = new THREE.Vector3(0, -1, 0).transformDirection(this.carRoot.matrixWorld);
+    ray.set(origin, down);
+    const hit = ray.intersectObject(inner, true)[0];
+    const bonnet = hit ? hit.point.clone().applyMatrix4(inverse).y : bounds.max.y * 0.7;
+    this.bonnetEye.set(nose, bonnet + 0.36, 0);
     this.reflections.attach(inner);
     this.flames?.dispose();
     this.flames = new ExhaustFlames(this.car.exhausts);
@@ -527,7 +552,7 @@ export class CruiseScene {
 
   /** Turns the chase camera round the car (a mouse or finger drag, in pixels). */
   nudgeOrbit(dx: number, dy: number): void {
-    if (this.pauseActive || (this.camMode !== "chase" && this.camMode !== "far")) return;
+    if (this.pauseActive) return;
     // (kept within a turn either way, so letting go swings it back the short way round)
     this.orbit.yaw = wrapAngle(this.orbit.yaw + dx * 0.006);
     this.orbit.pitch = THREE.MathUtils.clamp(this.orbit.pitch + dy * 0.004, -0.25, 0.9);
@@ -549,6 +574,14 @@ export class CruiseScene {
    * The autopilot takes the wheel (on) or hands it back. Taking it, it carries on in the lane the
    * car is in; if the car is out in the fields it's put back on the road first.
    */
+  syncAutoSteer(setting: boolean, running: boolean): void {
+    const changed = setting !== this.autopilotSetting;
+    const ignitionChanged = running !== this.autopilotRunning;
+    this.autopilotSetting = setting;
+    this.autopilotRunning = running;
+    if (changed || (setting && ignitionChanged)) this.setAutoSteer(setting && running);
+  }
+
   setAutoSteer(on: boolean): void {
     if (on === this.autoSteer) return;
     this.autoSteer = on;
@@ -1242,154 +1275,238 @@ export class CruiseScene {
     this.bloomOn = this.bloomAllowed && this.bloom.strength > 0.02;
   }
 
+  private solidCameraHeight(x: number, z: number): number {
+    return this.probe.cameraHeight(x, z, this.world.barriers);
+  }
+
   private placeCamera(dt: number, mode: CameraMode, v: number, snap: boolean) {
-    if (mode !== this.camMode) {
-      this.camMode = mode;
-      this.cine = null;
-      snap = true;
-    }
     const cam = this.camera;
-    const car = this.carRoot;
-    car.updateMatrixWorld();
-    if (mode === "hood") this.lastCarPos.copy(car.position);
-    if (snap) this.lastCarPos.copy(car.position);
-    const fwd = this.cameraForward.set(1, 0, 0).transformDirection(car.matrixWorld);
-    fwd.y = 0;
-    fwd.normalize();
-    const carPos = car.position;
-    const tall = this.car.width < 1 ? 1.1 : 0.9;
+    const carPos = this.carRoot.position;
+    if (carPos.distanceToSquared(this.lastCarPos) > Math.pow(Math.max(40, Math.abs(v) * dt * 4), 2)) snap = true;
+    if (mode !== this.camMode) { this.camMode = mode; snap = true; }
+    if (snap) {
+      this.cine = null;
+      this.orbit.yaw = this.orbit.pitch = 0;
+      this.lastCarPos.copy(carPos);
+      this.followSpring.reset();
+    }
+    if (orbitRecentering(this.time, this.orbit.at)) {
+      this.orbit.yaw = damp(this.orbit.yaw, 0, 3, dt);
+      this.orbit.pitch = damp(this.orbit.pitch, 0, 3, dt);
+    }
+    this.cameraAnchor.copy(carPos);
+    this.cameraAnchor.y += Math.max(1.5, this.cameraRoof + 0.2);
+    const road = this.land.road.at(this.s + Math.max(8, Math.abs(v) * 0.3), this.cameraRoad);
+    const rig = this.followRig;
+    const input = rig.input;
+    input.x = carPos.x; input.y = carPos.y; input.z = carPos.z;
+    input.yaw = this.yaw;
+    input.slip = Math.atan2(this.motion.vy, Math.max(Math.abs(v), 3));
+    input.speed = v; input.length = this.car.length; input.roof = this.cameraRoof;
+    input.grade = this.offRoad ? Math.tan(this.tiltP || 0) : road.grade;
+    input.turn = this.motion.r;
+    input.aspect = cam.aspect; input.far = mode === "far";
+    input.orbitYaw = this.orbit.yaw; input.orbitPitch = this.orbit.pitch;
+    rig.step(dt, snap);
+    this.camYaw = rig.heading.value;
 
     if (mode === "hood") {
-      // high and forward enough that the bonnet is a strip at the bottom, not half the picture
-      const eye = this.car.root.localToWorld(this.cameraPosition.set(this.car.length * (this.car.width < 1 ? 0.45 : 0.66), this.car.width < 1 ? 1.45 : 1.3, 0));
-      eye.y = cameraFloor(Math.max(eye.y, carPos.y + this.cameraRoof - 0.35), this.cameraHeight(eye.x, eye.z), WATER_Y);
+      if (snap) {
+        this.gradeSpring.value = this.tiltP || 0; this.gradeSpring.velocity = 0;
+        this.bonnetRoll.value = this.tiltR || 0; this.bonnetRoll.velocity = 0;
+      } else {
+        dampCritical(this.gradeSpring, this.tiltP || 0, 5, dt);
+        dampCritical(this.bonnetRoll, this.tiltR || 0, 4, dt);
+      }
+      const pitch = this.gradeSpring.value;
+      const yaw = this.yaw;
+      const nose = this.bonnetEye.x;
+      const height = this.bonnetEye.y * Math.cos(this.tiltR);
+      const across = this.bonnetEye.y * Math.sin(this.tiltR);
+      const along = Math.cos(this.tiltP) * nose - Math.sin(this.tiltP) * height;
+      const eye = this.cameraPosition.set(carPos.x + Math.cos(yaw) * along - Math.sin(yaw) * across,
+        carPos.y + Math.cos(this.tiltP) * height + Math.sin(this.tiltP) * nose,
+        carPos.z + Math.sin(yaw) * along + Math.cos(yaw) * across);
+      eye.y = cameraFloor(eye.y, this.cameraHeight(eye.x, eye.z), WATER_Y, 0.65);
       cam.position.copy(eye);
-      cam.up.set(0, 1, 0);
-      const ahead = this.car.root.localToWorld(this.cameraTarget.set(this.car.length + 30, 0.95, 0));
-      this.camLook.copy(ahead);
+      const heading = yaw + rig.orbitYaw.value;
+      const elevation = THREE.MathUtils.clamp(pitch - rig.orbitPitch.value, -Math.PI / 6, 8 * Math.PI / 180);
+      this.camLook.set(eye.x + Math.cos(heading) * Math.cos(elevation) * 40,
+        eye.y + Math.sin(elevation) * 40, eye.z + Math.sin(heading) * Math.cos(elevation) * 40);
+      cam.up.set(-Math.sin(yaw) * Math.sin(this.bonnetRoll.value), Math.cos(this.bonnetRoll.value), Math.cos(yaw) * Math.sin(this.bonnetRoll.value));
       cam.lookAt(this.camLook);
-      cam.fov = damp(cam.fov, this.fovBase + 10 + v * 0.06, 3, dt || 1);
-      cam.updateProjectionMatrix();
-      return;
-    }
-
-    this.cameraAnchor.copy(carPos);
-    this.cameraAnchor.y += 1.25;
-    const road = this.land.road.at(this.s + Math.max(12, v * 0.65), this.cameraRoad);
-
-    if (mode === "cinematic") {
-      if (!this.cine || this.time >= this.cine.until) {
-        const shot = filmShot(road.curvature, road.y - this.land.hills(road.x, road.z) > 12, this.rand());
-        const duration = filmDuration(this.rand());
-        const future = this.land.road.at(this.s + Math.max(24, v * duration * 0.5), this.cameraRoad);
-        const side = future.curvature > 0 ? -1 : 1;
-        const offset = side * (future.halfWidth! + (shot === "helicopter" ? 18 : 5));
-        const pos = this.cinePosition;
-        if (this.offRoad) {
-          pos.set(carPos.x + fwd.x * 30 - fwd.z * offset, carPos.y, carPos.z + fwd.z * 30 + fwd.x * offset);
-        } else {
-          pos.set(future.x - Math.sin(future.heading) * offset, future.y, future.z + Math.cos(future.heading) * offset);
-        }
-        pos.y = cameraFloor(pos.y, this.cameraHeight(pos.x, pos.z), WATER_Y, shot === "helicopter" ? 25 : shot === "low" ? 1.1 : 3);
-        this.cine = { pos, until: this.time + duration, shot };
-        snap = true;
-      }
-      const cine = this.cine;
-      const want = this.cameraPosition.copy(cine.pos);
-      if (cine.shot === "helicopter") {
-        want.x += (carPos.x - this.lastCarPos.x);
-        want.z += (carPos.z - this.lastCarPos.z);
-        cine.pos.copy(want);
-      }
-      this.clearCamera(want, dt, snap);
-      if (snap) { cam.position.copy(want); this.followSpring.reset(); }
-      else this.followSpring.step(cam.position, want, cine.shot === "helicopter" ? 3 : 9, dt);
-      this.clearCamera(cam.position, dt, false, true);
-      const target = this.cameraTarget.copy(this.cameraAnchor);
-      if (snap) { this.camLook.copy(target); this.lookSpring.reset(); }
-      else {
-        this.camLook.x += carPos.x - this.lastCarPos.x;
-        this.camLook.z += carPos.z - this.lastCarPos.z;
-        this.lookSpring.step(this.camLook, target, 12, dt);
-      }
-      cam.up.set(0, 1, 0);
-      cam.lookAt(this.camLook);
-      cam.fov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(2 * Math.atan((cine.shot === "helicopter" ? 22 : 11) / (2 * cam.position.distanceTo(carPos)))), 12, 65);
+      cam.near = 0.025;
+      cam.fov = this.fovBase + 8 + cameraSpeedFov(rig.speed.value * 80);
       cam.updateProjectionMatrix();
       this.lastCarPos.copy(carPos);
       return;
     }
 
-    const travel = this.yaw + Math.atan2(this.motion.vy, Math.max(v, 3)) * 0.35;
-    const heading = this.headingSpring;
-    if (snap) { heading.value = travel; heading.velocity = 0; }
-    else dampCritical(heading, heading.value + wrapAngle(travel - heading.value), mode === "drone" ? 3 : 6, dt);
-    this.camYaw = heading.value;
-    if (orbitRecentering(this.time, this.orbit.at)) {
-      this.orbit.yaw = damp(this.orbit.yaw, 0, 3, dt);
-      this.orbit.pitch = damp(this.orbit.pitch, 0, 3, dt);
+    cam.near = 0.1;
+    if (mode === "cinematic") {
+      if (!this.cine || this.time >= this.cine.until) {
+        const shot = filmShot(road.curvature, road.y - this.land.hills(road.x, road.z) > 12, this.rand());
+        const duration = filmDuration(this.rand());
+        const future = this.land.road.at(this.s + Math.max(12, Math.abs(v) * duration * 0.5), this.cameraRoad);
+        const side = future.curvature > 0 ? -1 : 1;
+        const offset = side * ((future.halfWidth ?? 4.2) + (shot === "helicopter" ? 20 : 4));
+        const pos = this.cinePosition;
+        if (this.offRoad) {
+          pos.set(carPos.x + Math.cos(this.yaw) * 30 - Math.sin(this.yaw) * offset, carPos.y,
+            carPos.z + Math.sin(this.yaw) * 30 + Math.cos(this.yaw) * offset);
+        } else {
+          pos.set(future.x - Math.sin(future.heading) * offset, future.y, future.z + Math.cos(future.heading) * offset);
+        }
+        if (shot === "helicopter") {
+          pos.set(carPos.x - Math.sin(this.yaw) * offset, carPos.y + 16, carPos.z + Math.cos(this.yaw) * offset);
+        } else if (shot === "orbit") {
+          pos.set(carPos.x - Math.cos(this.yaw + 0.6) * 18, carPos.y + 7, carPos.z - Math.sin(this.yaw + 0.6) * 18);
+        }
+        pos.y = cameraFloor(pos.y, this.cameraHeight(pos.x, pos.z), WATER_Y, shot === "helicopter" ? 12 : shot === "low" ? 0.85 : 3);
+        this.cineState.side = offset;
+        this.cineState.until = this.time + duration;
+        this.cineState.shot = shot;
+        this.cine = this.cineState;
+        cam.position.copy(pos);
+        this.followSpring.reset();
+        snap = true;
+      }
+      const cine = this.cine;
+      const want = this.cameraPosition.copy(cine.pos);
+      if (cine.shot === "helicopter") {
+        want.set(carPos.x - Math.sin(this.camYaw) * this.cineState.side, carPos.y + 16,
+          carPos.z + Math.cos(this.camYaw) * this.cineState.side);
+        cine.pos.copy(want);
+      } else if (cine.shot === "orbit") {
+        const yaw = this.camYaw + 0.6 + (this.time - cine.until) * 0.08;
+        want.set(carPos.x - Math.cos(yaw) * 18, carPos.y + 7, carPos.z - Math.sin(yaw) * 18);
+      }
+      want.y = cameraFloor(want.y, this.cameraHeight(want.x, want.z), WATER_Y);
+      if (snap) cam.position.copy(want);
+      else if (cine.shot === "helicopter" || cine.shot === "orbit") {
+        cam.position.x += carPos.x - this.lastCarPos.x;
+        cam.position.y += carPos.y - this.lastCarPos.y;
+        cam.position.z += carPos.z - this.lastCarPos.z;
+        this.followSpring.step(cam.position, want, 3, dt);
+      }
+      cam.position.y = cameraFloor(cam.position.y, this.cameraHeight(cam.position.x, cam.position.z), WATER_Y);
+      const visible = cameraClearFraction(this.cameraAnchor, cam.position, this.cameraHeight);
+      if (visible < 1) {
+        cam.position.y += (1 - visible) * 18;
+        this.clearCamera(cam.position, dt, snap, true);
+      }
+      this.camLook.copy(this.cameraAnchor);
+      const heading = Math.atan2(this.camLook.z - cam.position.z, this.camLook.x - cam.position.x) + rig.orbitYaw.value;
+      const distance = Math.hypot(this.camLook.x - cam.position.x, this.camLook.z - cam.position.z);
+      this.camLook.x = cam.position.x + Math.cos(heading) * distance;
+      this.camLook.z = cam.position.z + Math.sin(heading) * distance;
+      this.camLook.y -= Math.tan(rig.orbitPitch.value) * distance;
+      cam.up.set(0, 1, 0);
+      this.frameCamera(cam.position, this.camLook);
+      cam.lookAt(this.camLook);
+      cam.fov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(2 * Math.atan((cine.shot === "helicopter" ? 18 : 12) / (2 * cam.position.distanceTo(carPos)))), 18, 65);
+      cam.updateProjectionMatrix();
+      this.lastCarPos.copy(carPos);
+      return;
     }
-    if (snap) { this.gradeSpring.value = this.offRoad ? 0 : road.grade; this.gradeSpring.velocity = 0; }
-    else dampCritical(this.gradeSpring, this.offRoad ? 0 : road.grade, 5, dt);
-    const narrow = Math.pow(THREE.MathUtils.clamp(1.25 / cam.aspect, 1, 2.6), 0.85);
-    const size = (this.car.length - 4.5) * 0.6;
-    const baseBack = mode === "far" ? 8.6 : mode === "drone" ? 22 : 5.6;
-    const baseUp = mode === "far" ? 3.1 : mode === "drone" ? 20 : 2.05;
-    const surge = mode === "drone" ? 0 : THREE.MathUtils.clamp(this.accelSm * 0.12, -0.5, 0.9);
-    const back = (baseBack + Math.min(v, 70) * (mode === "far" ? 0.02 : 0.012) + size + surge) * narrow;
-    const up = baseUp * Math.pow(narrow, 1.15);
-    const orbitYaw = mode === "drone" ? Math.sin(this.time * 0.08) * 0.55 : this.orbit.yaw;
-    const orbitPitch = mode === "drone" ? 0 : this.orbit.pitch;
-    const yaw = this.camYaw + Math.PI + orbitYaw;
-    const pitch = Math.atan2(up, back) + orbitPitch - Math.atan(this.gradeSpring.value);
-    const radius = Math.hypot(up, back);
-    const want = this.cameraPosition.set(
-      carPos.x + Math.cos(yaw) * Math.cos(pitch) * radius,
-      carPos.y + Math.sin(pitch) * radius,
-      carPos.z + Math.sin(yaw) * Math.cos(pitch) * radius,
-    );
-    want.y = cameraFloor(want.y, this.cameraHeight(want.x, want.z), WATER_Y);
-    this.clearCamera(want, dt, snap);
-    if (snap) {
-      cam.position.copy(want);
-      this.followSpring.reset();
-      this.lookSpring.reset();
+
+    if (mode === "drone") {
+      const back = 18 + rig.speed.value * 12;
+      const up = 10 + rig.speed.value * 6;
+      const yaw = this.camYaw + rig.orbitYaw.value;
+      const pitch = Math.atan2(up, back) + rig.orbitPitch.value - rig.grade.value;
+      const radius = Math.hypot(up, back);
+      const want = this.cameraPosition.set(carPos.x - Math.cos(yaw) * Math.cos(pitch) * radius,
+        carPos.y + Math.sin(pitch) * radius, carPos.z - Math.sin(yaw) * Math.cos(pitch) * radius);
+      const crest = this.land.road.at(this.s + Math.max(20, Math.abs(v) * 0.7), this.cameraRoad);
+      want.y = Math.max(want.y, crest.y + up * 0.8);
+      want.y = cameraFloor(want.y, this.cameraHeight(want.x, want.z), WATER_Y, 2);
+      if (snap) cam.position.copy(want);
+      else {
+        want.x += Math.cos(this.yaw) * v * 2 / 3;
+        want.z += Math.sin(this.yaw) * v * 2 / 3;
+        this.followSpring.step(cam.position, want, 3, dt);
+      }
+      this.clearCamera(cam.position, dt, snap, true);
+      this.camLook.copy(this.cameraAnchor);
+      if (snap) { this.droneBank.value = 0; this.droneBank.velocity = 0; }
+      else dampCritical(this.droneBank, THREE.MathUtils.clamp(this.motion.r * 0.18, -0.08, 0.08), 2, dt);
+      cam.up.set(-Math.sin(yaw) * Math.sin(this.droneBank.value), Math.cos(this.droneBank.value), Math.cos(yaw) * Math.sin(this.droneBank.value));
+      this.frameCamera(cam.position, this.camLook);
+      cam.lookAt(this.camLook);
+      cam.fov = this.fovBase - 10 + cameraSpeedFov(rig.speed.value * 80) * 0.4;
     } else {
-      const dx = carPos.x - this.lastCarPos.x, dz = carPos.z - this.lastCarPos.z;
-      cam.position.x += dx; cam.position.z += dz;
-      this.camLook.x += dx; this.camLook.z += dz;
-      this.followSpring.step(cam.position, want, mode === "drone" ? 4 : 10, dt);
-    }
-    this.clearCamera(cam.position, dt, false, true);
-    const orbiting = mode === "drone" ? 0 : Math.min(1, Math.abs(this.orbit.yaw) / 0.5 + Math.abs(this.orbit.pitch) / 0.5);
-    const ahead = (mode === "drone" ? 6 : (mode === "far" ? 9 : 7) + Math.min(v, 70) * 0.08) * (1 - orbiting);
-    const bend = THREE.MathUtils.clamp((this.offRoad ? this.motion.r : road.curvature * v) * 0.55, -0.32, 0.32) * (1 - orbiting);
-    const look = this.cameraTarget.set(carPos.x + Math.cos(this.yaw + bend) * ahead,
-      carPos.y + tall * 1.05 + this.gradeSpring.value * ahead, carPos.z + Math.sin(this.yaw + bend) * ahead);
-    if (snap) this.camLook.copy(look);
-    else this.lookSpring.step(this.camLook, look, mode === "drone" ? 5 : 10, dt);
-    this.lastCarPos.copy(carPos);
-    cam.up.set(0, 1, 0);
-    cam.lookAt(this.camLook);
-    if (mode !== "drone" && dt) {
-      const amplitude = cameraShake(v, !!this.footing && !this.footing.road, this.shakeAllowed);
+      const want = this.cameraPosition.copy(rig.position);
+      clampFollowPitch(want, this.cameraAnchor);
+      this.clearCamera(want, dt, snap);
+      cam.position.copy(want);
+      this.clearCamera(cam.position, dt, snap, true);
+      this.camLook.copy(rig.target);
+      const sightDistance = Math.hypot(cam.position.x - this.camLook.x, cam.position.z - this.camLook.z);
+      this.camLook.y = Math.max(this.camLook.y, cam.position.y - sightDistance * Math.tan(25 * Math.PI / 180));
+      cam.up.set(-Math.sin(this.camYaw) * Math.sin(rig.bank.value), Math.cos(rig.bank.value), Math.cos(this.camYaw) * Math.sin(rig.bank.value));
+      this.frameCamera(cam.position, this.camLook);
+      cam.lookAt(this.camLook);
+      const amplitude = cameraShake(v, false, this.shakeAllowed);
+      const suspension = this.shakeAllowed ? THREE.MathUtils.clamp((this.bumpPitch?.value ?? 0) * 0.12, -0.002, 0.002) : 0;
       this.jolt = Math.max(0, this.jolt - dt * 3);
-      const impact = this.shakeAllowed ? Math.min(0.002, this.jolt * 0.002) : 0;
-      cam.rotateX(amplitude * Math.sin(this.time * 13.1) + impact * Math.sin(this.time * 9));
-      cam.rotateY(amplitude * 0.6 * Math.sin(this.time * 11.3 + 1.3));
+      cam.rotateX(suspension + amplitude * Math.sin(this.time * 13.1) + (this.shakeAllowed ? this.jolt * 0.001 * Math.sin(this.time * 9) : 0));
+      cam.rotateY(amplitude * 0.4 * Math.sin(this.time * 11.3 + 1.3));
+      cam.fov = this.fovBase + cameraSpeedFov(rig.speed.value * 80);
     }
-    const fov0 = this.fovBase + (mode === "far" ? -8 : mode === "drone" ? -13 : 0);
-    cam.fov = snap ? fov0 + cameraSpeedFov(v) : damp(cam.fov, fov0 + cameraSpeedFov(v), 2, dt);
     cam.updateProjectionMatrix();
+    this.lastCarPos.copy(carPos);
+  }
+
+  private frameCamera(position: THREE.Vector3, target: THREE.Vector3): void {
+    const car = this.carRoot.position;
+    const centreY = car.y + this.cameraRoof * 0.5;
+    const dx = position.x - car.x, dz = position.z - car.z;
+    const distance = Math.hypot(dx, dz);
+    const floor = cameraFloor(position.y, this.cameraHeight(position.x, position.z), WATER_Y);
+    if (distance < this.car.length * 1.3 || (this.camMode !== "cinematic" && floor - centreY > distance * 0.55) || centreY - floor > distance * 0.12) {
+      let radius = Math.max(this.car.length * 2.2, distance);
+      const heading = distance > 0.1 ? Math.atan2(dz, dx) : this.yaw + Math.PI;
+      let best = Infinity, bestX = position.x, bestY = floor, bestZ = position.z;
+      for (let ring = 0; ring < 6; ring++, radius *= 1.6) {
+        for (let i = 0; i < 16; i++) {
+          const angle = heading + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * Math.PI / 8;
+          const x = car.x + Math.cos(angle) * radius, z = car.z + Math.sin(angle) * radius;
+          const y = cameraFloor(Math.max(centreY + 0.8, Math.min(position.y, centreY + radius * 0.5)), this.cameraHeight(x, z), WATER_Y);
+          this.cameraTarget.set(x, y, z);
+          const pitchExcess = Math.max(0, y - centreY - radius * 0.46);
+          const blocked = pitchExcess === 0 && cameraClearFraction(this.cameraAnchor, this.cameraTarget, this.cameraHeight) < 1;
+          const score = pitchExcess * 10000 + (blocked ? 1000 : 0) + ring * 16 + i;
+          if (score < best) { best = score; bestX = x; bestY = y; bestZ = z; }
+          if (score === ring * 16) break;
+        }
+        if (best < 1000) break;
+      }
+      position.set(bestX, bestY, bestZ);
+      target.set(car.x, centreY, car.z);
+    } else position.y = floor;
+    const framingDistance = Math.hypot(position.x - car.x, position.z - car.z);
+    if (this.camMode !== "cinematic") {
+      const leadX = target.x - car.x, leadZ = target.z - car.z;
+      const lead = Math.hypot(leadX, leadZ);
+      const scale = Math.min(1, framingDistance * 0.12 / Math.max(0.001, lead));
+      target.x = car.x + leadX * scale;
+      target.z = car.z + leadZ * scale;
+      target.y = Math.min(target.y, centreY + framingDistance * 0.12);
+    }
+    const horizontal = Math.hypot(position.x - target.x, position.z - target.z);
+    target.y = THREE.MathUtils.clamp(target.y, position.y - horizontal * Math.tan(25 * Math.PI / 180), position.y + horizontal * 0.12);
   }
 
   private clearCamera(position: THREE.Vector3, dt: number, snap: boolean, final = false): void {
     const anchor = this.cameraAnchor;
-    const fraction = cameraClearFraction(anchor, position, this.cameraHeight);
+    const fraction = cameraClearFraction(anchor, position, this.cameraHeight, final ? 0.45 : 1.1);
     if (final) {
       position.lerpVectors(anchor, position, fraction);
     } else {
-      this.cameraArm = snap ? fraction : Math.min(fraction, damp(this.cameraArm, fraction, 3, dt));
+      if (snap) { this.armSpring.value = fraction; this.armSpring.velocity = 0; }
+      else dampCritical(this.armSpring, fraction, fraction < this.armSpring.value ? 18 : 4, dt);
+      this.cameraArm = this.armSpring.value;
       position.lerpVectors(anchor, position, this.cameraArm);
     }
     const dx = position.x - this.carRoot.position.x;
@@ -1399,6 +1516,7 @@ export class CruiseScene {
     if (Math.abs(along) < this.car.length * 0.6 + 0.5 && Math.abs(across) < this.car.width * 0.5 + 0.5) {
       position.y = Math.max(position.y, this.carRoot.position.y + this.cameraRoof);
     }
+    if (this.camMode === "chase" || this.camMode === "far") return;
     const floor = cameraFloor(position.y, this.cameraHeight(position.x, position.z), WATER_Y);
     if (floor > position.y) {
       position.y = floor;
