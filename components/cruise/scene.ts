@@ -1,10 +1,14 @@
+import type { AcousticSample } from "../../lib/cruise/acoustics";
+import { HeadlampRoadGlow } from "./carLighting";
+import { headlightsOn, type Headlights, type Beam } from "../../lib/cruise/headlights";
+import { NightRoad } from "./nightRoad";
 import * as THREE from "three";
 import { drivingSeason, freshSnow, snowfallGrip, winterGrip, type Season } from "../../lib/cruise/seasons";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
-import { bumpContact, cameraSway, roughHeight, stepSpring } from "../../lib/cruise/suspension";
+import { bumpContact, roughHeight, stepSpring } from "../../lib/cruise/suspension";
 import { easeHour, hourArc } from "../../lib/cruise/hourTransition";
 import { roadPuddle, weatherAt, wetGrip } from "../../lib/cruise/forecast";
 import { mulberry32 } from "../../lib/cruise/noise";
@@ -23,8 +27,9 @@ import { World, type Range } from "./world";
 import { ExhaustFlames, SkidMarks } from "./effects";
 import { KEEP_BEHIND, Progress, WrongWay } from "../../lib/cruise/progress";
 
-export type CameraMode = "chase" | "far" | "hood" | "drone" | "cinematic";
-export const CAMERA_MODES: CameraMode[] = ["chase", "far", "hood", "drone", "cinematic"];
+import { type CameraMode } from "./cameraMode";
+import { CameraSpring, cameraClearFraction, cameraFloor, cameraShake, cameraSpeedFov, dampCritical, filmDuration, filmShot, orbitRecentering, type FilmShot } from "../../lib/cruise/camera";
+export { CAMERA_MODES, type CameraMode } from "./cameraMode";
 export type { Weather };
 
 export interface Graphics {
@@ -37,6 +42,7 @@ export interface Graphics {
   clouds: boolean;
   /** Field of view, degrees. */
   fov: number;
+  shake?: boolean;
 }
 
 /** What the scene needs from the car and the driver each frame. */
@@ -75,6 +81,8 @@ export interface Place {
 export type RoadWarning = "wrong-way" | "closed" | null;
 
 export interface Look {
+  headlights?: Headlights;
+  beam?: Beam;
   season?: Season;
   seasonCycle?: boolean;
   hour: number;
@@ -112,6 +120,10 @@ export class CruiseScene {
   private readonly reflections = new CarReflections();
   private readonly carRoot = new THREE.Group();
   // (a dipped beam: a narrow cone with a soft edge, so the road a few metres ahead isn't floodlit)
+  private headlights: Headlights = "auto";
+  private beam: Beam = "low";
+  private readonly nightRoad: NightRoad;
+  private readonly beamGlow = new HeadlampRoadGlow();
   private readonly beams = Array.from({ length: 2 }, () => new THREE.SpotLight(0xfff1dc, 0, 140, 0.31, 0.75, 1.3));
   private beamOrigins: THREE.Vector3[] = [];
   private readonly rain: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>;
@@ -141,6 +153,10 @@ export class CruiseScene {
   private readonly rubberAt = new THREE.Vector3();
   /** The car's offset across the road last step (to tell which way it crossed a rail line). */
   private lastD = NaN;
+  private readonly railFooting = { y: 0, road: false, s: 0, d: 0, dry: 0, depth: 0 };
+  private cameraRoof = 2.6;
+  private readonly aheadBends: { curvature: number; at: number }[] = [];
+  private readonly railPosition: [number, number] = [0, 0];
   private impact: { share: number; strength: number } | null = null;
   /** How far along the road the car has got: the world behind that is closed. */
   private progress!: Progress;
@@ -193,7 +209,17 @@ export class CruiseScene {
   weather = weatherAt("changing", 1, 0);
   /** Dragging the mouse turns the chase camera round the car; it drifts back when let go. */
   private orbit = { yaw: 0, pitch: 0, at: -10 };
-  private cine: { pos: THREE.Vector3; s: number; fov: number } | null = null;
+  private cine: { pos: THREE.Vector3; until: number; shot: FilmShot } | null = null;
+  private readonly cinePosition = new THREE.Vector3();
+  private readonly followSpring = new CameraSpring();
+  private readonly lookSpring = new CameraSpring();
+  private readonly headingSpring = { value: 0, velocity: 0 };
+  private readonly gradeSpring = { value: 0, velocity: 0 };
+  private readonly cameraRoad: RoadPoint = { x: 0, y: 0, z: 0, heading: 0, curvature: 0, grade: 0 };
+  private readonly cameraAnchor = new THREE.Vector3();
+  private readonly cameraHeight = (x: number, z: number) => this.probe.cameraHeight(x, z, this.world.barriers);
+  private cameraArm = 1;
+  private shakeAllowed = true;
   private readonly rand = mulberry32(77);
   private lastHour = NaN;
   private lastWeather: Weather | null = null;
@@ -237,7 +263,9 @@ export class CruiseScene {
     this.world = new World(this.land, this.renderer.capabilities.getMaxAnisotropy());
     this.probe = new GroundProbe(this.land);
     this.world.onRoadGrew = () => this.probe.reset();
-    this.atmo = new Atmosphere(this.renderer);
+    this.atmo = new Atmosphere(this.renderer, seed);
+    this.nightRoad = new NightRoad(this.land);
+    this.scene.add(this.nightRoad.group, this.beamGlow.mesh);
     this.scene.add(this.world.group, this.atmo.group, this.atmo.sun, this.atmo.sun.target, this.atmo.moon, this.atmo.moon.target, this.atmo.hemi);
 
     this.s = 1500; // the road is laid from 0: start well along it, so it runs out of sight behind too
@@ -318,6 +346,8 @@ export class CruiseScene {
     // the headlight beams are only in the scene after dark (two spotlights cost every pixel by
     // day), so build the shaders both with and without them: switching is then just a lookup
     const shown = this.beams.map((b) => b.visible);
+    const glowShown = this.beamGlow.mesh.visible;
+    this.beamGlow.mesh.visible = true;
     try {
       for (const on of [true, false]) {
         for (const beam of this.beams) beam.visible = on;
@@ -332,6 +362,7 @@ export class CruiseScene {
       /* the first frame compiles them instead */
     } finally {
       this.beams.forEach((b, i) => (b.visible = shown[i]));
+      this.beamGlow.mesh.visible = glowShown;
       this.scene.remove(samples);
       for (const mesh of samples.children) if (mesh instanceof THREE.InstancedMesh) mesh.dispose();
       (samples.children[0] as THREE.Mesh).geometry.dispose();
@@ -430,6 +461,7 @@ export class CruiseScene {
     const inner = this.car.root;
     inner.position.x = -this.car.length / 2; // the car's middle sits on the road point
     this.carRoot.add(inner);
+    this.cameraRoof = Math.max(2.6, new THREE.Box3().setFromObject(inner).max.y - this.carRoot.position.y + 0.8);
     this.reflections.attach(inner);
     this.flames?.dispose();
     this.flames = new ExhaustFlames(this.car.exhausts);
@@ -475,6 +507,7 @@ export class CruiseScene {
     this.atmo.setQuality(g.shadows, g.clouds);
     this.bloomAllowed = g.bloom;
     this.fovBase = g.fov;
+    this.shakeAllowed = g.shake ?? true;
     // the light is worked out again next frame (shadows and glow go with it)
     this.lastHour = NaN;
   }
@@ -494,7 +527,7 @@ export class CruiseScene {
 
   /** Turns the chase camera round the car (a mouse or finger drag, in pixels). */
   nudgeOrbit(dx: number, dy: number): void {
-    if (this.pauseActive) return;
+    if (this.pauseActive || (this.camMode !== "chase" && this.camMode !== "far")) return;
     // (kept within a turn either way, so letting go swings it back the short way round)
     this.orbit.yaw = wrapAngle(this.orbit.yaw + dx * 0.006);
     this.orbit.pitch = THREE.MathUtils.clamp(this.orbit.pitch + dy * 0.004, -0.25, 0.9);
@@ -531,6 +564,17 @@ export class CruiseScene {
     return this.airborne ? 0 : Math.tan(this.tiltP);
   }
 
+  get rumbleSurface(): boolean {
+    return (!!this.footing && !this.footing.road) || Math.abs(this.heave.velocity) > 0.65;
+  }
+
+  private readonly acousticSample: AcousticSample = { overhead: Infinity, wall: Infinity, passing: Infinity };
+
+  get soundPlace(): AcousticSample {
+    this.world.sampleAcoustics(this.fx, this.carY + 0.8, this.fz, this.acousticSample);
+    return this.acousticSample;
+  }
+
   /** Underfoot in free roam: what slows the car (grass, dirt, water) and whether it's run into deep water. */
   get surface(): { offRoad: boolean; depth: number; blocked: boolean; slide: number } {
     const f = this.footing;
@@ -539,9 +583,16 @@ export class CruiseScene {
 
   /** The road ahead, for a driver (or the autopilot) choosing a speed: tightest bend within `ahead` m. */
   bendAhead(ahead: number): { curvature: number; at: number }[] {
-    const out: { curvature: number; at: number }[] = [];
-    if (this.offRoad) return out; // off the road there are no bends to read: just the set speed
-    for (let x = 0; x <= ahead; x += 10) out.push({ curvature: Math.abs(this.land.road.curvatureAt(this.s + x)), at: x });
+    const out = this.aheadBends;
+    const count = this.offRoad ? 0 : Math.ceil(ahead / 2) + 1;
+    for (let i = 0; i < count; i++) {
+      const at = Math.min(ahead, i * 2);
+      const k = this.land.road.curvatureAt(this.s + at);
+      const curvature = Math.abs(k / Math.max(0.5, 1 - k * this.lane));
+      if (i < out.length) { out[i].curvature = curvature; out[i].at = at; }
+      else out.push({ curvature, at });
+    }
+    out.length = count;
     return out;
   }
 
@@ -586,6 +637,7 @@ export class CruiseScene {
     const car = this.carRoot.position;
     const radius = Math.max(7, this.car.length * 1.9);
     this.camera.position.set(car.x + Math.cos(this.pauseAngle) * radius, car.y + radius * 0.38, car.z + Math.sin(this.pauseAngle) * radius);
+    this.camera.position.y = cameraFloor(this.camera.position.y, this.cameraHeight(this.camera.position.x, this.camera.position.z), WATER_Y);
     this.camera.up.set(0, 1, 0);
     this.camera.lookAt(car.x, car.y + 0.65, car.z);
     this.camera.fov = this.fovBase;
@@ -745,7 +797,7 @@ export class CruiseScene {
     } else this.motion.vy = 0;
     // too steep across: the car slides down the hill sideways
     const over = Math.abs(this.tiltR) - 0.5;
-    if (over > 0 && !this.chassis.bike) {
+    if (over > 0 && !this.chassis.bike && !kept) {
       const down = -Math.sign(this.tiltR);
       this.fx += -sn * down * over * 9 * dt;
       this.fz += c * down * over * 9 * dt;
@@ -760,25 +812,36 @@ export class CruiseScene {
    * Returns where the car ends up, or null if it hit nothing.
    */
   private railCheck(nx: number, nz: number, wx: number, wz: number, v: number): [number, number] | null {
-    const f = this.probe.at(nx, nz);
+    const start = this.probe.at(this.fx, this.fz, this.railFooting);
+    this.lastD = start.d;
+    const steps = Math.max(1, Math.ceil(Math.hypot(nx - this.fx, nz - this.fz)));
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      const hit = this.railContact(this.fx + (nx - this.fx) * t, this.fz + (nz - this.fz) * t, wx, wz, v);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  private railContact(nx: number, nz: number, wx: number, wz: number, v: number): [number, number] | null {
+    const f = this.probe.at(nx, nz, this.railFooting);
     const was = this.lastD;
     this.lastD = f.d;
     if (!Number.isFinite(f.d) || !Number.isFinite(was)) return null;
     const side = (Math.abs(was) > 0.01 ? Math.sign(was) : Math.sign(f.d)) as 1 | -1;
     if (!this.world.barriers.has(f.s, side)) return null;
-    // high enough off the ground, it sails over the rail
-    if (this.airborne && this.carY - f.y > 1.1) return null;
-    const half = this.chassis.bike ? 0.4 : this.car.width / 2 + 0.08;
+    const p = this.land.road.at(f.s, this.pt);
+    const angle = this.yaw - p.heading;
+    const half = this.chassis.bike ? 0.4 : Math.abs(Math.cos(angle)) * this.car.width / 2 + Math.abs(Math.sin(angle)) * this.car.length / 2 + 0.08;
     const inner = barrierAt(f.s) - half;
     const outer = barrierAt(f.s) + half;
     const a0 = Math.abs(was);
     const a1 = side * f.d; // how far out on that side it would be
     let target: number;
-    if (a0 <= inner + 0.02 && a1 > inner) target = inner;
-    else if (a0 >= outer - 0.02 && a1 < outer) target = outer;
+    if (a0 < outer && a1 > inner) target = inner;
+    else if (a0 >= outer && a1 < outer) target = outer;
     else return null;
-    const p = this.land.road.at(f.s, this.pt);
-    const [rx, rz] = rightOf(p.heading);
+    const rx = -Math.sin(p.heading), rz = Math.cos(p.heading);
     // the road's outward direction on that side, and along it
     const ox = rx * side;
     const oz = rz * side;
@@ -819,7 +882,9 @@ export class CruiseScene {
         this.puffs.emit(at.x, at.y, at.z, tx * along * 0.4 + r() * 2.5, 1.5 + this.rand() * 3, tz * along * 0.4 + r() * 2.5, 0.25 + this.rand() * 0.3, 0.06, SPARK, 1);
       }
     }
-    return [cx, cz];
+    this.railPosition[0] = cx;
+    this.railPosition[1] = cz;
+    return this.railPosition;
   }
 
   /**
@@ -1101,29 +1166,41 @@ export class CruiseScene {
     }
   }
 
+  get sunElevation(): number { return this.atmo.light.elevation; }
+
   private updateLights(drive: Drive) {
     const night = this.atmo.light.night;
     const dim = Math.max(night, this.atmo.light.wet * 0.6);
     this.car.tail.emissiveIntensity = this.formula
       ? (drive.ignition ? 0.05 + this.atmo.light.wet * 2.5 : 0.05)
       : (drive.ignition ? 0.35 + dim * 1.4 : 0.05) + drive.brake * 3.2;
-    this.car.head.emissiveIntensity = drive.ignition ? 0.6 + dim * 4 : 0.05;
+    const enabled = headlightsOn(this.headlights, this.atmo.light.elevation, this.weather, drive.ignition);
+    const high = this.beam === "high";
+    this.car.head.emissiveIntensity = enabled ? 0.6 + Math.max(0.4, dim) * 4 : 0.05;
+    this.nightRoad.update(this.s, night);
+    this.car.body.localToWorld(tmpV.set(this.car.length - 0.3, 0, 0));
+    this.beamGlow.update(this.land.road, this.s, tmpV.x, tmpV.z, this.yaw, enabled && this.beamOrigins.length > 0, high);
     // the headlights' beam on the road ahead
-    const on = drive.ignition ? dim : 0;
+    const on = enabled ? Math.max(0.45, dim) : 0;
     // (dipped beams: enough to read the road well ahead without whiting out the tarmac at the bumper)
     for (let i = 0; i < this.beams.length; i++) {
       const beam = this.beams[i];
       const lamp = this.beamOrigins[i];
       beam.visible = Boolean(lamp) && on > 0.02;
       if (!beam.visible) continue;
-      beam.intensity = on * 380 / this.beamOrigins.length;
+      beam.intensity = on * (high ? 90 : 55) / this.beamOrigins.length;
+      beam.angle = high ? 0.8 : 0.9;
+      beam.penumbra = 1;
+      beam.distance = high ? 200 : 140;
       beam.position.copy(this.car.body.localToWorld(tmpV.set(lamp.x + 0.03, lamp.y, lamp.z)));
-      beam.target.position.copy(this.car.body.localToWorld(tmpV.set(lamp.x + 45, lamp.y - 1.6, lamp.z)));
+      beam.target.position.copy(this.car.body.localToWorld(tmpV.set(lamp.x + (high ? 90 : 45), lamp.y - (high ? 1.1 : 1.6), lamp.z)));
       beam.target.updateMatrixWorld();
     }
   }
 
   private applyLook(look: Look, force: boolean) {
+    this.headlights = look.headlights ?? "auto";
+    this.beam = look.beam ?? "low";
     const start = look.season ?? "summer";
     const cycle = look.seasonCycle ?? false;
     if (start !== this.seasonStart || cycle !== this.seasonCycle) {
@@ -1174,7 +1251,7 @@ export class CruiseScene {
     const cam = this.camera;
     const car = this.carRoot;
     car.updateMatrixWorld();
-    if (mode !== "chase" && mode !== "far") this.lastCarPos.copy(car.position);
+    if (mode === "hood") this.lastCarPos.copy(car.position);
     if (snap) this.lastCarPos.copy(car.position);
     const fwd = this.cameraForward.set(1, 0, 0).transformDirection(car.matrixWorld);
     fwd.y = 0;
@@ -1185,6 +1262,7 @@ export class CruiseScene {
     if (mode === "hood") {
       // high and forward enough that the bonnet is a strip at the bottom, not half the picture
       const eye = this.car.root.localToWorld(this.cameraPosition.set(this.car.length * (this.car.width < 1 ? 0.45 : 0.66), this.car.width < 1 ? 1.45 : 1.3, 0));
+      eye.y = cameraFloor(Math.max(eye.y, carPos.y + this.cameraRoof - 0.35), this.cameraHeight(eye.x, eye.z), WATER_Y);
       cam.position.copy(eye);
       cam.up.set(0, 1, 0);
       const ahead = this.car.root.localToWorld(this.cameraTarget.set(this.car.length + 30, 0.95, 0));
@@ -1195,105 +1273,137 @@ export class CruiseScene {
       return;
     }
 
+    this.cameraAnchor.copy(carPos);
+    this.cameraAnchor.y += 1.25;
+    const road = this.land.road.at(this.s + Math.max(12, v * 0.65), this.cameraRoad);
+
     if (mode === "cinematic") {
-      // a camera by the road ahead; the car drives up to it and past, then the next one is set up
-      const passed = this.cine && (this.offRoad ? fwd.dot(this.cameraTarget.copy(carPos).sub(this.cine.pos)) > 28 || carPos.distanceTo(this.cine.pos) > 320 : this.s > this.cine.s + 28);
-      if (!this.cine || passed) {
-        const ahead = 70 + this.rand() * 60;
-        const side = this.rand() < 0.5 ? -1 : 1;
-        const high = this.rand() < 0.25;
-        // low shots stand clear of the grass; high ones look down on a bend
-        const lift = high ? 8 + this.rand() * 7 : 1.6 + this.rand() * 2;
-        let pos: THREE.Vector3;
+      if (!this.cine || this.time >= this.cine.until) {
+        const shot = filmShot(road.curvature, road.y - this.land.hills(road.x, road.z) > 12, this.rand());
+        const duration = filmDuration(this.rand());
+        const future = this.land.road.at(this.s + Math.max(24, v * duration * 0.5), this.cameraRoad);
+        const side = future.curvature > 0 ? -1 : 1;
+        const offset = side * (future.halfWidth! + (shot === "helicopter" ? 18 : 5));
+        const pos = this.cinePosition;
         if (this.offRoad) {
-          // ahead of wherever the car is pointing, off to one side, standing on the ground
-          const off = side * (8 + this.rand() * 18);
-          const x = carPos.x + fwd.x * ahead - fwd.z * off;
-          const z = carPos.z + fwd.z * ahead + fwd.x * off;
-          pos = new THREE.Vector3(x, Math.max(this.probe.at(x, z).y, WATER_Y) + lift, z);
+          pos.set(carPos.x + fwd.x * 30 - fwd.z * offset, carPos.y, carPos.z + fwd.z * 30 + fwd.x * offset);
         } else {
-          const p = this.land.road.at(this.s + ahead);
-          const [rx, rz] = rightOf(p.heading);
-          const off = side * (p.halfWidth! + 3 + this.rand() * 8);
-          const x = p.x + rx * off;
-          const z = p.z + rz * off;
-          pos = new THREE.Vector3(x, Math.max(p.y, this.probe.at(x, z).y) + lift, z);
+          pos.set(future.x - Math.sin(future.heading) * offset, future.y, future.z + Math.cos(future.heading) * offset);
         }
-        // how many metres of the scene the frame spans round the car: tight, or with some road
-        this.cine = { pos, s: this.s + ahead, fov: high ? 18 : 5.5 + this.rand() * 4.5 };
+        pos.y = cameraFloor(pos.y, this.cameraHeight(pos.x, pos.z), WATER_Y, shot === "helicopter" ? 25 : shot === "low" ? 1.1 : 3);
+        this.cine = { pos, until: this.time + duration, shot };
         snap = true;
       }
-      cam.position.copy(this.cine.pos);
-      const target = this.cameraTarget.copy(carPos).add(tmpV.set(0, tall * 0.7, 0));
-      if (snap) this.camLook.copy(target);
-      else this.camLook.lerp(target, 1 - Math.exp(-dt * 8));
+      const cine = this.cine;
+      const want = this.cameraPosition.copy(cine.pos);
+      if (cine.shot === "helicopter") {
+        want.x += (carPos.x - this.lastCarPos.x);
+        want.z += (carPos.z - this.lastCarPos.z);
+        cine.pos.copy(want);
+      }
+      this.clearCamera(want, dt, snap);
+      if (snap) { cam.position.copy(want); this.followSpring.reset(); }
+      else this.followSpring.step(cam.position, want, cine.shot === "helicopter" ? 3 : 9, dt);
+      this.clearCamera(cam.position, dt, false, true);
+      const target = this.cameraTarget.copy(this.cameraAnchor);
+      if (snap) { this.camLook.copy(target); this.lookSpring.reset(); }
+      else {
+        this.camLook.x += carPos.x - this.lastCarPos.x;
+        this.camLook.z += carPos.z - this.lastCarPos.z;
+        this.lookSpring.step(this.camLook, target, 12, dt);
+      }
+      cam.up.set(0, 1, 0);
       cam.lookAt(this.camLook);
-      // zoom so the car keeps the same size in the frame from far off to close by
-      const dist = cam.position.distanceTo(carPos);
-      cam.fov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(2 * Math.atan(this.cine.fov / (2 * dist))), 5, 60);
+      cam.fov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(2 * Math.atan((cine.shot === "helicopter" ? 22 : 11) / (2 * cam.position.distanceTo(carPos)))), 12, 65);
       cam.updateProjectionMatrix();
+      this.lastCarPos.copy(carPos);
       return;
     }
 
-    // chase, far and drone follow the way the car is travelling (its heading plus any slide),
-    // turning a moment after it does, so a bend or a slide shows the car a little from the side
-    const v2 = Math.max(v, 3);
-    const travel = this.yaw + Math.atan2(this.motion.vy, v2) * 0.5;
-    // brisk round town, floatier at speed so a quick correction doesn't jerk the picture
-    const follow = mode === "drone" ? 2 : THREE.MathUtils.lerp(4.5, 2.4, THREE.MathUtils.clamp((v - 15) / 30, 0, 1));
-    if (snap) this.camYaw = travel;
-    else this.camYaw += wrapAngle(travel - this.camYaw) * (1 - Math.exp(-follow * dt));
-    const settle = this.time - this.orbit.at > 2.5;
-    if (settle) {
-      this.orbit.yaw = damp(this.orbit.yaw, 0, 2, dt || 1);
-      this.orbit.pitch = damp(this.orbit.pitch, 0, 2, dt || 1);
+    const travel = this.yaw + Math.atan2(this.motion.vy, Math.max(v, 3)) * 0.35;
+    const heading = this.headingSpring;
+    if (snap) { heading.value = travel; heading.velocity = 0; }
+    else dampCritical(heading, heading.value + wrapAngle(travel - heading.value), mode === "drone" ? 3 : 6, dt);
+    this.camYaw = heading.value;
+    if (orbitRecentering(this.time, this.orbit.at)) {
+      this.orbit.yaw = damp(this.orbit.yaw, 0, 3, dt);
+      this.orbit.pitch = damp(this.orbit.pitch, 0, 3, dt);
     }
-    // a tall, narrow screen crops the sides: stand further back and higher so the car still fits
+    if (snap) { this.gradeSpring.value = this.offRoad ? 0 : road.grade; this.gradeSpring.velocity = 0; }
+    else dampCritical(this.gradeSpring, this.offRoad ? 0 : road.grade, 5, dt);
     const narrow = Math.pow(THREE.MathUtils.clamp(1.25 / cam.aspect, 1, 2.6), 0.85);
     const size = (this.car.length - 4.5) * 0.6;
-    const [baseBack, baseUp] = mode === "far" ? [8.6, 3.1] : mode === "drone" ? [16, 17] : [5.6, 2.05];
-    // a little further back while it pulls hard, closer as it brakes: you feel the speed
+    const baseBack = mode === "far" ? 8.6 : mode === "drone" ? 22 : 5.6;
+    const baseUp = mode === "far" ? 3.1 : mode === "drone" ? 20 : 2.05;
     const surge = mode === "drone" ? 0 : THREE.MathUtils.clamp(this.accelSm * 0.12, -0.5, 0.9);
     const back = (baseBack + Math.min(v, 70) * (mode === "far" ? 0.02 : 0.012) + size + surge) * narrow;
     const up = baseUp * Math.pow(narrow, 1.15);
-    const yaw = this.camYaw + Math.PI + this.orbit.yaw;
-    const pitch = Math.atan2(up, back) + this.orbit.pitch;
-    const r = Math.hypot(up, back);
+    const orbitYaw = mode === "drone" ? Math.sin(this.time * 0.08) * 0.55 : this.orbit.yaw;
+    const orbitPitch = mode === "drone" ? 0 : this.orbit.pitch;
+    const yaw = this.camYaw + Math.PI + orbitYaw;
+    const pitch = Math.atan2(up, back) + orbitPitch - Math.atan(this.gradeSpring.value);
+    const radius = Math.hypot(up, back);
     const want = this.cameraPosition.set(
-      carPos.x + Math.cos(yaw) * Math.cos(pitch) * r,
-      carPos.y + Math.sin(pitch) * r,
-      carPos.z + Math.sin(yaw) * Math.cos(pitch) * r,
+      carPos.x + Math.cos(yaw) * Math.cos(pitch) * radius,
+      carPos.y + Math.sin(pitch) * radius,
+      carPos.z + Math.sin(yaw) * Math.cos(pitch) * radius,
     );
-    // never down in the ground (or a hillside): at least a metre over whatever is under the camera
-    want.y = Math.max(want.y, this.probe.at(want.x, want.z).y + 1, WATER_Y + 0.5);
-    if (snap) cam.position.copy(want);
-    else {
-      cam.position.x = want.x;
-      cam.position.z = want.z;
-      // height eases, so bumps and crests don't shake the picture
-      cam.position.y = damp(cam.position.y, want.y, 6, dt);
+    want.y = cameraFloor(want.y, this.cameraHeight(want.x, want.z), WATER_Y);
+    this.clearCamera(want, dt, snap);
+    if (snap) {
+      cam.position.copy(want);
+      this.followSpring.reset();
+      this.lookSpring.reset();
+    } else {
+      const dx = carPos.x - this.lastCarPos.x, dz = carPos.z - this.lastCarPos.z;
+      cam.position.x += dx; cam.position.z += dz;
+      this.camLook.x += dx; this.camLook.z += dz;
+      this.followSpring.step(cam.position, want, mode === "drone" ? 4 : 10, dt);
     }
-    // aim past the car, so it sits in the lower third with the road opening up over it
-    // swung round the car, it looks at the car itself, not down the road behind or beside it
-    const orbiting = Math.min(1, Math.abs(this.orbit.yaw) / 0.5 + Math.abs(this.orbit.pitch) / 0.5);
-    const ahead = (mode === "drone" ? 6 : (mode === "far" ? 9 : 7) + Math.min(v, 50) * 0.08) * (1 - orbiting);
-    const look = this.cameraTarget.copy(carPos).add(tmpV.set(Math.cos(this.camYaw) * ahead, mode === "drone" ? 0 : tall * 1.05, Math.sin(this.camYaw) * ahead));
+    this.clearCamera(cam.position, dt, false, true);
+    const orbiting = mode === "drone" ? 0 : Math.min(1, Math.abs(this.orbit.yaw) / 0.5 + Math.abs(this.orbit.pitch) / 0.5);
+    const ahead = (mode === "drone" ? 6 : (mode === "far" ? 9 : 7) + Math.min(v, 70) * 0.08) * (1 - orbiting);
+    const bend = THREE.MathUtils.clamp((this.offRoad ? this.motion.r : road.curvature * v) * 0.55, -0.32, 0.32) * (1 - orbiting);
+    const look = this.cameraTarget.set(carPos.x + Math.cos(this.yaw + bend) * ahead,
+      carPos.y + tall * 1.05 + this.gradeSpring.value * ahead, carPos.z + Math.sin(this.yaw + bend) * ahead);
     if (snap) this.camLook.copy(look);
-    else this.camLook.lerp(look, 1 - Math.exp(-dt * 14));
+    else this.lookSpring.step(this.camLook, look, mode === "drone" ? 5 : 10, dt);
     this.lastCarPos.copy(carPos);
+    cam.up.set(0, 1, 0);
     cam.lookAt(this.camLook);
-    // A slow, small sway lets the body ride the bumps without shaking the view.
     if (mode !== "drone" && dt) {
-      const sway = cameraSway(this.time, v, !!this.footing && !this.footing.road);
+      const amplitude = cameraShake(v, !!this.footing && !this.footing.road, this.shakeAllowed);
       this.jolt = Math.max(0, this.jolt - dt * 3);
-      const impact = Math.min(0.006, this.jolt * 0.006);
-      cam.rotateX(sway[0] + impact * Math.sin(this.time * 9));
-      cam.rotateY(sway[1]);
+      const impact = this.shakeAllowed ? Math.min(0.002, this.jolt * 0.002) : 0;
+      cam.rotateX(amplitude * Math.sin(this.time * 13.1) + impact * Math.sin(this.time * 9));
+      cam.rotateY(amplitude * 0.6 * Math.sin(this.time * 11.3 + 1.3));
     }
-    // the faster you go, the wider it opens up
     const fov0 = this.fovBase + (mode === "far" ? -8 : mode === "drone" ? -13 : 0);
-    cam.fov = damp(cam.fov, fov0 + Math.min(v, 80) * 0.18, 2, dt || 1);
+    cam.fov = snap ? fov0 + cameraSpeedFov(v) : damp(cam.fov, fov0 + cameraSpeedFov(v), 2, dt);
     cam.updateProjectionMatrix();
+  }
+
+  private clearCamera(position: THREE.Vector3, dt: number, snap: boolean, final = false): void {
+    const anchor = this.cameraAnchor;
+    const fraction = cameraClearFraction(anchor, position, this.cameraHeight);
+    if (final) {
+      position.lerpVectors(anchor, position, fraction);
+    } else {
+      this.cameraArm = snap ? fraction : Math.min(fraction, damp(this.cameraArm, fraction, 3, dt));
+      position.lerpVectors(anchor, position, this.cameraArm);
+    }
+    const dx = position.x - this.carRoot.position.x;
+    const dz = position.z - this.carRoot.position.z;
+    const along = dx * Math.cos(this.yaw) + dz * Math.sin(this.yaw);
+    const across = -dx * Math.sin(this.yaw) + dz * Math.cos(this.yaw);
+    if (Math.abs(along) < this.car.length * 0.6 + 0.5 && Math.abs(across) < this.car.width * 0.5 + 0.5) {
+      position.y = Math.max(position.y, this.carRoot.position.y + this.cameraRoof);
+    }
+    const floor = cameraFloor(position.y, this.cameraHeight(position.x, position.z), WATER_Y);
+    if (floor > position.y) {
+      position.y = floor;
+      this.followSpring.velocity.y = Math.max(0, this.followSpring.velocity.y);
+    }
   }
 
   private updateRain(intensity: number, v: number, heading: number) {
@@ -1328,6 +1438,8 @@ export class CruiseScene {
     this.car.dispose();
     this.world.dispose();
     this.atmo.dispose();
+    this.nightRoad.dispose();
+    this.beamGlow.dispose();
     this.rain.geometry.dispose();
     this.rain.material.dispose();
     this.snow.geometry.dispose();

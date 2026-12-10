@@ -4,6 +4,8 @@ import { RANGES } from "./world";
 
 /** Everything the cruise screen remembers between visits. */
 export interface Settings {
+  headlights: import("../../lib/cruise/headlights").Headlights;
+  beam: import("../../lib/cruise/headlights").Beam;
   hour: number;
   /** Let the day go by: an hour every minute. */
   cycle: boolean;
@@ -21,6 +23,7 @@ export interface Settings {
   aids: { abs: boolean; tc: boolean; esc: boolean };
   /** Phones: steer with the on-screen pads, or by turning the phone like a wheel. */
   steering: "buttons" | "tilt";
+  controllerRumble: boolean;
 
   // display and graphics
   /** Lower the picture resolution under load, then recover slowly. */
@@ -37,6 +40,7 @@ export interface Settings {
   clouds: boolean;
   /** Field of view, degrees. */
   fov: number;
+  shake: boolean;
   /** Frames a second in the corner. */
   showFps: boolean;
 
@@ -46,6 +50,8 @@ export interface Settings {
 }
 
 export const DEFAULTS: Settings = {
+  headlights: "auto",
+  beam: "low",
   hour: 18.85,
   cycle: true,
   weather: "changing",
@@ -58,6 +64,7 @@ export const DEFAULTS: Settings = {
   aidsAsBuilt: true,
   aids: { abs: true, tc: true, esc: true },
   steering: "buttons",
+  controllerRumble: true,
   adaptiveResolution: true,
   scale: "auto",
   distance: "medium",
@@ -66,6 +73,7 @@ export const DEFAULTS: Settings = {
   bloom: true,
   clouds: true,
   fov: 58,
+  shake: true,
   showFps: false,
   engineVolume: 0.8,
   worldVolume: 0.8,
@@ -99,5 +107,6 @@ export function graphicsOf(s: Settings): Graphics {
     bloom: s.bloom,
     clouds: s.clouds,
     fov: s.fov,
+    shake: s.shake,
   };
 }

@@ -1,4 +1,5 @@
 "use client";
+import { toggleHeadlights } from "../../lib/cruise/headlights";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -10,6 +11,8 @@ import { SpeedHold, autoShift, safeSpeedKmh } from "../../lib/cruise/autopilot";
 import { chassisOf } from "../../lib/cruise/handling";
 import { roadModel } from "../../lib/cruise/specs";
 import { filterSteering, steeringPressure } from "../../lib/input/steering";
+import { createPadState, PAD, readPad } from "../../lib/cruise/gamepad";
+import { controllerMenu } from "./controllerMenu";
 import { InputManager } from "../../lib/input/InputManager";
 import { Simulation } from "../../lib/sim/Simulation";
 import type { SimListener } from "../../lib/sim/types";
@@ -26,14 +29,15 @@ import { ShiftLights } from "../ShiftLights";
 import { Speedometer } from "../Speedometer";
 import { Tachometer } from "../Tachometer";
 import { VehiclePicker, type PickerVehicle } from "../VehiclePicker";
-import { Ambience } from "./ambience";
+import { enclosureReverb } from "../../lib/audio/spatial";
+import { Ambience, type TyreSound } from "./ambience";
 import { FrameGate } from "../../lib/cruise/frameGate";
 import { forgetRoad, loadTiles, saveTiles } from "../../lib/cruise/tileCache";
 import { hasAuthoredModel, loadCarModel } from "./carGltf";
 import { loadView, type LoadView } from "./loadProgress";
 import { CruiseScene, type Place, type Weather } from "./scene";
 import { SettingsPanel } from "./SettingsPanel";
-import { CAMERA_LABEL, nextCameraMode } from "./cameraMode";
+import { CAMERA_LABEL, cameraModeOf, nextCameraMode } from "./cameraMode";
 import { drawMinimap } from "./minimap";
 import { Odometer, loadOdometer, saveOdometer } from "./Odometer";
 import { DEFAULTS, graphicsOf, type Settings } from "./settings";
@@ -121,7 +125,7 @@ function loadSettings(): Settings {
       // the old on/off "auto gears" switch becomes the gearbox choice
       if (!saved.gears && saved.autoGears !== undefined) saved.gears = saved.autoGears ? "auto" : "manual";
       delete saved.autoGears;
-      return { ...DEFAULTS, ...saved };
+      return { ...DEFAULTS, ...saved, camera: cameraModeOf(saved.camera) };
     }
   } catch {
     /* private mode or blocked storage: defaults */
@@ -205,6 +209,12 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   const [idle, setIdle] = useState(false);
   const [hidden, setHidden] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [controllerUsed, setControllerUsed] = useState(false);
+  const controllerUsedRef = useRef(false);
+  const [controllerNote, setControllerNote] = useState(false);
+  const controllerNoteTimer = useRef(0);
+  const padState = useRef(createPadState());
+  const controllerFrame = useRef<(now: number) => Gamepad | null>(() => null);
   const [cameraLabel, setCameraLabel] = useState<string | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const [canFullscreen] = useState(() => typeof document !== "undefined" && typeof document.documentElement.requestFullscreen === "function");
@@ -319,6 +329,102 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     showCameraLabel(camera);
   };
 
+  useEffect(() => {
+    const otherInput = () => {
+      controllerUsedRef.current = false;
+      setControllerUsed(false);
+      rig.input.setController(0, 0, false);
+    };
+    const connected = (e: GamepadEvent) => {
+      if (e.gamepad.mapping !== "standard") return;
+      window.clearTimeout(controllerNoteTimer.current);
+      setControllerNote(true);
+      controllerNoteTimer.current = window.setTimeout(() => setControllerNote(false), 2500);
+    };
+    const disconnected = (e: GamepadEvent) => {
+      if (e.gamepad.index !== padState.current.index) return;
+      readPad(null, padState.current);
+      otherInput();
+    };
+    window.addEventListener("keydown", otherInput, true);
+    window.addEventListener("pointerdown", otherInput, true);
+    window.addEventListener("gamepadconnected", connected);
+    window.addEventListener("gamepaddisconnected", disconnected);
+    window.addEventListener("blur", otherInput);
+    return () => {
+      window.clearTimeout(controllerNoteTimer.current);
+      window.removeEventListener("keydown", otherInput, true);
+      window.removeEventListener("pointerdown", otherInput, true);
+      window.removeEventListener("gamepadconnected", connected);
+      window.removeEventListener("gamepaddisconnected", disconnected);
+      window.removeEventListener("blur", otherInput);
+      rig.input.setController(0, 0, false);
+    };
+  }, [rig]);
+  const lastLampTap = useRef(-Infinity);
+  const toggleLamps = () => {
+    const scene = sceneRef.current;
+    const s = settingsRef.current;
+    if (scene) update({ headlights: toggleHeadlights(s.headlights, scene.sunElevation, scene.weather) });
+  };
+  const toggleBeam = () => update({ beam: settingsRef.current.beam === "low" ? "high" : "low", headlights: "on" });
+  useEffect(() => {
+    controllerFrame.current = () => {
+      let pad: Gamepad | null = null;
+      if (document.hasFocus() && document.visibilityState === "visible") {
+        const pads = navigator.getGamepads?.();
+        if (pads) {
+          for (let i = 0; i < pads.length; i++) {
+            const candidate = pads[i];
+            if (candidate?.connected && candidate.mapping === "standard") {
+              if (!pad || candidate.index === padState.current.index) pad = candidate;
+            }
+          }
+        }
+      }
+      const state = padState.current;
+      const previousIndex = state.index;
+      readPad(pad, state);
+      if (!pad) {
+        rig.input.setController(0, 0, false);
+        if (previousIndex >= 0) {
+          controllerUsedRef.current = false;
+          setControllerUsed(false);
+        }
+        return null;
+      }
+      if (state.active) {
+        if (!controllerUsedRef.current) {
+          controllerUsedRef.current = true;
+          setControllerUsed(true);
+          steerHeld.current = NO_STEER;
+          touchSteer.current = 0;
+          rig.input.setTouchThrottle(0);
+          rig.input.setTouchBrake(false);
+        }
+        setIdle(false);
+      }
+      if (!controllerUsedRef.current) return null;
+      const pressed = state.pressed;
+      if (pressed & PAD.menu) {
+        sceneRef.current?.setPaused(!settingsOpen);
+        setSettingsOpen(!settingsOpen);
+      } else if (settingsOpen && pressed) {
+        controllerMenu(pressed);
+      } else {
+        if (pressed & PAD.up) rig.shiftUp();
+        if (pressed & PAD.down) rig.shiftDown();
+        if (pressed & PAD.camera) cycleCamera();
+        if (pressed & PAD.back) sceneRef.current?.resetToRoad();
+        if (pressed & PAD.ignition) rig.press();
+        if (pressed & PAD.headlights) toggleLamps();
+        if (pressed & PAD.beam) toggleBeam();
+      }
+      rig.input.setController(settingsOpen ? 0 : state.throttle, settingsOpen ? 0 : state.brake, !settingsOpen && Boolean(state.held & PAD.handbrake));
+      return pad;
+    };
+  });
+
   // App keys (driving keys live in InputManager): steering, camera, autopilot, gears, HUD, sound, car.
   const keyActions = useRef<(e: KeyboardEvent) => void>(() => undefined);
   useEffect(() => {
@@ -328,7 +434,13 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       else if (e.code === "KeyT") update({ autopilot: !s.autopilot });
       else if (e.code === "KeyG") update({ gears: s.gears === "auto" ? "manual" : "auto" });
       else if (e.code === "KeyB") sceneRef.current?.resetToRoad();
-      else if (e.code === "KeyH") setHidden((h) => !h);
+      else if (e.code === "KeyL") {
+        const now = performance.now();
+        if (now - lastLampTap.current < 300) { toggleBeam(); lastLampTap.current = -Infinity; }
+        else { toggleLamps(); lastLampTap.current = now; }
+      }
+      else if (e.code === "KeyH") toggleBeam();
+      else if (e.code === "KeyU") setHidden((h) => !h);
       else if (e.code === "KeyO") {
         setSettingsOpen((o) => !o);
       } else if (e.code === "Escape") {
@@ -411,6 +523,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     // in development, or with ?debug in the address: lets a test drive measure the renderer
     if (process.env.NODE_ENV !== "production" || new URLSearchParams(location.search).has("debug")) (window as unknown as { __cruise?: CruiseScene }).__cruise = scene;
     const { sim, audio, ambience, input } = rig;
+    const tyreSound: TyreSound = { slide: 0, surface: "road" };
     const resize = () => scene.resize(canvas.clientWidth || 1, canvas.clientHeight || 1, Math.min(window.devicePixelRatio || 1, maxPixelRatio()));
     resize();
     const ro = new ResizeObserver(resize);
@@ -476,7 +589,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         if (left !== 0) {
           const s = settingsRef.current;
           const first = left < 0;
-          left = scene.warmStep({ hour: hourRef.current, weather: s.weather, camera: s.camera, season: s.season, seasonCycle: s.seasonCycle }, WARM_SLICE_MS, first);
+          left = scene.warmStep({ hour: hourRef.current, weather: s.weather, camera: s.camera, season: s.season, seasonCycle: s.seasonCycle, headlights: s.headlights, beam: s.beam }, WARM_SLICE_MS, first);
           if (first) total = left + 1;
           parts.road = 1 - left / total;
         }
@@ -496,10 +609,14 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     let fpsAt = performance.now();
     let lastGrip = 0;
     let filteredSteer = 0;
+    let lastRumble = 0;
+    const rumbleOptions = { duration: 90, startDelay: 0, weakMagnitude: 0.18, strongMagnitude: 0.08 };
+    const ignoreRumble = () => undefined;
     let driveTime = performance.now() / 1000;
 
     const tick = (now: number) => {
       raf = requestAnimationFrame(tick);
+      const pad = controllerFrame.current(now);
       const s = settingsRef.current;
       // the chosen frame rate: on a screen faster than it, some refreshes are skipped
       const cap = s.fps === "max" ? 0 : Number(s.fps);
@@ -554,18 +671,26 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         {
           const u = scene.surface;
           const surface = u.depth > 0.05 ? "water" : u.offRoad ? "loose" : "road";
-          ambience.update(sim.state.speedKmh, scene.weather.rain, { slide: Math.max(u.slide, Math.max(0, (sim.state.wheelspin ?? 0) - 0.2), sim.state.locked ? 0.8 : 0), surface }, scene.weather.wet, scene.weather.snow ?? 0);
+          const place = scene.soundPlace;
+          audio.setEnclosure(enclosureReverb(place.overhead, place.wall));
+          tyreSound.slide = Math.max(u.slide, Math.max(0, (sim.state.wheelspin ?? 0) - 0.2), sim.state.locked ? 0.8 : 0);
+          tyreSound.surface = surface;
+          ambience.update(sim.state.speedKmh, scene.weather.rain, tyreSound, scene.weather.wet, scene.weather.snow ?? 0, s.camera === "hood", place.passing);
         }
         const keys = steerKeys.current;
-        const targetSteer = clampUnit((STEER_RIGHT.some((k) => keys.has(k)) ? 1 : 0) - (STEER_LEFT.some((k) => keys.has(k)) ? 1 : 0) + touchSteer.current + tiltSteerRef.current);
+        const targetSteer = clampUnit((STEER_RIGHT.some((k) => keys.has(k)) ? 1 : 0) - (STEER_LEFT.some((k) => keys.has(k)) ? 1 : 0) + (controllerUsedRef.current ? padState.current.steer : touchSteer.current + tiltSteerRef.current));
         filteredSteer = filterSteering(filteredSteer, targetSteer, sim.state.speedKmh / 3.6, dt);
       }
       const runningNow = sim.state.ignition === "running";
+      if (controllerUsedRef.current && !scene.paused) {
+        const pad = padState.current;
+        if (pad.lookX || pad.lookY) scene.nudgeOrbit(pad.lookX * dt * 240, pad.lookY * dt * 180);
+      }
       scene.frame(scene.paused ? frameDt : dt, {
         speedKmh: sim.state.speedKmh, reverse: sim.state.gear === -1,
         throttle: sim.input.throttle, brake: sim.input.brake, wheelspin: sim.state.wheelspin ?? 0,
         locked: Boolean(sim.state.locked), handbrake: sim.input.handbrake, steer: filteredSteer, ignition: runningNow,
-      }, { hour: hourRef.current, weather: s.weather, camera: s.camera, season: s.season, seasonCycle: s.seasonCycle });
+      }, { hour: hourRef.current, weather: s.weather, camera: s.camera, season: s.season, seasonCycle: s.seasonCycle, headlights: s.headlights, beam: s.beam });
       // heading back down the road, or up to where it's closed: tell them to turn round
       const warnEl = warnRef.current;
       if (warnEl && warnEl.dataset.kind !== (scene.warning ?? "")) {
@@ -583,6 +708,13 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         sim.bump(hit.share);
         ambience.impact(hit.strength);
         if (hit.strength > 4) navigator.vibrate?.(Math.min(120, hit.strength * 8));
+      }
+      if (pad && !scene.paused && s.controllerRumble && now - lastRumble > 500 &&
+          ((hit && hit.strength > 4) || scene.rumbleSurface && sim.state.speedKmh > 20)) {
+        lastRumble = now;
+        try {
+          void pad.vibrationActuator?.playEffect("dual-rumble", rumbleOptions).catch(ignoreRumble);
+        } catch {}
       }
       // grip readout: what's underfoot, how grippy it is for this car, and any wheelspin or slide
       const gripEl = gripRef.current;
@@ -626,17 +758,27 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     };
 
     // camera orbit: drag on the scene
-    let drag: { x: number; y: number } | null = null;
+    let drag: { x: number; y: number; id: number } | null = null;
     const pd = (e: PointerEvent) => {
-      if (e.pointerType === "touch") return; // fingers are for the pedals
-      drag = { x: e.clientX, y: e.clientY };
+      if (drag || scene.paused || (e.pointerType === "mouse" && e.button !== 0 && e.button !== 2)) return;
+      drag = { x: e.clientX, y: e.clientY, id: e.pointerId };
+      canvas.setPointerCapture(e.pointerId);
     };
     const pm = (e: PointerEvent) => {
-      if (!drag) return;
+      if (!drag || e.pointerId !== drag.id) return;
       scene.nudgeOrbit(e.clientX - drag.x, e.clientY - drag.y);
-      drag = { x: e.clientX, y: e.clientY };
+      drag.x = e.clientX;
+      drag.y = e.clientY;
     };
-    const pu = () => (drag = null);
+    const pu = (e: PointerEvent) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+      drag = null;
+    };
+    const context = (e: Event) => e.preventDefault();
+    canvas.addEventListener("contextmenu", context);
+    canvas.addEventListener("pointercancel", pu);
+    canvas.addEventListener("lostpointercapture", pu);
     canvas.addEventListener("pointerdown", pd);
     window.addEventListener("pointermove", pm);
     window.addEventListener("pointerup", pu);
@@ -654,6 +796,9 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       if (ready) save(); // (not before the world was even built: that would save the start)
       cancelAnimationFrame(raf);
       ro.disconnect();
+      canvas.removeEventListener("contextmenu", context);
+      canvas.removeEventListener("pointercancel", pu);
+      canvas.removeEventListener("lostpointercapture", pu);
       canvas.removeEventListener("pointerdown", pd);
       window.removeEventListener("pointermove", pm);
       window.removeEventListener("pointerup", pu);
@@ -710,7 +855,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   };
 
   return (
-    <main ref={mainRef} className="drive cruise" onContextMenu={blockTouchMenu} data-idle={idle && !settingsOpen ? "1" : undefined} data-hidden={hidden ? "1" : undefined} data-paused={settingsOpen ? "1" : undefined} style={{ "--accent": accent } as React.CSSProperties}>
+    <main ref={mainRef} className="drive cruise" onContextMenu={blockTouchMenu} data-controller={controllerUsed ? "1" : undefined} data-idle={idle && !settingsOpen ? "1" : undefined} data-hidden={hidden ? "1" : undefined} data-paused={settingsOpen ? "1" : undefined} style={{ "--accent": accent } as React.CSSProperties}>
       <canvas ref={canvasRef} className="cruise-canvas" aria-label={`Driving the ${vehicle.name} down an endless road`} />
       <div className="cruise-vignette" aria-hidden />
 
@@ -733,6 +878,8 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
           </p>
         </div>
       )}
+
+      {controllerNote && <p className="cruise-controller-note" role="status">Controller connected</p>}
 
       <header className="drive-header cruise-fade flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1 sm:gap-2">
@@ -817,16 +964,31 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
             <span>avg {trip.s > 5 ? Math.round((trip.m / trip.s) * 3.6) : 0} km/h</span>
             <span>{settings.gears === "auto" ? "Auto" : "Manual"}</span>
           </p>
-          <details className="menu-more"><summary>Key help</summary>
+          <details className="menu-more"><summary>{controllerUsed ? "Controller help" : "Key help"}</summary>
           <dl className="cruise-control-help">
-            {[
+            {(controllerUsed ? [
+              ["RT / R2", "Throttle"],
+              ["LT / L2", "Brake"],
+              ["Left stick", "Steer"],
+              ["A / Cross", "Shift up"],
+              ["X / Square", "Shift down, and from N for reverse"],
+              ["B / Circle", "Handbrake"],
+              ["Y / Triangle", "Camera"],
+              ["Start / Options", "Open / close menu"],
+              ["Back / Select", "Back to road"],
+              ["L3", "Ignition"],
+              ["LB / RB", "Headlights / high beam"],
+              ["D-pad", "Navigate menu"],
+              ["A / B", "Activate / go back"],
+            ] : [
               ["W / S", "Gas / brake"],
               ["A / D", "Steer"],
               ["B", "Back to road"],
               ["E / Q", "Shift, and Q from N for reverse"],
               ["C", "Camera"],
               ["T", "Autopilot"],
-              ["H", "Hide HUD"],
+              ["L / H", "Headlights / high beam"],
+              ["U", "Hide HUD"],
               ["G", "Automatic / manual gears"],
               ["I", "Ignition"],
               ["N", "Neutral"],
@@ -835,7 +997,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
               ["M", "Mute"],
               ["F", "Fullscreen"],
               ["[ / ]", "Previous / next car"],
-            ].map(([k, what]) => (
+            ]).map(([k, what]) => (
               <div key={k}>
                 <kbd className="keycap">{k}</kbd>
                 <span>{what}</span>

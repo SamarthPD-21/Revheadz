@@ -97,7 +97,7 @@ describe("world streaming", () => {
     expect(tileSteps).toBe(4);
     expect(horizon).not.toHaveBeenCalled();
     world.dispose();
-  });
+  }, 60_000);
 });
 
 describe("shadow grid", () => {

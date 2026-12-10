@@ -1055,7 +1055,7 @@ button.menu-option:hover { background: #17171d; }
 .cruise-odo-trip b { color: #e4e4e7; font-weight: 700; }
 /* a lens's gentle fall-off towards the corners, over the 3D view and under the HUD */
 .cruise-vignette { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse 80% 75% at 50% 48%, transparent 58%, rgba(0, 0, 0, 0.32) 100%); }
-.cruise-fps { position: absolute; top: 4.4rem; left: 1rem; z-index: 5; font-family: var(--font-mono); font-size: 0.7rem; color: #a3e635; text-shadow: 0 1px 4px #000; pointer-events: none; }
+.cruise-fps { position: absolute; top: max(calc(var(--hud-top) + 2rem), calc(env(safe-area-inset-top) + 96px)); right: max(14px, env(safe-area-inset-right)); left: auto; margin: 0; z-index: 5; font-family: var(--font-mono); font-size: 0.7rem; color: #a3e635; text-shadow: 0 1px 4px #000; pointer-events: none; }
 .cruise-chips { display: flex; flex-wrap: wrap; gap: 0.3rem; }
 .cruise-chips .chip { padding: 0.2rem 0.55rem; font-size: 0.68rem; }
 .cruise-toggles { justify-content: flex-start; gap: 1rem; padding: 0.2rem 0; }
@@ -1351,4 +1351,10 @@ button.menu-option:hover { background: #17171d; }
   .cruise-quick-note { top: 50%; left: auto; right: calc(100% + 6px); transform: translateY(-50%); }
   .cruise-quick-note { pointer-events: none; }
   .cruise > .drive-header { padding-right: max(64px, calc(env(safe-area-inset-right) + 54px)); }
+}
+
+.cruise[data-controller="1"] .cruise-touch { display: none; }
+.cruise-controller-note { position: absolute; top: max(74px, calc(env(safe-area-inset-top) + 64px)); left: 50%; transform: translateX(-50%); z-index: 42; padding: 6px 12px; border-radius: 12px; background: rgb(9 12 18 / 85%); color: #e4e4e7; font-size: 0.75rem; pointer-events: none; }
+@media (max-width: 520px) {
+  .cruise-fps { top: max(218px, calc(env(safe-area-inset-top) + 208px)); }
 }

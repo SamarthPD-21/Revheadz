@@ -107,6 +107,9 @@ export function SettingsPanel({ settings: s, update, fps, renderScale, accent, c
         <div className="menu-tiles">
           <MenuSection label="Car" value={car.name}>
             {carPicker}
+            <Row label="Headlights" hint="L · LB" />
+            <Segmented label="Headlights" options={[{ id: "auto", label: "Auto" }, { id: "on", label: "On" }, { id: "off", label: "Off" }]} value={s.headlights} onPick={(headlights) => update({ headlights })} />
+            <Segmented label="Beam" options={[{ id: "low", label: "Low" }, { id: "high", label: "High · H / RB" }]} value={s.beam} onPick={(beam) => update({ beam, headlights: "on" })} />
           <Row label="Gearbox" hint="G" />
           <Segmented
             label="Gearbox"
@@ -134,6 +137,7 @@ export function SettingsPanel({ settings: s, update, fps, renderScale, accent, c
             />
           </div>
           <details className="menu-more"><summary>More driving options</summary>
+          <Toggle label="Controller rumble" on={s.controllerRumble} onToggle={() => update({ controllerRumble: !s.controllerRumble })} />
           <Toggle label="Autopilot" on={s.autopilot} onToggle={() => update({ autopilot: !s.autopilot })} />
           <Row label="Driver aids" hint={`${car.name}: ${aidNames(car.aids)}`} />
           <Segmented
@@ -179,6 +183,7 @@ export function SettingsPanel({ settings: s, update, fps, renderScale, accent, c
           <MenuSection label="Camera" value={CAMERA_LABEL[s.camera]}>
             <Segmented label="Camera" options={CAMERA_MODES.map((id) => ({ id, label: CAMERA_LABEL[id] }))} value={s.camera} onPick={(camera) => update({ camera })} />
             <details className="menu-more"><summary>More camera options</summary>
+          <Toggle label="Camera shake" on={s.shake} onToggle={() => update({ shake: !s.shake })} />
           <Row label="Field of view" hint={`${s.fov}°`} />
           <input type="range" min={45} max={85} step={1} value={s.fov} aria-label="Field of view" style={{ accentColor: accent }} onChange={(e) => update({ fov: Number(e.target.value) })} />
             </details>

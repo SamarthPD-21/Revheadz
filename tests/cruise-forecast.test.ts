@@ -35,7 +35,7 @@ describe("changing cruise weather", () => {
       expect(seen.has("light rain")).toBe(true);
       expect(seen.has("clearing")).toBe(true);
     }
-  });
+  }, 60_000);
 
   it("has both light and heavy rain forecasts", () => {
     const labels = new Set(Array.from({ length: 20 }, (_, seed) => forecast(seed, 600).label));

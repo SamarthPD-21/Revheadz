@@ -13,7 +13,7 @@ function fixture() {
   camera.position.set(12, 4, -6);
   camera.lookAt(0, 1, 0);
   const state = {
-    camera, scene: new Scene(), carRoot: new Group(), car: { length: 4.5 },
+    camera, cameraHeight: () => 0, scene: new Scene(), carRoot: new Group(), car: { length: 4.5 },
     time: 14, lookTime: 14, previewHour: false, distance: 100, s: 40, yaw: 0.3, pauseActive: false, resumeFrame: false,
     pauseMotion: false, pauseAngle: 0, pauseCamera: null, seed: 42,
     orbit: { yaw: 0.1, pitch: 0.2, at: 10 },
