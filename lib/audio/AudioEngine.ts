@@ -37,6 +37,7 @@ type Status = "idle" | "loading" | "ready" | "error";
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
+  private reflection: GainNode | null = null;
   private compressor: DynamicsCompressorNode | null = null;
   private lowpass: BiquadFilterNode | null = null;
   private onBus: GainNode | null = null;
@@ -170,6 +171,19 @@ export class AudioEngine {
     this.engineBus = ctx.createGain();
     this.engineBus.gain.value = 0;
     this.lowpass.connect(this.engineBus).connect(this.compressor);
+
+    const delay = ctx.createDelay(0.2);
+    delay.delayTime.value = 0.047;
+    const reflectionFilter = ctx.createBiquadFilter();
+    reflectionFilter.type = "lowpass";
+    reflectionFilter.frequency.value = 2600;
+    const feedback = ctx.createGain();
+    feedback.gain.value = 0.28;
+    this.reflection = ctx.createGain();
+    this.reflection.gain.value = 0;
+    this.engineBus.connect(delay).connect(reflectionFilter);
+    reflectionFilter.connect(feedback).connect(delay);
+    reflectionFilter.connect(this.reflection).connect(this.compressor);
 
     this.loopsBus = ctx.createGain();
     this.idleBus = ctx.createGain();
@@ -340,6 +354,10 @@ export class AudioEngine {
     if (this.ctx && this.master) ramp(this.master.gain, this.volume * dbToGain(this.audio.masterGainDb), this.ctx, 0.03);
   }
 
+  setEnclosure(wet: number): void {
+    if (this.ctx && this.reflection) ramp(this.reflection.gain, Math.min(0.75, Math.max(0, wet)), this.ctx, 0.3);
+  }
+
   handleEvent(e: SimEvent): void {
     // Shifts are heard through the engine note itself (rpm drop, rev-match blip); no clunks or cracks.
     // (a stall is heard as the stop that follows it)
@@ -445,6 +463,7 @@ export class AudioEngine {
     this.statusListeners.clear();
     const ctx = this.ctx;
     this.ctx = null;
+    this.reflection = null;
     if (ctx && ctx.state !== "closed") void ctx.close();
   }
 }

@@ -1,3 +1,4 @@
+import { passByGain, windCutoff, windGain } from "../../lib/audio/spatial";
 import { ramp } from "../../lib/audio/util";
 
 export const looseTyreGain = (speedKmh: number) => 0.065 * Math.min(1, (Math.abs(speedKmh) / 75) ** 1.5);
@@ -16,12 +17,15 @@ export interface TyreSound {
  * tyres squealing when they slide and, in the rain, the hiss of it falling and of tyres on a
  * wet road. Filtered noise, so it never loops audibly. Created from a tap, like the engine.
  */
+const ROAD_TYRES: TyreSound = { slide: 0, surface: "road" };
+
 export class Ambience {
   private ctx: AudioContext | null = null;
   private wind: { filter: BiquadFilterNode; gain: GainNode } | null = null;
   private rain: { gain: GainNode; spray: GainNode } | null = null;
   private master: GainNode | null = null;
   private road: { drone: GainNode; droneF: BiquadFilterNode; crunch: GainNode; squeal: GainNode; squealF: BiquadFilterNode } | null = null;
+  private whoosh: GainNode | null = null;
   private volume = 0.8;
   private noise: AudioBuffer | null = null;
 
@@ -70,6 +74,14 @@ export class Ambience {
     src(1).connect(wf).connect(wg).connect(this.master);
     this.wind = { filter: wf, gain: wg };
 
+    const pf = ctx.createBiquadFilter();
+    pf.type = "bandpass";
+    pf.frequency.value = 1100;
+    pf.Q.value = 0.6;
+    this.whoosh = ctx.createGain();
+    this.whoosh.gain.value = 0;
+    src(1.13).connect(pf).connect(this.whoosh).connect(this.master);
+
     const rf = ctx.createBiquadFilter();
     rf.type = "highpass";
     rf.frequency.value = 1800;
@@ -116,7 +128,7 @@ export class Ambience {
     if (this.ctx && this.master) ramp(this.master.gain, v, this.ctx, 0.05);
   }
 
-  update(speedKmh: number, raining: boolean | number, tyres: TyreSound = { slide: 0, surface: "road" }, wet = Number(raining), snow = 0): void {
+  update(speedKmh: number, raining: boolean | number, tyres: TyreSound = ROAD_TYRES, wet = Number(raining), snow = 0, bonnet = false, passingDistance = Infinity): void {
     speedKmh = Math.abs(speedKmh);
     const ctx = this.ctx;
     if (!ctx || !this.wind || !this.rain) return;
@@ -132,9 +144,9 @@ export class Ambience {
       ramp(road.squeal.gain, squeal * squeal * 0.9, ctx, 0.06);
       ramp(road.squealF.frequency, 900 + 300 * tyres.slide + 60 * Math.sin(ctx.currentTime * 23), ctx, 0.05);
     }
-    const v = Math.min(1, speedKmh / 260);
-    ramp(this.wind.gain.gain, 0.02 + 0.55 * v * v + snow * 0.025, ctx, 0.2);
-    ramp(this.wind.filter.frequency, (220 + 2400 * v) * (1 - snow * 0.35), ctx, 0.2);
+    ramp(this.wind.gain.gain, windGain(speedKmh, bonnet, Number(raining), snow, ctx.currentTime), ctx, 0.2);
+    ramp(this.wind.filter.frequency, windCutoff(speedKmh, snow), ctx, 0.2);
+    if (this.whoosh) ramp(this.whoosh.gain, passByGain(speedKmh, passingDistance) * (bonnet ? 0.55 : 1), ctx, 0.025);
     ramp(this.rain.gain.gain, Number(raining) * 0.16, ctx, 0.8);
     ramp(this.rain.spray.gain, wet * (tyres.surface === "loose" ? 0.08 : 0.35) * Math.min(1, speedKmh / 120), ctx, 0.3);
   }
@@ -181,6 +193,7 @@ export class Ambience {
     this.ctx = null;
     this.wind = this.rain = null;
     this.road = null;
+    this.whoosh = null;
     if (ctx && ctx.state !== "closed") void ctx.close();
   }
 }
