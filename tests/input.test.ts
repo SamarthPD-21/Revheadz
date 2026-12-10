@@ -82,6 +82,21 @@ describe("InputManager", () => {
     expect(e.defaultPrevented).toBe(false);
   });
 
+  it("combines controller pedals with keys and clears controller levels on blur and detach", () => {
+    const { input, out, press, target } = setup();
+    input.setController(0.4, 0.3, true);
+    press("keydown", "KeyW");
+    input.apply(out);
+    expect(out).toEqual({ throttle: 1, brake: 0.3, handbrake: true });
+    target.dispatchEvent(new Event("blur"));
+    input.apply(out);
+    expect(out).toEqual({ throttle: 0, brake: 0, handbrake: false });
+    input.setController(0.5, 0.2, true);
+    input.detach(target as unknown as Window);
+    input.apply(out);
+    expect(out).toEqual({ throttle: 0, brake: 0, handbrake: false });
+  });
+
   it("does not hijack browser shortcuts", () => {
     const { handlers, press } = setup();
     const e = press("keydown", "KeyI", { ctrlKey: true });

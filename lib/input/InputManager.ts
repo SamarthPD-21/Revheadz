@@ -23,6 +23,10 @@ export class InputManager {
   private keys = new Set<string>();
   private touchThrottle = 0;
   private touchBrake = false;
+  private controllerThrottle = 0;
+  private controllerBrake = 0;
+  private controllerHandbrake = false;
+  private readonly currentLevels: SimInput = { throttle: 0, brake: 0, handbrake: false };
   private blipUntil = 0;
   private attached = false;
 
@@ -56,20 +60,29 @@ export class InputManager {
     this.touchBrake = on;
   }
 
+  setController(throttle: number, brake: number, handbrake: boolean): void {
+    this.controllerThrottle = Math.min(1, Math.max(0, throttle));
+    this.controllerBrake = Math.min(1, Math.max(0, brake));
+    this.controllerHandbrake = handbrake;
+  }
+
   blip(now = performance.now()): void {
     this.blipUntil = now + BLIP_MS;
   }
 
   /** Current throttle and brake, whichever device they come from (keyboard, touch, blip). */
   levels(now = performance.now()): SimInput {
-    let throttle = this.touchThrottle;
+    let throttle = Math.max(this.touchThrottle, this.controllerThrottle);
     for (const k of THROTTLE_KEYS) if (this.keys.has(k)) throttle = 1;
     if (now < this.blipUntil) throttle = Math.max(throttle, BLIP_THROTTLE);
     let brake = this.touchBrake;
     for (const k of BRAKE_KEYS) if (this.keys.has(k)) brake = true;
     // spacebar: hold for the handbrake (locks the rear wheels)
-    const handbrake = this.keys.has("Space");
-    return { throttle, brake: brake ? 1 : 0, handbrake };
+    const handbrake = this.keys.has("Space") || this.controllerHandbrake;
+    this.currentLevels.throttle = throttle;
+    this.currentLevels.brake = brake ? 1 : this.controllerBrake;
+    this.currentLevels.handbrake = handbrake;
+    return this.currentLevels;
   }
 
   /** True while a keyboard key (KeyboardEvent.code) is held. */
@@ -95,6 +108,7 @@ export class InputManager {
   };
 
   private clear = () => {
+    this.setController(0, 0, false);
     this.keys.clear();
     this.touchThrottle = 0;
     this.touchBrake = false;
