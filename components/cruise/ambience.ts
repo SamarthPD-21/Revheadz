@@ -1,3 +1,4 @@
+import { roadRoarGain, roadRoarHz, type RoadSurface } from "../../lib/cruise/roadFeel";
 import { passByGain, windCutoff, windGain } from "../../lib/audio/spatial";
 import { ramp } from "../../lib/audio/util";
 
@@ -7,6 +8,9 @@ export const looseTyreGain = (speedKmh: number) => 0.065 * Math.min(1, (Math.abs
 export interface TyreSound {
   /** 0-1 how hard they're sliding (a drift, scrubbing wide) or spinning. */
   slide: number;
+  roadSurface?: RoadSurface;
+  rumble?: number;
+  joint?: number;
   /** What's under them. */
   surface: "road" | "loose" | "water";
 }
@@ -25,6 +29,7 @@ export class Ambience {
   private rain: { gain: GainNode; spray: GainNode } | null = null;
   private master: GainNode | null = null;
   private road: { drone: GainNode; droneF: BiquadFilterNode; crunch: GainNode; squeal: GainNode; squealF: BiquadFilterNode } | null = null;
+  private contact: { gain: GainNode; filter: BiquadFilterNode } | null = null;
   private whoosh: GainNode | null = null;
   private volume = 0.8;
   private noise: AudioBuffer | null = null;
@@ -120,6 +125,13 @@ export class Ambience {
     const qg = ctx.createGain();
     qg.gain.value = 0;
     src(1).connect(qf).connect(qg).connect(this.master);
+    const contactF = ctx.createBiquadFilter();
+    contactF.type = "lowpass";
+    contactF.frequency.value = 150;
+    const contactG = ctx.createGain();
+    contactG.gain.value = 0;
+    src(0.75).connect(contactF).connect(contactG).connect(this.master);
+    this.contact = { gain: contactG, filter: contactF };
     this.road = { drone: dg, droneF: df, crunch: cg, squeal: qg, squealF: qf };
   }
 
@@ -136,13 +148,24 @@ export class Ambience {
     if (road) {
       const moving = Math.min(1, speedKmh / 140);
       const onRoad = tyres.surface === "road";
-      ramp(road.drone.gain, onRoad ? 0.05 + 0.4 * moving : 0.02, ctx, 0.15);
-      ramp(road.droneF.frequency, 80 + 140 * moving, ctx, 0.2);
+      ramp(road.drone.gain, onRoad ? roadRoarGain(tyres.roadSurface ?? "aged", speedKmh) : 0.02 * moving, ctx, 0.15);
+      ramp(road.droneF.frequency, roadRoarHz(tyres.roadSurface ?? "aged", speedKmh), ctx, 0.2);
       ramp(road.crunch.gain, tyres.surface === "loose" ? looseTyreGain(speedKmh) : 0, ctx, 0.35);
       // a squeal on tarmac only; it wavers in pitch as the tyres chatter
       const squeal = onRoad && speedKmh > 3 ? Math.min(1, tyres.slide * 1.3) : 0;
       ramp(road.squeal.gain, squeal * squeal * 0.9, ctx, 0.06);
       ramp(road.squealF.frequency, 900 + 300 * tyres.slide + 60 * Math.sin(ctx.currentTime * 23), ctx, 0.05);
+    }
+    if (this.contact) {
+      const contact = this.contact;
+      const joint = tyres.joint ?? 0;
+      const rumble = tyres.surface === "road" ? tyres.rumble ?? 0 : 0;
+      ramp(contact.filter.frequency, 100 + 150 * rumble, ctx, 0.04);
+      if (joint > 0) {
+        contact.gain.gain.cancelScheduledValues(ctx.currentTime);
+        contact.gain.gain.setValueAtTime(0.14 * joint, ctx.currentTime);
+        contact.gain.gain.setTargetAtTime(0, ctx.currentTime + 0.008, 0.025);
+      } else ramp(contact.gain.gain, 0.16 * rumble * (0.65 + 0.35 * Math.sin(ctx.currentTime * Math.min(110, speedKmh / 3.6 / 0.8) * Math.PI * 2)), ctx, 0.025);
     }
     ramp(this.wind.gain.gain, windGain(speedKmh, bonnet, Number(raining), snow, ctx.currentTime), ctx, 0.2);
     ramp(this.wind.filter.frequency, windCutoff(speedKmh, snow), ctx, 0.2);
@@ -194,6 +217,7 @@ export class Ambience {
     this.wind = this.rain = null;
     this.road = null;
     this.whoosh = null;
+    this.contact = null;
     if (ctx && ctx.state !== "closed") void ctx.close();
   }
 }

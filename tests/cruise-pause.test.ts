@@ -23,6 +23,8 @@ function fixture() {
     world: { setSeason: vi.fn(), setLight: vi.fn(), setSnow: vi.fn(), update: vi.fn(), animate: vi.fn() },
     atmo: { set: vi.fn(), follow: vi.fn(), hemi: { color: new Color() }, light: { night: 0, wet: 0, elevation: 1 } },
     reflections: { setLight: vi.fn() }, renderer: { shadowMap: { needsUpdate: false }, render: vi.fn(), getPixelRatio: () => 1 },
+    speedBlur: { enabled: false, uniforms: { amount: { value: 0 } } },
+    updateRoadFeedback: vi.fn(),
     composer: { render: vi.fn() }, size: { w: 844, h: 390 },
     prevV: 20, accelSm: 0, pitch: 0, pitchVel: 0,
     drive: vi.fn(), place: vi.fn(), updateLights: vi.fn(), placeCamera: vi.fn(), updateRain: vi.fn(),

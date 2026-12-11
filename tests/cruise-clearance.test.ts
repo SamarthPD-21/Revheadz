@@ -133,12 +133,13 @@ describe("road clearance", () => {
       dist.prepare(p.x - 200, p.z - 200, p.x + 200, p.z + 200, WILD_M);
       const chunk = built.buildChunk(Math.floor(s / 100));
       chunk.traverse((o) => {
-        if (!(o instanceof THREE.InstancedMesh) || o.name === "bridge piers") return;
+        if (!(o instanceof THREE.InstancedMesh) || ["bridge piers", "expansion joints", "bend rumble strips"].includes(o.name)) return;
         const vertices = o.geometry.getAttribute("position");
         let radius = 0;
         for (let i = 0; i < vertices.count; i++) radius = Math.max(radius, Math.hypot(vertices.getX(i), vertices.getZ(i)));
         for (let i = 0; i < o.count; i++) {
           o.getMatrixAt(i, m);
+          if (o.name === "distance markers and gantries" && m.elements[5] < 1 && m.elements[13] + chunk.position.y - land.road.at(s).y > 6) continue;
           const [d] = dist.terrainQuery(m.elements[12] + chunk.position.x, m.elements[14] + chunk.position.z);
           expect(d).toBeGreaterThanOrEqual(roadsideClearance(dist.halfWidth, radius) - 0.02);
           count++;

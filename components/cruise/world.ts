@@ -1,3 +1,5 @@
+import { RoadDetails } from "./roadDetails";
+import { roadSurfaceAt } from "../../lib/cruise/roadFeel";
 import { AcousticChunk, type AcousticSample } from "../../lib/cruise/acoustics";
 import * as THREE from "three";
 import { SEASONS, type Season } from "../../lib/cruise/seasons";
@@ -189,7 +191,14 @@ function roadTexture(solid = false, highway = false): THREE.CanvasTexture {
     }
     x.stroke();
   }
+  for (let i = 0; i < 1500; i++) {
+    x.fillStyle = "rgba(45,45,42,0.1)";
+    x.fillRect(rand() * W, rand() * H, 1, 2);
+  }
   const t = new THREE.CanvasTexture(c);
+  t.generateMipmaps = true;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.magFilter = THREE.LinearFilter;
   t.wrapS = THREE.ClampToEdgeWrapping;
   t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = THREE.SRGBColorSpace;
@@ -386,6 +395,7 @@ export class World {
   private readonly woodland: ReturnType<typeof gradientNoise>;
   private readonly snowCover = { value: 0 };
   private readonly terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0, envMapIntensity: 0.35 });
+  private readonly roadDetails: RoadDetails;
   private readonly highwayMat: THREE.MeshStandardMaterial;
   private readonly roadMat: THREE.MeshStandardMaterial;
   /** The same road with a solid centre line, for the bends. */
@@ -464,15 +474,16 @@ export class World {
     this.barriers = new Barriers(land);
     this.farDist = new RoadDistance(land.road);
     const highwayTex = roadTexture(false, true);
+    this.roadDetails = new RoadDetails(maxAnisotropy);
     highwayTex.anisotropy = maxAnisotropy;
-    this.highwayMat = new THREE.MeshStandardMaterial({ map: highwayTex, roughness: 0.88, metalness: 0, envMapIntensity: 0.25 });
+    this.highwayMat = new THREE.MeshStandardMaterial({ map: highwayTex, vertexColors: true, roughness: 0.88, metalness: 0, envMapIntensity: 0.25 });
     const tex = roadTexture();
     const solidTex = roadTexture(true);
     solidTex.anisotropy = maxAnisotropy;
-    this.roadMatSolid = new THREE.MeshStandardMaterial({ map: solidTex, roughness: 0.88, metalness: 0, envMapIntensity: 0.25 });
+    this.roadMatSolid = new THREE.MeshStandardMaterial({ map: solidTex, vertexColors: true, roughness: 0.88, metalness: 0, envMapIntensity: 0.25 });
     this.chevronMats = [chevronMaterial(1), chevronMaterial(-1)];
     tex.anisotropy = maxAnisotropy;
-    this.roadMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.88, metalness: 0, envMapIntensity: 0.25 });
+    this.roadMat = new THREE.MeshStandardMaterial({ map: tex, vertexColors: true, roughness: 0.88, metalness: 0, envMapIntensity: 0.25 });
     for (const mat of [this.roadMat, this.roadMatSolid, this.highwayMat]) {
       mat.onBeforeCompile = (shader) => {
         shader.uniforms.uSeason = this.season;
@@ -1501,15 +1512,22 @@ export class World {
     const cols = SECTION.length;
     const pos: number[] = [];
     const uv: number[] = [];
+    const roadColors: number[] = [];
     for (let i = 0; i <= CHUNK; i++) {
       const s = (i0 + i) * STEP;
       const p = road.at(s, this.pt);
       const [rx, rz] = rightOf(p.heading);
+      const surface = roadSurfaceAt(s, bridgeAt(p, (x, z) => this.land.hills(x, z), (x, z) => this.land.supportHeight(x, z)), p.halfWidth ?? ROAD_HALF);
       for (const [baseD, dy, u] of SECTION) {
         const half = p.halfWidth!;
         const d = Math.abs(baseD) <= ROAD_HALF ? baseD * half / ROAD_HALF : Math.sign(baseD) * (Math.abs(baseD) + half - ROAD_HALF);
         pos.push(p.x + rx * d - ox, surfaceY(p, d) + dy - oy, p.z + rz * d - oz);
         uv.push(u, s / DASH_PERIOD);
+        const phase = s / 37;
+        const patch = 1 - 0.09 * Math.pow(Math.max(0, Math.sin(phase) * Math.sin(phase * 0.71 + u * 9)), 4);
+        const tint = surface === "fresh" ? 0.82 : surface === "concrete" ? 1.4 : surface === "bridge" ? 1.18 : 1;
+        const color = Math.abs(baseD) <= ROAD_HALF && u > 0.12 && u < 0.88 && Math.abs(u - 0.5) > 0.025 ? tint * patch : 1;
+        roadColors.push(color, color, color);
       }
     }
     const idx: number[] = [];
@@ -1522,6 +1540,7 @@ export class World {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
     geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+    geo.setAttribute("color", new THREE.Float32BufferAttribute(roadColors, 3));
     geo.setIndex(idx);
     geo.computeVertexNormals();
     yield;
@@ -1538,6 +1557,8 @@ export class World {
     const deck: number[] = [];
     const support = (x: number, z: number) => this.land.supportHeight(x, z);
     const elevated = (p: RoadPoint) => bridgeAt(p, (x, z) => this.land.hills(x, z), support);
+    this.roadDetails.build(group, i0 * STEP, (i0 + CHUNK) * STEP, (s) => road.at(s), elevated);
+    yield;
     const approach = (p: RoadPoint): boolean | number => elevated(p) ? true : abutmentBlend(bridgeClearance(p, (x, z) => this.land.hills(x, z), support));
     const boundary = (s: number) => {
       let lo = s, hi = s + STEP;
@@ -1893,6 +1914,7 @@ export class World {
       if (o instanceof THREE.InstancedMesh) o.dispose();
       if (o instanceof THREE.Mesh) o.geometry.dispose();
     });
+    this.roadDetails.dispose();
     this.postGeo.dispose();
     this.reflectorGeo.dispose();
     this.railPostGeo.dispose();

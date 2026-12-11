@@ -1,3 +1,6 @@
+import { RoadFeedback, speedBlurAmount, windBuffet } from "../../lib/cruise/roadFeel";
+import { bridgeAt } from "../../lib/cruise/verge";
+import { speedBlurPass } from "./speedBlur";
 import type { AcousticSample } from "../../lib/cruise/acoustics";
 import { HeadlampRoadGlow } from "./carLighting";
 import { headlightsOn, type Headlights, type Beam } from "../../lib/cruise/headlights";
@@ -43,6 +46,7 @@ export interface Graphics {
   /** Field of view, degrees. */
   fov: number;
   shake?: boolean;
+  motionBlur?: boolean;
 }
 
 /** What the scene needs from the car and the driver each frame. */
@@ -113,6 +117,11 @@ export class CruiseScene {
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(60, 1, 0.1, 9000);
   private readonly composer: EffectComposer;
+  private readonly speedBlur = speedBlurPass();
+  private blurAllowed = false;
+  readonly roadFeedback = new RoadFeedback();
+  private readonly feelHills = (x: number, z: number) => this.land.hills(x, z);
+  private readonly feelSupport = (x: number, z: number) => this.land.supportHeight(x, z);
   private readonly bloom: UnrealBloomPass;
   private readonly land: Landscape;
   private readonly world: World;
@@ -320,6 +329,7 @@ export class CruiseScene {
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.35, 0.55, 0.92);
     this.composer.addPass(this.bloom);
+    this.composer.addPass(this.speedBlur);
     this.composer.addPass(new OutputPass());
   }
 
@@ -540,6 +550,14 @@ export class CruiseScene {
     this.bloomAllowed = g.bloom;
     this.fovBase = g.fov;
     this.shakeAllowed = g.shake ?? true;
+    this.blurAllowed = (g.motionBlur ?? false) && this.shakeAllowed;
+    const samples = this.blurAllowed ? Math.min(4, this.renderer.capabilities.maxSamples) : 0;
+    for (const target of [this.composer.renderTarget1, this.composer.renderTarget2]) {
+      if (target.samples !== samples) {
+        target.dispose();
+        target.samples = samples;
+      }
+    }
     // the light is worked out again next frame (shadows and glow go with it)
     this.lastHour = NaN;
   }
@@ -609,7 +627,7 @@ export class CruiseScene {
   }
 
   get rumbleSurface(): boolean {
-    return (!!this.footing && !this.footing.road) || Math.abs(this.heave.velocity) > 0.65;
+    return (!!this.footing && !this.footing.road) || Math.abs(this.heave.velocity) > 0.65 || this.roadFeedback.rumble > 0.1 || this.roadFeedback.joint > 0;
   }
 
   private readonly acousticSample: AcousticSample = { overhead: Infinity, wall: Infinity, passing: Infinity };
@@ -691,6 +709,8 @@ export class CruiseScene {
     this.world.update(this.camera.position.x, this.camera.position.z, this.s);
     this.atmo.follow(this.camera.position, car, this.time);
     this.renderer.shadowMap.needsUpdate = true;
+    this.speedBlur.enabled = false;
+    this.bloom.enabled = this.bloomOn;
     if (this.bloomOn) this.composer.render(0);
     else this.renderer.render(this.scene, this.camera);
   }
@@ -721,6 +741,7 @@ export class CruiseScene {
     this.pitch += this.pitchVel * dt;
 
     this.place(dt, drive);
+    this.updateRoadFeedback(dt, drive.speedKmh);
     const heading = this.yaw;
     this.world.update(this.camera.position.x, this.camera.position.z, this.s);
     this.updateLights(drive);
@@ -735,8 +756,17 @@ export class CruiseScene {
     this.puffs.update(dt, 0.3 + 0.7 * (1 - this.atmo.light.night), this.size.h * this.renderer.getPixelRatio(), this.camera.fov);
     this.atmo.follow(this.camera.position, this.carRoot.position, this.time);
     this.renderer.shadowMap.needsUpdate = true;
-    if (this.bloomOn) this.composer.render(dt);
+    this.speedBlur.uniforms.amount.value = speedBlurAmount(drive.speedKmh, this.blurAllowed && (look.camera === "chase" || look.camera === "far" || look.camera === "hood"));
+    this.speedBlur.enabled = this.speedBlur.uniforms.amount.value > 0;
+    this.bloom.enabled = this.bloomOn;
+    if (this.bloomOn || this.speedBlur.enabled) this.composer.render(dt);
     else this.renderer.render(this.scene, this.camera);
+  }
+
+  private updateRoadFeedback(dt: number, speedKmh: number): void {
+    const feelPoint = this.land.road.at(this.s, this.pt);
+    this.roadFeedback.step(this.s, bridgeAt(feelPoint, this.feelHills, this.feelSupport), feelPoint.halfWidth ?? roadHalfAt(this.s), feelPoint.curvature, this.footing?.d ?? this.lane, this.car.width, speedKmh, !!this.footing?.road && !this.airborne, dt);
+    this.carRoot.position.y += this.roadFeedback.bump + this.roadFeedback.rumble * 0.002 * Math.sin(this.s * Math.PI * 2 / 0.8);
   }
 
   /** What's under the tyres, and its grip for an ordinary road tyre. */
@@ -1480,6 +1510,11 @@ export class CruiseScene {
       this.camera.rotateX(suspension + amplitude * Math.sin(this.time * 13.1));
       this.camera.rotateY(amplitude * 0.4 * Math.sin(this.time * 11.3 + 1.3));
     }
+    if (this.shakeAllowed && (this.camMode === "chase" || this.camMode === "far" || this.camMode === "hood")) {
+      const buffet = windBuffet(this.followRig.input.speed * 3.6, this.time);
+      this.camera.rotateX(buffet);
+      this.camera.rotateY(buffet * 0.45);
+    }
     if (snap) this.jolt = 0;
     else this.jolt *= Math.exp(-12 * dt);
     if (this.shakeAllowed) this.camera.rotateX(this.jolt * 0.006 * Math.sin(this.time * 32));
@@ -1628,6 +1663,7 @@ export class CruiseScene {
     this.puffs.dispose();
     this.flames.dispose();
     this.skids.dispose();
+    this.speedBlur.dispose();
     this.composer.dispose();
     this.renderer.dispose();
   }

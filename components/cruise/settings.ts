@@ -108,5 +108,6 @@ export function graphicsOf(s: Settings): Graphics {
     clouds: s.clouds,
     fov: s.fov,
     shake: s.shake,
+    motionBlur: s.distance === "far" || s.distance === "extreme",
   };
 }

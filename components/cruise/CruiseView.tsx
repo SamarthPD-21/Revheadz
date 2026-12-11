@@ -675,6 +675,9 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
           audio.setEnclosure(enclosureReverb(place.overhead, place.wall));
           tyreSound.slide = Math.max(u.slide, Math.max(0, (sim.state.wheelspin ?? 0) - 0.2), sim.state.locked ? 0.8 : 0);
           tyreSound.surface = surface;
+          tyreSound.roadSurface = scene.roadFeedback.surface;
+          tyreSound.rumble = scene.roadFeedback.rumble;
+          tyreSound.joint = scene.roadFeedback.joint;
           ambience.update(sim.state.speedKmh, scene.weather.rain, tyreSound, scene.weather.wet, scene.weather.snow ?? 0, s.camera === "hood", place.passing);
         }
         const keys = steerKeys.current;
