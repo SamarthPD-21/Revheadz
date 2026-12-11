@@ -1,0 +1,19 @@
+# Driving feel
+
+Keep long drives calm, with enough drivetrain detail to make each car feel distinct.
+
+Research and choices:
+
+- [Porsche's GT3 technical notes](https://newsroom.porsche.com/dam/jcr%3Af67ebd45-3aa7-4bf9-9c6a-78d336603b7e/2022%20Porsche%20911%20GT3%20Press%20Kit.pdf) describe millisecond PDK shifts with little interruption. Cruise DCTs use their configured shift time within 80–150 ms, including handover and engagement. Manuals retain an open-clutch cut, automated manuals their longer interruption, and converter automatics their softer overlap and launch multiplication.
+- [MIT's automatic transmission explanation](https://web.mit.edu/2.972/www/reports/automatic_transmission/automatic_transmission.html) explains fluid coupling and torque multiplication. Preserve the existing converter slip and coupling model. Keep kickdown under the cruise gear scheduler so it shares the same cooldown as other changes.
+- [Garrett's turbocharging notes](https://www.garrettmotion.com/ru/news/newsroom/article/turbocharging-facts-from-garrett-motion/) distinguish response delay from engine-speed boost threshold. Preserve the existing per-car spool threshold, lag, boost whistle and vent sounds. Naturally aspirated engines keep the spec-derived rising power curve; boosted curves retain their torque plateau. Engine braking remains gear-dependent.
+- [Forza's audio discussion](https://forza.net/news/forza-motorsport-audio-updates) describes sound assembled at runtime from physics. Preserve the audible downshift blip, load transitions, start/stop recordings and limiter cuts. Avoid adding generic gear whine to every road car; gearbox construction and cabin isolation differ too much.
+- [BeamNG's steering guidance](https://docs.beamng.com/support/hardware/steering_wheel_setup/) and [Forza's wheel guidance](https://support.forza.net/hc/en-us/articles/21423900676371-Forza-Motorsport-Advanced-Wheel-Tuning) connect steering feedback to the chassis. Retain speed-sensitive lock and tyre-based slide recovery. Reduce the delay from stacked input filters, unwind faster at speed, and let tiny neutral-stick noise self-centre. Keyboard, touch, tilt and controller use the same path.
+
+Start-up uses one ignition press: instruments sweep while the starter turns, then the engine catches above idle and settles into its existing small idle hunt. Cranking lasts roughly 0.7–1.1 seconds depending on cylinder count and warmth. Warmth builds over 45 seconds and cools over four minutes; it is transient, with no new saved setting. Race engines get an absolute flare cap. Shutdown keeps the existing crank decay, stop sound and unpowered rev counter; a rolling car in gear continues to turn the engine mechanically. An open clutch prevents a manual from stalling.
+
+Automatic driving holds the gear through meaningful cornering, permits a protective upshift at redline, and downshifts under braking only when the lower gear has room. Uphill demand delays upshifts; a 1.2-second shared cooldown and landing-rpm margin reduce hunting. Reverse remains driver-selected.
+
+Hard loaded upshifts create a short bounded body-pitch pulse and a much smaller camera pulse. Camera feedback respects the shake setting. Existing suspension roll, squat and dive remain driven by acceleration and axle loads. A 25 ms driveline take-up eases torque reapplication after lift or clutch opening. Existing low-grip launch slip and traction control remain bounded; manual clutch input lets the engine free-rev while disengaged, without extra controls.
+
+No graphics presets, MSAA, vegetation, geometry, materials or stored cruise preferences change. New feedback uses scalar state and existing transforms, with no new per-frame objects; torque calculations no longer create closures at each physics step. Physics stays at 120 Hz. A steady 60 fps still needs measurement on the target device and route.

@@ -44,11 +44,11 @@ export class SpeedHold {
  * pressing on), down when they sag or when more power is asked for and the next gear down
  * has room. Call every frame; returns the new "last shift" time.
  */
-export function autoShift(sim: Simulation, cfg: VehicleConfig, throttle: number, now: number, lastShift: number): number {
+export function autoShift(sim: Simulation, cfg: VehicleConfig, throttle: number, now: number, lastShift: number, lateralAccel = 0): number {
   const s = sim.state;
   // Reverse is driver-selected and must never be shifted by the automatic gearbox logic.
   if (s.gear < 0) return lastShift;
-  if (s.ignition !== "running" || s.shifting || now - lastShift < 0.5) return lastShift;
+  if (s.ignition !== "running" || s.shifting || !sim.automaticReady || now - lastShift < (sim.model ? 1.2 : 0.5)) return lastShift;
   const ratios = cfg.gearbox.ratios;
   const top = ratios.length;
   const red = cfg.engine.redlineRpm;
@@ -63,8 +63,11 @@ export function autoShift(sim: Simulation, cfg: VehicleConfig, throttle: number,
   // the revs below which it changes down; up-changes must land comfortably above it
   const floor = Math.max(cfg.engine.idleRpm * 1.5, red * 0.3);
   // gentle throttle: change up early and cruise low; flat out: use the revs
-  const upAt = red * (0.45 + 0.52 * Math.pow(Math.min(1, throttle), 1.5));
-  if (g < top && s.rpm > upAt) {
+  const demand = Math.min(1, throttle + Math.max(0, sim.input.grade ?? 0) * 2);
+  const upAt = red * (0.45 + 0.52 * Math.pow(demand, 1.5));
+  const cornering = Math.abs(lateralAccel) > 2;
+  const braking = sim.input.brake > 0.2;
+  if (g < top && s.rpm > upAt && !braking && (!cornering || s.rpm > red * 0.99)) {
     const next = (s.rpm * ratios[g]) / ratios[g - 1];
     if (next > floor * 1.15) {
       sim.shiftUp();
@@ -75,7 +78,8 @@ export function autoShift(sim: Simulation, cfg: VehicleConfig, throttle: number,
     const lower = (s.rpm * ratios[g - 2]) / ratios[g - 1];
     const lugging = s.rpm < floor;
     const kick = throttle > 0.85 && s.rpm < red * 0.55 && lower < red * 0.85;
-    if ((lugging && s.speedKmh > 3) || kick) {
+    const slowing = braking && s.rpm < red * 0.42 && lower < red * 0.65 && s.speedKmh > 12;
+    if ((lugging && s.speedKmh > 3) || (kick && !cornering) || (slowing && !cornering)) {
       sim.shiftDown();
       return now;
     }

@@ -2,6 +2,8 @@ export type IgnitionState = "off" | "cranking" | "running";
 
 export interface SimState {
   rpm: number;
+  startProgress?: number;
+  shiftImpulse?: number;
   throttle: number;
   load: number;
   /** -1 = reverse (Cruise only), 0 = neutral, 1..n */

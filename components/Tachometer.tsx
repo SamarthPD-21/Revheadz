@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import type { SimListener, SimState } from "../lib/sim/types";
 import { COLORS, angleFor, drawDial, drawNeedle, smooth, gearLabel } from "./gaugeDraw";
+import { instrumentSweep } from "../lib/cruise/instruments";
 import { useCanvasLoop } from "./useCanvasLoop";
 
 interface Props {
@@ -40,7 +41,7 @@ export function Tachometer({ state, redlineRpm, limiterRpm, accent, subscribe }:
     clock.current += dt;
     const atLimiter = state.limiterActive || state.rpm >= limiterRpm - 300;
     // the needle follows the engine snappily near the limiter, so the real rev dips show
-    shown.current = smooth(shown.current, state.rpm, dt, atLimiter ? 80 : 30);
+    shown.current = smooth(shown.current, state.ignition === "cranking" ? instrumentSweep(state) * max : state.rpm, dt, atLimiter ? 80 : 30);
     // spring-damper needle flick: o'' = -w^2 o - 2 z w o'
     const sp = spring.current;
     const w0 = 2 * Math.PI * NEEDLE_HZ;

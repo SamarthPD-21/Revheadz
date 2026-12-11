@@ -289,7 +289,7 @@ export function stepHandling(m: Motion, c: Chassis, u: Controls, dt: number): nu
   // the way the front wheels are travelling, which countersteers a slide by itself
   const lock = steerLock(vx);
   let target = u.steer * lock;
-  const released = u.steer === 0 && vx > 4;
+  const released = Math.abs(u.steer) < 0.015 && vx > 4;
   // (back to the middle in an ordinary bend; it only winds on opposite lock in a real slide, and
   // then most of the way, since one that follows the slide exactly overshoots as the tail comes back)
   if (released) {
@@ -297,7 +297,7 @@ export function stepHandling(m: Motion, c: Chassis, u: Controls, dt: number): nu
     target = Math.max(-0.4, Math.min(0.4, Math.atan2(m.vy + a * m.r, v0) * 0.7 * sliding));
   }
   // a smooth hand: about 0.4 s to full lock, a little quicker back
-  const out = u.assisted ? Math.max(0.5, lock * 5) : Math.max(0.25, lock * 2.5);
+  const out = u.assisted ? Math.max(0.5, lock * 5) : Math.max(0.32, lock * 3.5);
   // (a free wheel spins round on its own, quicker than any hand)
   const rate = released ? 1.6 : Math.abs(target) < Math.abs(m.delta) || Math.sign(target) !== Math.sign(m.delta) ? out * 1.6 : out;
   m.delta += Math.max(-rate * dt, Math.min(rate * dt, target - m.delta));

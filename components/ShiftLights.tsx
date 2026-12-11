@@ -2,6 +2,7 @@
 
 import { useRef } from "react";
 import type { SimState } from "../lib/sim/types";
+import { instrumentSweep } from "../lib/cruise/instruments";
 import { useCanvasLoop } from "./useCanvasLoop";
 
 const COUNT = 15;
@@ -17,7 +18,7 @@ export function ShiftLights({ state, redlineRpm, shiftRpm }: { state: SimState; 
     clock.current += dt;
     const full = shiftRpm ?? redlineRpm * 0.97;
     const start = full * 0.62;
-    const fill = state.ignition === "running" ? (state.rpm - start) / (full - start) : 0;
+    const fill = state.ignition === "cranking" ? instrumentSweep(state) : state.ignition === "running" ? (state.rpm - start) / (full - start) : 0;
     const lit = Math.round(Math.min(1, Math.max(0, fill)) * COUNT);
     const flash = fill >= 1 && Math.sin(clock.current * 30) > 0;
     const gap = Math.max(2, w * 0.008);

@@ -63,6 +63,7 @@ export interface Drive {
   /** -1 full left .. 1 full right; 0 lets the lane assist take it back to the lane. */
   steer: number;
   ignition: boolean;
+  shiftImpulse?: number;
 }
 
 /** Where the car is in its world: enough to come back to exactly the same place. */
@@ -599,6 +600,10 @@ export class CruiseScene {
   }
 
   /** The slope along the car (rise per metre), for gravity in the simulation. */
+  get lateralAccel(): number {
+    return this.prevV * this.motion.r;
+  }
+
   get grade(): number {
     return this.airborne ? 0 : Math.tan(this.tiltP);
   }
@@ -711,7 +716,7 @@ export class CruiseScene {
     this.prevV = v;
     // the body on its springs: squats under power, dives on the brakes
     // (about a degree and a half nose-down under hard braking: a real car's dive)
-    const pitchTarget = THREE.MathUtils.clamp(accel * (drive.reverse ? -0.0028 : 0.0028), -0.026, 0.018);
+    const pitchTarget = THREE.MathUtils.clamp(accel * (drive.reverse ? -0.0028 : 0.0028) + (drive.shiftImpulse ?? 0) * 0.012, -0.026, 0.018);
     this.pitchVel += ((pitchTarget - this.pitch) * 140 - this.pitchVel * 14) * dt;
     this.pitch += this.pitchVel * dt;
 
@@ -720,6 +725,7 @@ export class CruiseScene {
     this.world.update(this.camera.position.x, this.camera.position.z, this.s);
     this.updateLights(drive);
     this.placeCamera(dt, look.camera, v, false);
+    if (this.shakeAllowed) this.camera.rotateX((drive.shiftImpulse ?? 0) * 0.004);
     this.updateRain(this.weather.snow || this.weather.rain, v, heading);
     this.world.animate(this.time, look.weather === "changing" ? this.weather.cloud * 0.3 + this.weather.rain * 0.7 : look.weather === "rain" ? 1 : look.weather === "fog" ? 0.25 : 0);
     this.kickUp(dt, v);

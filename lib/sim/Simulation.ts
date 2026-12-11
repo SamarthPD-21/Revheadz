@@ -123,6 +123,23 @@ export class Simulation {
   /** How much faster the driven wheels turn than the road, as a fraction (wheelspin). */
   private wheelSlip = 0;
   private stallTimer = 0;
+  private warmth = 0;
+  private startWarmth = 0;
+  private catchTime = 10;
+  private shiftCooldown = 0;
+  private driveline = 0;
+
+  get automaticReady(): boolean {
+    return this.shiftCooldown <= 0;
+  }
+
+  private torque(at: number, pedal: number, lag: number, scale: number): number {
+    return this.model ? this.model.torque(at) * pedal * lag : this.engine.torque(at, pedal) * scale;
+  }
+
+  private toWheels(nm: number, gear: number): number {
+    return this.model ? nm * this.gearbox.totalRatio(gear) * this.model.efficiency / this.cfg.gearbox.wheelRadiusM : this.gearbox.wheelForce(nm, gear);
+  }
 
   constructor(
     private readonly cfg: VehicleConfig,
@@ -149,9 +166,16 @@ export class Simulation {
     if (s.ignition === "off") {
       s.ignition = "cranking";
       this.crankTimer = 0;
+      this.startWarmth = this.warmth;
+      s.startProgress = 0;
+      this.shift = null;
+      s.shifting = false;
+      this.fuelCutTimer = 0;
+      this.blip = 0;
       this.emit({ type: "start" });
     } else {
       s.ignition = "off";
+      s.startProgress = 0;
       this.pops.length = 0;
       this.emit({ type: "stop" });
     }
@@ -202,19 +226,22 @@ export class Simulation {
       s.shifting = false;
     } else {
       const style = this.style;
-      const cut = this.gearbox.shiftTimeS * style.cutScale;
+      const duration = this.model && this.cfg.gearbox.type === "dct"
+        ? clamp(this.gearbox.shiftTimeS, 0.08, 0.15) : this.gearbox.shiftTimeS * style.cutScale;
+      const cut = this.model && this.cfg.gearbox.type === "dct" ? duration * 0.65 : duration;
       this.shift = {
         direction,
         cut,
         cutTotal: cut,
-        engage: style.engageS,
-        engageTotal: style.engageS,
+        engage: this.model && this.cfg.gearbox.type === "dct" ? duration * 0.35 : style.engageS,
+        engageTotal: this.model && this.cfg.gearbox.type === "dct" ? duration * 0.35 : style.engageS,
         pullDown: style.pullDown,
         engageFrom: s.rpm,
       };
       s.shifting = true;
       if (style.crack && direction === "up" && loaded && s.gear > 0) this.emit({ type: "shiftCrack" });
     }
+    this.shiftCooldown = this.model ? 1.2 : 0;
     s.gear = gear;
     this.emit({ type: "shift", direction });
     this.publish();
@@ -239,6 +266,9 @@ export class Simulation {
   step(dt: number): void {
     const s = this.state;
     const eng = this.cfg.engine;
+    this.shiftCooldown = Math.max(0, this.shiftCooldown - dt);
+    s.shiftImpulse = (s.shiftImpulse ?? 0) * pexp(-dt * 18);
+    this.warmth = clamp(this.warmth + dt * (s.ignition === "running" ? 1 / 45 : -1 / 240), 0, 1);
 
     // brake pressure builds over ~0.15 s and releases over ~0.08 s
     const brakeTarget = clamp(this.input.brake, 0, 1);
@@ -252,9 +282,12 @@ export class Simulation {
     if (s.ignition === "cranking") {
       this.crankTimer += dt;
       this.freeRpm += (CRANK_RPM - this.freeRpm) * Math.min(1, dt * 12);
-      if (this.crankTimer >= CRANK_S) {
+      const crankDuration = this.model ? 0.95 - 0.3 * this.startWarmth + Math.min(0.12, eng.cylinders * 0.01) : CRANK_S;
+      s.startProgress = clamp(this.crankTimer / crankDuration, 0, 1);
+      if (this.crankTimer >= crankDuration) {
         s.ignition = "running";
-        this.freeRpm = eng.idleRpm * 1.35; // small overshoot, then settles
+        this.catchTime = 0;
+        this.freeRpm = eng.idleRpm + (this.model ? Math.min(800, eng.idleRpm * 0.65) * (1 - 0.35 * this.startWarmth) : eng.idleRpm * 0.35);
         this.publish();
       }
     }
@@ -262,11 +295,11 @@ export class Simulation {
 
     // Automated boxes change down on their own when the revs sag (rolling to a stop in 5th lands
     // in 1st), and a torque-converter automatic kicks down a gear when you stab the throttle.
-    if (running && !this.shift && this.style.selfShift && s.gear > 1) {
+    if (running && !this.shift && this.automaticReady && this.style.selfShift && s.gear > 1) {
       const now = this.gearbox.rpmFromSpeed(this.speedKmh(), s.gear);
       const below = this.gearbox.rpmFromSpeed(this.speedKmh(), s.gear - 1);
       const sagging = now < eng.idleRpm * 1.1;
-      const kick = this.cfg.gearbox.type === "auto" && this.input.throttle > 0.9 && this.prevPedal < 0.5 && now < eng.redlineRpm * 0.5 && below < eng.redlineRpm * 0.85;
+      const kick = !this.model && this.cfg.gearbox.type === "auto" && this.input.throttle > 0.9 && this.prevPedal < 0.5 && now < eng.redlineRpm * 0.5 && below < eng.redlineRpm * 0.85;
       if (sagging || kick) this.changeGear(s.gear - 1, "down");
     }
     this.prevPedal = this.input.throttle;
@@ -322,7 +355,11 @@ export class Simulation {
         // dual clutch / quickshifter: the oncoming clutch drags the engine to the new gear's speed
         this.freeRpm += (target - this.freeRpm) * Math.min(1, dt / Math.max(sh.cut, dt)) * sh.pullDown;
       }
-      if (sh.cut <= 0) sh.engageFrom = this.freeRpm;
+      if (sh.cut <= 1e-9) {
+        if (this.model && this.cfg.gearbox.type === "dct") sh.engage += sh.cut;
+        sh.cut = 0;
+        sh.engageFrom = this.freeRpm;
+      }
       rpm = this.freeRpm;
     } else if (this.shift) {
       // Phase 2: clutch engagement. Rpm blends onto the wheel speed; torque ramps back in.
@@ -334,12 +371,15 @@ export class Simulation {
       rpm = sh.engageFrom + (target - sh.engageFrom) * p;
       this.freeRpm = rpm;
       this.engageProgress = p;
-      if (sh.engage <= 0) {
+      if (sh.engage <= 1e-9) {
+        if (this.model && sh.direction === "up" && gear > 1 && s.throttle > 0.6) {
+          s.shiftImpulse = s.throttle * (this.cfg.gearbox.type === "auto" ? 0.15 : this.cfg.gearbox.type === "dct" ? 0.35 : 0.7);
+        }
         this.shift = null;
         s.shifting = false;
         this.engageProgress = 1;
       }
-    } else if (gear === 0) {
+    } else if (gear === 0 || (this.model && (this.input.clutch ?? 0) > 0.9 && !this.style.selfShift)) {
       this.freeRpm += this.engine.freeRpmRate(this.freeRpm, firingThrottle) * dt;
       rpm = this.freeRpm;
     } else if (this.cfg.gearbox.type === "auto") {
@@ -388,6 +428,12 @@ export class Simulation {
     }
 
     if (running) {
+      if (this.model && !clutchLocked && !this.shift && s.throttle < 0.05) {
+        const catchIdle = eng.idleRpm + Math.min(650, eng.idleRpm * 0.55) * pexp(-this.catchTime * 2.5) * (1 - 0.35 * this.startWarmth);
+        this.freeRpm = Math.max(this.freeRpm, catchIdle);
+        rpm = Math.max(rpm, catchIdle);
+      }
+      this.catchTime += dt;
       rpm = clamp(rpm, eng.idleRpm, eng.limiterRpm);
       // a real idle never sits dead still: slow, small governor hunting near idle
       this.idleNoise += ((this.noiseSeed = (this.noiseSeed * 16807) % 2147483647) / 2147483647 * 2 - 1 - this.idleNoise) * Math.min(1, dt * 5);
@@ -417,8 +463,6 @@ export class Simulation {
       const spool = clamp((rpm - turbo.spoolRpm) / (eng.redlineRpm * 0.45), 0, 1) * effThrottle;
       if (spool > 0.02) lag = 0.7 + 0.3 * Math.min(1, s.boost / spool);
     }
-    const torque = (at: number, pedal: number) => (model ? model.torque(at) * pedal * lag : this.engine.torque(at, pedal) * torqueScale);
-    const toWheels = (nm: number) => (model ? (nm * this.gearbox.totalRatio(gear) * model.efficiency) / this.cfg.gearbox.wheelRadiusM : this.gearbox.wheelForce(nm, gear));
 
     // 2. road speed (drive: what the engine puts through the wheels; force: everything)
     let drive = 0;
@@ -429,16 +473,21 @@ export class Simulation {
     if (gear !== 0 && running && inCut && this.style.carry > 0 && this.shift?.direction === "up") {
       // a dual-clutch handover or a converter's overlap: most of the drive keeps flowing mid-shift
       const pedal = s.throttle * (fuelCut ? CUT_POWER : 1);
-      drive += toWheels(torque(rpm, pedal)) * this.style.carry;
+      drive += this.toWheels(this.torque(rpm, pedal, lag, torqueScale), gear) * this.style.carry;
     }
     if (gear !== 0 && running && !inCut) {
       const clutch = engaging ? this.engageProgress : 1;
-      drive += toWheels(torque(rpm, firingThrottle) * converterGain) * clutch;
+      drive += this.toWheels(this.torque(rpm, firingThrottle, lag, torqueScale) * converterGain, gear) * clutch;
       if (clutchLocked) {
-        const braking = toWheels(this.engine.brakingTorque(rpm)) * (1 - effThrottle) * clutchShare;
+        const braking = this.toWheels(this.engine.brakingTorque(rpm), gear) * (1 - effThrottle) * clutchShare;
         if (model) resistance += braking;
         else force -= braking;
       }
+    }
+    if (model) {
+      const tension = running && gear !== 0 && (!inCut || this.style.carry > 0) && s.throttle > 0.025 && clutchShare > 0.9 ? 1 : 0;
+      this.driveline += (tension - this.driveline) * (1 - pexp(-dt / 0.025));
+      drive *= this.driveline;
     }
     // the tyres can only put down so much: past that, the wheels spin and the revs flare
     const traction = this.input.traction;
@@ -505,7 +554,7 @@ export class Simulation {
     }
     if (model && !running && gear !== 0 && this.cfg.gearbox.type !== "auto") {
       // Compression holds at rest, then weakens as the crank turns past each compression stroke.
-      const hold = toWheels(torque(eng.idleRpm, 0.3)) * clutchShare;
+      const hold = this.toWheels(this.torque(eng.idleRpm, 0.3, lag, torqueScale), gear) * clutchShare;
       resistance += hold / (1 + v * 3);
       clutchLocked = clutchShare > 0.99;
     }
@@ -539,7 +588,7 @@ export class Simulation {
     // lugging along in a tall gear off the throttle (1st and 2nd slip the clutch, like a driver)
     if (this.canStall && running && gear > 0 && !this.shift && !this.style.selfShift) {
       const dragged = this.gearbox.rpmFromSpeed(this.speedKmh(), gear) < eng.idleRpm * 0.7;
-      const bogging = dragged && (this.brake > 0.2 || gear >= 3 || (gear >= 2 && s.throttle < 0.05));
+      const bogging = (this.input.clutch ?? 0) < 0.1 && dragged && (this.brake > 0.2 || gear >= 3 || (gear >= 2 && s.throttle < 0.05));
       this.stallTimer = bogging ? this.stallTimer + dt : 0;
       if (this.stallTimer > 0.5) {
         this.stallTimer = 0;

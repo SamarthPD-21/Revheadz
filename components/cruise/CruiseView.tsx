@@ -642,7 +642,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
           sim.input.throttle = c.throttle;
           sim.input.brake = c.brake;
         }
-        if (s.autopilot || s.gears === "auto") lastShift = autoShift(sim, vehicle, sim.input.throttle, driveTime, lastShift);
+        if (s.autopilot || s.gears === "auto") lastShift = autoShift(sim, vehicle, sim.input.throttle, driveTime, lastShift, scene.lateralAccel);
         // the autopilot steers along its lane; otherwise the wheel is all yours
         scene.syncAutoSteer(s.autopilot, running);
         const under = scene.surface;
@@ -689,7 +689,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       scene.frame(scene.paused ? frameDt : dt, {
         speedKmh: sim.state.speedKmh, reverse: sim.state.gear === -1,
         throttle: sim.input.throttle, brake: sim.input.brake, wheelspin: sim.state.wheelspin ?? 0,
-        locked: Boolean(sim.state.locked), handbrake: sim.input.handbrake, steer: filteredSteer, ignition: runningNow,
+        locked: Boolean(sim.state.locked), handbrake: sim.input.handbrake, steer: filteredSteer, ignition: runningNow, shiftImpulse: sim.state.shiftImpulse,
       }, { hour: hourRef.current, weather: s.weather, camera: s.camera, season: s.season, seasonCycle: s.seasonCycle, headlights: s.headlights, beam: s.beam });
       // heading back down the road, or up to where it's closed: tell them to turn round
       const warnEl = warnRef.current;
