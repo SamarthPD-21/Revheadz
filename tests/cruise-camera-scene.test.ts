@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { BoxGeometry, Group, Mesh, MeshBasicMaterial, PerspectiveCamera, Vector3 } from "three";
+import { BoxGeometry, Group, Mesh, MeshBasicMaterial, PerspectiveCamera, Quaternion, Vector3 } from "three";
 import { CruiseScene, type CameraMode } from "../components/cruise/scene";
-import { FollowRig, CameraSpring } from "../lib/cruise/camera";
+import { FollowRig, CameraSpring, CameraObstruction } from "../lib/cruise/camera";
 import { GroundProbe } from "../lib/cruise/ground";
 import { Landscape } from "../lib/cruise/terrain";
 import { Barriers, barrierAt } from "../lib/cruise/barriers";
 import { mulberry32 } from "../lib/cruise/noise";
+import { chassisOf, stepHandling } from "../lib/cruise/handling";
+import { loadConfig } from "./helpers";
+import { angleDelta, CAMERA_ANGULAR_SPEED } from "../lib/cruise/camera";
 import { surfaceY } from "../lib/cruise/road";
 
 function fixture(height: (x: number, z: number) => number = () => 0) {
@@ -17,8 +20,8 @@ function fixture(height: (x: number, z: number) => number = () => 0) {
     cinePosition: new Vector3(), followRig: new FollowRig(), bonnetRoll: { value: 0, velocity: 0 }, droneBank: { value: 0, velocity: 0 }, tiltP: 0, tiltR: 0, followSpring: new CameraSpring(), lookSpring: new CameraSpring(),
     headingSpring: { value: 0, velocity: 0 }, gradeSpring: { value: 0, velocity: 0 },
     cameraRoad: { x: 0, y: 0, z: 0, heading: 0, curvature: 0, grade: 0 },
-    cameraRoof: 1.8, bonnetEye: new Vector3(1, 1.4, 0), cameraAnchor: new Vector3(), cameraHeight: height, cameraArm: 1, armSpring: { value: 1, velocity: 0 },
-    cameraForward: new Vector3(), cameraPosition: new Vector3(), cameraTarget: new Vector3(),
+    cameraRoof: 1.8, bonnetEye: new Vector3(1, 1.4, 0), cameraAnchor: new Vector3(), cameraHeight: height, cameraArm: 1, obstruction: new CameraObstruction(), previousCameraRotation: new Quaternion(), previousCameraPosition: new Vector3(), lookOffset: new Vector3(),
+    cameraForward: new Vector3(), cameraCarRotation: new Quaternion(), cameraPosition: new Vector3(), cameraTarget: new Vector3(),
     camLook: new Vector3(), lastCarPos: new Vector3(),
     orbit: { yaw: 0, pitch: 0, at: -10 }, camYaw: 0, yaw: 0, motion: { vy: 0, r: 0 },
     s: 0, time: 0, accelSm: 0, jolt: 0, fovBase: 58, shakeAllowed: false, pauseActive: false,
@@ -170,7 +173,7 @@ describe("cruise camera placement", () => {
     expect(state.cine!.until - state.time).toBeGreaterThanOrEqual(4);
   });
 
-  it("uses the drawn ground and conservative road and rail clearance", () => {
+  it("uses the drawn ground and road clearance without treating thin rails as walls", () => {
     const land = new Landscape(21);
     const probe = new GroundProbe(land), rails = new Barriers(land);
     let checkedRail = false;
@@ -178,9 +181,9 @@ describe("cruise camera placement", () => {
       const p = land.road.at(s);
       const d = barrierAt(s);
       const x = p.x - Math.sin(p.heading) * d, z = p.z + Math.cos(p.heading) * d;
-      expect(probe.cameraHeight(x, z, rails)).toBeGreaterThanOrEqual(probe.at(x, z).y);
+      expect(probe.cameraHeight(x, z)).toBeGreaterThanOrEqual(probe.at(x, z).y);
       if (rails.has(s, 1)) {
-        expect(probe.cameraHeight(x, z, rails)).toBeGreaterThan(surfaceY(p, d) + 1.4);
+        expect(probe.cameraHeight(x, z)).toBeLessThan(surfaceY(p, d) + 1.4);
         checkedRail = true;
       }
     }
@@ -324,7 +327,8 @@ describe("camera motion and composition", () => {
     state.yaw = 0.4; state.tiltP = 0.1; state.tiltR = 0.08;
     state.placeCamera(1 / 60, "hood", 30, false);
     const direction = state.camLook.clone().sub(state.camera.position).normalize();
-    expect(Math.atan2(direction.z, direction.x)).toBeCloseTo(0.4, 8);
+    expect(Math.atan2(direction.z, direction.x)).toBeGreaterThan(0);
+    expect(Math.atan2(direction.z, direction.x)).toBeLessThan(2.8 / 60);
     expect(direction.y).toBeGreaterThan(0);
     expect(direction.y).toBeLessThan(0.005);
     expect(Math.abs(state.camera.up.z)).toBeLessThan(0.005);
@@ -366,8 +370,8 @@ describe("camera terrain and framing sweep", () => {
   it.each(["chase", "far", "hood", "drone", "cinematic"] as const)("keeps %s safe for three seconds across road features and off-road headings", (mode) => {
     const land = new Landscape(21);
     land.road.ensure(35000);
-    const probe = new GroundProbe(land), rails = new Barriers(land);
-    const height = (x: number, z: number) => probe.cameraHeight(x, z, rails);
+    const probe = new GroundProbe(land);
+    const height = (x: number, z: number) => probe.cameraHeight(x, z);
     const centre = new Vector3(), local = new Vector3(), direction = new Vector3();
     const point = { x: 0, y: 0, z: 0, heading: 0, curvature: 0, grade: 0 };
     for (const start of [1500, 2500, 4500, 6000, 7000, 8500, 10000, 12000, 14000, 20000, 27000, 32000]) {
@@ -407,8 +411,8 @@ describe("camera terrain and framing sweep", () => {
           }
           if (mode === "chase" || mode === "far" || mode === "drone") {
             centre.set(0, 0.9, 0).applyQuaternion(state.carRoot.quaternion).add(state.carRoot.position).project(camera);
-            expect(Math.abs(centre.x), label).toBeLessThan(0.6);
-            expect(Math.abs(centre.y), label).toBeLessThan(0.6);
+            expect(Math.abs(centre.x), label).toBeLessThan(state.cameraArm < 0.999 ? 0.9 : 0.6);
+            expect(Math.abs(centre.y), label).toBeLessThan(state.cameraArm < 0.999 ? 0.9 : 0.6);
             expect(centre.z, label).toBeGreaterThan(-1);
             expect(centre.z, label).toBeLessThan(1);
           }
@@ -441,4 +445,150 @@ it("measures the bonnet surface in car space when a model loads on a slope", () 
   }
   mount.flames.dispose();
   bonnet.geometry.dispose(); cabin.geometry.dispose(); material.dispose();
+});
+
+
+describe("camera collision sequences", () => {
+  const cases = ["glance80", "glance150", "glance250", "head-on", "bounce", "spin", "pole", "bridge-pier", "dead-stop", "reverse"] as const;
+  it.each(["chase", "far", "drone", "hood"] as const)("keeps %s continuous through impacts with jittered frame times", (mode) => {
+    const land = new Landscape(7);
+    const probe = new GroundProbe(land), barriers = new Barriers(land);
+    const chassis = chassisOf(loadConfig("supra_mk4"), 4.5);
+    for (const script of cases) {
+      const { scene, state } = fixture((x, z) => probe.cameraHeight(x, z));
+      const p = land.road.at(7200);
+      const contact = scene as unknown as {
+        fx: number; fz: number; glance: { yaw: number; t: number } | null;
+        railCheck(nx: number, nz: number, wx: number, wz: number, v: number): [number, number] | null;
+      };
+      const motion = { vy: 0, r: 0, delta: 0 };
+      const d = barrierAt(7200) - 3;
+      Object.assign(scene, {
+        land, probe, world: { barriers }, chassis, motion, pt: { ...p },
+        fx: p.x - Math.sin(p.heading) * d, fz: p.z + Math.cos(p.heading) * d,
+        railFooting: {}, railPosition: [0, 0], lastD: d, impact: null, glance: null,
+        puffs: { emit() {} },
+      });
+      state.yaw = p.heading + (script === "head-on" ? Math.PI / 2 : 0.3);
+      let speed = (script === "glance80" ? 80 : script === "glance250" ? 250 : 150) / 3.6;
+      state.carRoot.position.set(contact.fx, probe.at(contact.fx, contact.fz).y, contact.fz);
+      state.s = 7200;
+      state.shakeAllowed = true;
+      state.placeCamera(0, mode, speed, true);
+      const before = new Vector3(), carBefore = new Vector3(), direction = new Vector3();
+      const rotation = new Quaternion();
+      let hits = 0, forced = false, elapsed = 0;
+      let armDirection = 0, armChanges = 0, previousArm = state.cameraArm;
+      for (let frame = 0; elapsed < 4; frame++) {
+        const dt = 0.008 + frame % 18 * 0.001;
+        elapsed += dt;
+        before.copy(state.camera.position); carBefore.copy(state.carRoot.position); rotation.copy(state.camera.quaternion);
+        const oldYaw = state.yaw;
+        const oldFov = state.camera.fov;
+        stepHandling(motion, chassis, { vx: Math.abs(speed), steer: 0, accel: 0, mu: 1 }, dt);
+        state.yaw += motion.r * dt;
+        if (contact.glance) {
+          state.yaw += angleDelta(contact.glance.yaw - state.yaw) * -Math.expm1(-9 * dt);
+          contact.glance.t -= dt;
+          if (contact.glance.t <= 0) contact.glance = null;
+        }
+        if (script === "bounce" && elapsed > 0.6) state.yaw += 0.8 * dt;
+        if (script === "spin" && hits) state.yaw += 4 * dt;
+        if (!forced && elapsed >= 0.5 && ["pole", "bridge-pier", "dead-stop", "reverse"].includes(script)) {
+          speed = script === "dead-stop" || script === "reverse" ? 0 : -speed * 0.08;
+          motion.vy = script === "dead-stop" ? 0 : -3;
+          motion.r = script === "bridge-pier" ? 3 : 0;
+          state.jolt = script === "pole" ? 0.3 : 1;
+          forced = true;
+        }
+        if (script === "reverse" && elapsed > 1) speed = -8;
+        state.yaw = angleDelta(state.yaw);
+        const wx = Math.cos(state.yaw) * speed - Math.sin(state.yaw) * motion.vy;
+        const wz = Math.sin(state.yaw) * speed + Math.cos(state.yaw) * motion.vy;
+        const nx = contact.fx + wx * dt, nz = contact.fz + wz * dt;
+        const kept = contact.railCheck(nx, nz, wx, wz, Math.abs(speed));
+        contact.fx = kept ? kept[0] : nx;
+        contact.fz = kept ? kept[1] : nz;
+        const impact = scene.takeImpact();
+        if (impact) { speed *= impact.share; hits++; }
+        const ground = probe.at(contact.fx, contact.fz);
+        state.s = ground.s;
+        state.footing = ground;
+        state.carRoot.position.set(contact.fx, ground.y, contact.fz);
+        state.carRoot.rotation.set(0, -state.yaw, 0);
+        state.time += dt;
+        state.placeCamera(dt, mode, speed, false);
+        state.camera.updateMatrixWorld();
+        const label = `${mode} ${script} frame=${frame}`;
+        expect(Math.abs(state.camera.fov - oldFov), label).toBeLessThanOrEqual(10 * dt + 1e-7);
+        const cameraAngle = rotation.angleTo(state.camera.quaternion);
+        const carAngle = Math.abs(angleDelta(state.yaw - oldYaw));
+        expect(cameraAngle, label).toBeLessThanOrEqual(CAMERA_ANGULAR_SPEED * dt + 1e-7);
+        expect(cameraAngle - carAngle, label).toBeLessThan(4.1 * Math.PI / 180 + 1e-7);
+        expect(before.distanceTo(state.camera.position) - carBefore.distanceTo(state.carRoot.position), label).toBeLessThan(70 * dt + 0.1);
+        expect(Math.abs(state.camera.fov - (mode === "hood" ? 66 : mode === "drone" ? 48 : 58)), label).toBeLessThanOrEqual(8.01);
+        if (mode !== "hood") {
+          direction.set(contact.fx, ground.y + 0.9, contact.fz).project(state.camera);
+          expect(Math.abs(direction.x), label).toBeLessThan(0.9);
+          expect(Math.abs(direction.y), label).toBeLessThan(0.9);
+          expect(direction.z, label).toBeGreaterThan(-1);
+          expect(direction.z, label).toBeLessThan(1);
+        }
+        const change = state.cameraArm - previousArm;
+        if (Math.abs(change) > 0.002) {
+          if (armDirection && armDirection !== Math.sign(change)) armChanges++;
+          armDirection = Math.sign(change);
+        }
+        previousArm = state.cameraArm;
+      }
+      if (script.startsWith("glance") || script === "head-on" || script === "bounce" || script === "spin") expect(hits, script).toBeGreaterThan(0);
+      if (script === "bounce") expect(hits, `${mode} repeated contacts`).toBeGreaterThan(2);
+      expect(armChanges, `${mode} ${script}`).toBeLessThanOrEqual(4);
+    }
+  }, 60_000);
+});
+
+
+it("latches scene obstruction distance through alternating missed samples", () => {
+  for (const mode of ["chase", "far", "drone"] as const) {
+    let blocked = false;
+    const { state } = fixture((x) => blocked && x < -4 && x > -5 ? 6 : 0);
+    state.placeCamera(0, mode, 0, true);
+    let previous = state.obstruction.distance, direction = 0, changes = 0;
+    for (let frame = 0; frame < 240; frame++) {
+      const dt = 0.008 + frame % 18 * 0.001;
+      blocked = frame < 120 && frame % 3 !== 0;
+      state.time += dt;
+      state.placeCamera(dt, mode, 0, false);
+      const delta = state.obstruction.distance - previous;
+      if (Math.abs(delta) > 1e-5) {
+        if (direction && direction !== Math.sign(delta)) changes++;
+        direction = Math.sign(delta);
+      }
+      previous = state.obstruction.distance;
+    }
+    expect(changes, mode).toBeLessThanOrEqual(1);
+  }
+});
+
+it("scales a brief impact shake and respects the saved shake switch in every driving view", () => {
+  for (const mode of ["chase", "far", "drone", "hood"] as const) {
+    const views = [0, 0.25, 1, 1].map((jolt, index) => {
+      const { state } = fixture();
+      state.placeCamera(0, mode, 0, true);
+      state.jolt = jolt;
+      state.shakeAllowed = index !== 3;
+      state.time = 0.05;
+      state.placeCamera(1 / 60, mode, 0, false);
+      return state;
+    });
+    const small = views[0].camera.quaternion.angleTo(views[1].camera.quaternion);
+    const large = views[0].camera.quaternion.angleTo(views[2].camera.quaternion);
+    expect(large, mode).toBeGreaterThan(0);
+    expect(large, mode).toBeLessThan(0.006);
+    expect(small / large, mode).toBeCloseTo(0.25, 5);
+    expect(views[0].camera.quaternion.angleTo(views[3].camera.quaternion), mode).toBeLessThan(1e-7);
+    for (let frame = 0; frame < 60; frame++) views[2].placeCamera(1 / 60, mode, 0, false);
+    expect(views[2].jolt, mode).toBeLessThan(0.00001);
+  }
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clampFollowPitch, CameraSpring, cameraClearFraction, cameraFloor, cameraShake, cameraSpeedFov, dampCritical, dampTracking, filmDuration, filmShot, orbitRecentering } from "../lib/cruise/camera";
+import { FollowRig, CameraObstruction, CAMERA_ANGULAR_SPEED, dampCameraAngle, clampFollowPitch, CameraSpring, cameraClearFraction, cameraFloor, cameraShake, cameraSpeedFov, dampCritical, dampTracking, filmDuration, filmShot, orbitRecentering } from "../lib/cruise/camera";
 import { cameraModeOf } from "../components/cruise/cameraMode";
 import { DEFAULTS, graphicsOf } from "../components/cruise/settings";
 import { createPadState, readPad } from "../lib/cruise/gamepad";
@@ -133,5 +133,67 @@ describe("moving camera springs", () => {
       expect(state.value).toBeCloseTo(1 - 2 / 7 + (2 / 7 + 1) * Math.exp(-7), 10);
       expect(state.velocity).toBeCloseTo(1 - 8 * Math.exp(-7), 10);
     }
+  });
+});
+
+describe("impact camera filters", () => {
+  it("unwraps heading and bounds angular speed through reversals and near-zero slip", () => {
+    const rig = new FollowRig();
+    rig.input.yaw = Math.PI - 0.01;
+    rig.step(0, true);
+    for (let frame = 0; frame < 400; frame++) {
+      const dt = 0.008 + frame % 18 * 0.001;
+      const previous = rig.heading.value;
+      rig.input.yaw = frame < 100 ? -Math.PI + 0.01 : frame < 200 ? 0 : 3.5;
+      rig.input.speed = frame < 200 ? 60 : frame < 300 ? 0.1 : -20;
+      rig.input.slip = frame % 2 ? Math.PI : -Math.PI;
+      rig.step(dt, false);
+      expect(Math.abs(rig.heading.value - previous)).toBeLessThanOrEqual(CAMERA_ANGULAR_SPEED * dt + 1e-12);
+      expect(Math.abs(rig.heading.velocity)).toBeLessThanOrEqual(CAMERA_ANGULAR_SPEED);
+      expect(Number.isFinite(rig.position.x)).toBe(true);
+    }
+  });
+
+  it("blends useful forward slip while rejecting low-speed, reverse and opposed velocity", () => {
+    const rig = new FollowRig();
+    for (const [speed, slip, expected] of [[4.9, 0.5, 0], [-20, 0.5, 0], [30, 2, 0], [30, 0.5, 0.275]]) {
+      rig.input.speed = speed;
+      rig.input.slip = slip;
+      rig.step(0, true);
+      expect(rig.heading.value).toBeCloseTo(expected, 10);
+    }
+  });
+
+  it("holds obstruction distance across missed samples, then releases slowly without oscillation", () => {
+    for (const hz of [40, 60, 120]) {
+      const obstruction = new CameraObstruction();
+      obstruction.step(12, 12, 0, true);
+      let previous = 12, direction = 0, changes = 0;
+      for (let frame = 0; frame < hz * 3; frame++) {
+        const clear = frame < hz * 2 && frame % 3 !== 0 ? 5 : 12;
+        const distance = obstruction.step(clear, 12, 1 / hz, false);
+        expect(distance).toBeLessThanOrEqual(clear);
+        const delta = distance - previous;
+        if (Math.abs(delta) > 1e-5) {
+          const sign = Math.sign(delta);
+          if (direction && sign !== direction) changes++;
+          direction = sign;
+        }
+        previous = distance;
+      }
+      expect(changes).toBe(1);
+      expect(previous).toBeGreaterThan(10);
+      expect(previous).toBeLessThan(12);
+    }
+  });
+
+  it("matches impact heading recovery across frame rates", () => {
+    const values: number[] = [];
+    for (const hz of [40, 60, 120, 240]) {
+      const heading = { value: 0, velocity: 0, previousTarget: 0 };
+      for (let i = 0; i < hz; i++) dampCameraAngle(heading, 2.8, 7, 1 / hz);
+      values.push(heading.value);
+    }
+    expect(Math.max(...values) - Math.min(...values)).toBeLessThan(0.04);
   });
 });

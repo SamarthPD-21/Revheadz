@@ -1,5 +1,3 @@
-import type { Barriers } from "./barriers";
-import { barrierAt } from "./barriers";
 import { STEP, WATER_Y, sectionDrop, surfaceY, type RoadPoint } from "./road";
 import { VERGE_TOE, VERGE_LIP, abutmentBlend, bridgeAt, bridgeClearance, vergeHeight, vergeSection } from "./verge";
 import { Landscape, RoadDistance, WILD_M } from "./terrain";
@@ -102,7 +100,7 @@ export class GroundProbe {
     return out;
   }
 
-  cameraHeight(x: number, z: number, rails: Barriers): number {
+  cameraHeight(x: number, z: number): number {
     const ix = Math.floor(x), iz = Math.floor(z);
     const key = (ix + 1_000_000) * 2_000_003 + iz + 1_000_000;
     const slot = ((ix * 73856093) ^ (iz * 19349663)) & 32767;
@@ -125,9 +123,6 @@ export class GroundProbe {
     const bridge = bridgeAt(p, this.hills, this.support);
     const shoulder = bridge ? VERGE_LIP : VERGE_TOE;
     if (across < p.halfWidth! + shoulder + 0.75) y = Math.max(y, surfaceY(p, d) + 0.15);
-    if (Math.abs(across - barrierAt(s)) < 1.65 && (rails.has(s, d < 0 ? -1 : 1) || rails.has(s - 1, d < 0 ? -1 : 1) || rails.has(s + 1, d < 0 ? -1 : 1))) {
-      y = Math.max(y, surfaceY(p, d) + 1.65);
-    }
     return this.storeCameraHeight(slot, key, y);
   }
 

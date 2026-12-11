@@ -96,11 +96,13 @@ export class FollowRig {
 
   step(dt: number, snap: boolean): void {
     const i = this.input;
-    const travel = i.yaw + Math.max(-0.5, Math.min(0.5, i.slip)) * 0.55;
-    this.update(this.heading, this.heading.value + angleDelta(travel - this.heading.value), i.far ? 5 : 7, dt, snap);
+    const slip = Math.abs(i.speed) >= 5 && i.speed > 0 && Math.abs(i.slip) < Math.PI / 3 ? i.slip : 0;
+    const travel = i.yaw + Math.max(-0.5, Math.min(0.5, slip)) * 0.55;
+    dampCameraAngle(this.heading, travel, i.far ? 5 : 7, dt, snap);
     this.update(this.grade, Math.max(-0.15, Math.min(0.15, Math.atan(i.grade))), i.far ? 2.4 : 3, dt, snap);
-    this.update(this.speed, Math.min(1, Math.abs(i.speed) / 80), 2.5, dt, snap);
-    this.update(this.orbitYaw, this.orbitYaw.value + angleDelta(i.orbitYaw - this.orbitYaw.value), 10, dt, snap);
+    if (snap) { this.speed.value = Math.min(1, Math.abs(i.speed) / 80); this.speed.velocity = 0; }
+    else dampCritical(this.speed, Math.min(1, Math.abs(i.speed) / 80), 2.5, dt);
+    dampCameraAngle(this.orbitYaw, i.orbitYaw, 10, dt, snap);
     this.update(this.orbitPitch, i.orbitPitch, 10, dt, snap);
     this.update(this.bank, Math.max(-0.025, Math.min(0.025, i.turn * i.speed * 0.0008)), 3, dt, snap);
     const narrow = Math.max(1, Math.min(2.4, 1.25 / i.aspect));
@@ -135,4 +137,55 @@ const FOLLOW_PITCH_TAN = Math.tan(25 * Math.PI / 180);
 export function clampFollowPitch(position: CameraVector, target: CameraVector): void {
   const horizontal = Math.hypot(position.x - target.x, position.z - target.z);
   position.y = Math.min(position.y, target.y + horizontal * FOLLOW_PITCH_TAN);
+}
+
+export const CAMERA_ANGULAR_SPEED = 2.8;
+
+export function dampCameraAngle(state: Damper, target: number, frequency: number, dt: number, snap = false): void {
+  target = state.value + angleDelta(target - state.value);
+  if (snap) {
+    state.value = target;
+    state.velocity = 0;
+    state.previousTarget = target;
+    return;
+  }
+  if (dt <= 0) return;
+  const previous = state.value;
+  const continuousTarget = state.previousTarget ?? target;
+  if (Math.abs(target - continuousTarget) > CAMERA_ANGULAR_SPEED * dt) {
+    state.previousTarget = target;
+  }
+  dampTracking(state, target, frequency, dt);
+  const limit = CAMERA_ANGULAR_SPEED * dt;
+  state.value = previous + Math.max(-limit, Math.min(limit, state.value - previous));
+  state.velocity = Math.max(-CAMERA_ANGULAR_SPEED, Math.min(CAMERA_ANGULAR_SPEED, state.velocity));
+}
+
+export class CameraObstruction {
+  distance = 0;
+  private limit = Infinity;
+  private hold = 0;
+
+  step(clear: number, length: number, dt: number, snap: boolean): number {
+    if (snap) {
+      this.distance = clear;
+      this.limit = clear;
+      this.hold = 0;
+    } else if (dt > 0) {
+      if (clear < this.limit - 0.15) {
+        this.limit = clear;
+        this.hold = 0.22;
+      } else if (clear <= this.limit + 0.15 && clear < length - 0.15) {
+        this.limit = Math.min(clear, this.limit);
+        this.hold = 0.22;
+      } else {
+        this.hold = Math.max(0, this.hold - dt);
+        if (this.hold === 0) this.limit = clear;
+      }
+      const target = Math.min(clear, this.limit);
+      this.distance += (target - this.distance) * -Math.expm1(-(target < this.distance ? 35 : 2.5) * dt);
+      this.distance = Math.min(clear, this.distance);
+    }
+    return Math.min(length, Math.max(0, this.distance));
+  }
 }
