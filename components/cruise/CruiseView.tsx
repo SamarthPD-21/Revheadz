@@ -2,6 +2,9 @@
 import { toggleHeadlights } from "../../lib/cruise/headlights";
 
 import Link from "next/link";
+import { ACCENTS, Flow, advanceJourney, crossedMilestone, loadJourney, migrateJourney, newDrive, recordDrive, saveJourney, totalKm, type Journey } from "../../lib/cruise/journey";
+import { landmarkLabel, passLandmarks } from "../../lib/cruise/landmarks";
+import { DriveSummary, JourneyPanel } from "./JourneyPanel";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useEngineState } from "../../hooks/useEngineState";
@@ -218,8 +221,26 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   const [cameraLabel, setCameraLabel] = useState<string | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const [canFullscreen] = useState(() => typeof document !== "undefined" && typeof document.documentElement.requestFullscreen === "function");
+  const [adviceShown, setAdviceShown] = useState(100);
   const [setKmh, setSetKmh] = useState(100);
   const setKmhRef = useRef(100);
+  const [journey, setJourney] = useState<Journey>(() => migrateJourney(null));
+  const journeyRef = useRef<Journey | null>(null);
+  const [driveShown, setDriveShown] = useState(() => newDrive(vehicle.name));
+  const [leaving, setLeaving] = useState(false);
+  const driveRef = useRef(newDrive(vehicle.name));
+  const flowRef = useRef(new Flow());
+  const saveJourneyRef = useRef(() => undefined as void);
+  const pendingLeave = useRef<(() => void) | null>(null);
+  const [journeyAccent, setJourneyAccent] = useState("original");
+  const [toast, setToast] = useState("");
+  const flowGlowRef = useRef<HTMLSpanElement>(null);
+  const journeyAccentRef = useRef(vehicle.ui.accent);
+  const requestLeave = (leave: () => void) => {
+    saveJourneyRef.current();
+    if (driveRef.current.metres >= 5000) { pendingLeave.current = leave; setLeaving(true); setSettingsOpen(true); }
+    else leave();
+  };
   const [trip, setTrip] = useState({ m: 0, s: 0 });
   /** Frames drawn a second, and how fast the screen refreshes. */
   const [fps, setFps] = useState({ now: 0, screen: 60 });
@@ -269,6 +290,13 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     setSettings(next);
     saveSettings({ ...next, hour: hourRef.current });
   };
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(""), 6500);
+    return () => clearTimeout(timer);
+  }, [toast]);
+  useEffect(() => { if (settingsOpen) saveJourneyRef.current(); }, [settingsOpen]);
 
   const toggleMute = () => setMuted((m) => !m);
   // the sound settings (and mute over them)
@@ -447,8 +475,8 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         setSettingsOpen(false);
       } else if (e.code === "KeyM") toggleMute();
       else if (e.code === "KeyF") toggleFullscreen();
-      else if (e.code === "BracketLeft") router.push(`/cruise/${prev.id}`);
-      else if (e.code === "BracketRight") router.push(`/cruise/${next.id}`);
+      else if (e.code === "BracketLeft") requestLeave(() => router.push(`/cruise/${prev.id}`));
+      else if (e.code === "BracketRight") requestLeave(() => router.push(`/cruise/${next.id}`));
     };
   });
   useEffect(() => {
@@ -493,6 +521,11 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
 
   // the scene: built per car and per road, then driven every frame
   useEffect(() => {
+    if (!journeyRef.current) {
+      try { journeyRef.current = loadJourney(localStorage); } catch { journeyRef.current = migrateJourney(null); }
+      setJourneyAccent(journeyRef.current.accent);
+    }
+    const journey = journeyRef.current;
     const canvas = canvasRef.current!;
     let scene: CruiseScene;
     try {
@@ -542,13 +575,27 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       scene.trip = was.tripM;
       tripS = was.tripS;
     }
-    odoRef.current = loadOdometer(vehicle.id);
+    odoRef.current = Math.max(loadOdometer(vehicle.id), journey.cars[vehicle.id] ?? 0);
+    journey.cars[vehicle.id] = odoRef.current;
+    driveRef.current = newDrive(vehicle.name);
+    flowRef.current = new Flow();
+    const drive = driveRef.current;
+    const flow = flowRef.current;
+    let previousS = scene.s;
+    let advice = 100;
+    let lastAdvice = -Infinity;
+    let previousKm = totalKm(journey);
+    let rewardLevel = ACCENTS.filter((a) => journey.bestFlow >= a.seconds).length;
+    scene.journeyScenery.update(scene.s);
     let lastMap = 0;
     const save = () => {
+      recordDrive(journey, drive);
+      try { saveJourney(localStorage, journey); } catch {}
       saveOdometer(vehicle.id, odoRef.current);
       saveWorld({ seed, place: scene.placeNow, tripM: scene.trip, tripS });
       void saveTiles(seed, scene.takeFreshTiles());
     };
+    saveJourneyRef.current = save;
     // load the map kept from earlier visits, then build the rest a slice a frame (behind the
     // loading screen, which keeps moving), wait for the model and sounds, and compile the shaders
     let cancelled = false;
@@ -665,7 +712,8 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         if (scene.escActive) sim.input.throttle *= 0.4;
         sim.advance(dt);
         if (sim.state.speedKmh > 1) tripS += dt;
-        odoRef.current += (sim.state.speedKmh / 3.6) * dt * 0.001;
+        advanceJourney(journey, drive, vehicle.id, sim.state.speedKmh, dt);
+        odoRef.current = journey.cars[vehicle.id];
         audio.update(sim.state);
         if (s.cycle) hourRef.current = (hourRef.current + dt * HOURS_PER_S) % 24;
         {
@@ -703,7 +751,8 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       // the map, fifteen times a second
       if (mapRef.current && now - lastMap > 66) {
         lastMap = now;
-        drawMinimap(mapRef.current, scene.route(), vehicle.ui.accent);
+        scene.journeyScenery.update(scene.s);
+        drawMinimap(mapRef.current, scene.route(), journeyAccentRef.current, scene.journeyScenery.landmarks);
       }
       // a knock against a guardrail costs the speed it cost, and sounds like it
       const hit = scene.takeImpact();
@@ -718,6 +767,19 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         try {
           void pad.vibrationActuator?.playEffect("dual-rumble", rumbleOptions).catch(ignoreRumble);
         } catch {}
+      }
+      if (!scene.paused) {
+        if (now - lastAdvice > 200) {
+          advice = safeSpeedKmh(scene.bendAhead(260), 100);
+          lastAdvice = now;
+        }
+        flow.step(dt, sim.state.speedKmh, advice, filteredSteer,
+          !s.autopilot && runningNow && scene.journeySmooth && !sim.state.locked && !scene.warning,
+          Boolean(hit));
+        drive.bestFlow = flow.best;
+        const discovery = passLandmarks(journey, drive, scene.journeyScenery.landmarks, previousS, scene.s, scene.journeyOnRoad);
+        if (discovery) setToast(landmarkLabel(discovery));
+        previousS = scene.s;
       }
       // grip readout: what's underfoot, how grippy it is for this car, and any wheelspin or slide
       const gripEl = gripRef.current;
@@ -744,13 +806,24 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       // the slow-moving numbers on screen: a few times a second is plenty
       if (now - lastUi > 400) {
         lastUi = now;
+        if (flowGlowRef.current) flowGlowRef.current.style.opacity = String(flow.value);
+        const km = totalKm(journey);
+        const milestone = crossedMilestone(previousKm, km);
+        previousKm = km;
+        const unlocked = ACCENTS.filter((a) => Math.max(journey.bestFlow, flow.best) >= a.seconds).length;
+        if (milestone) setToast(`${milestone.toLocaleString("en-US")} km of open road · Journey milestone`);
+        else if (unlocked > rewardLevel) setToast(`${ACCENTS[unlocked - 1].name} · A new HUD colour in Journey`);
+        rewardLevel = unlocked;
         setHourShown(hourRef.current);
         setWeatherShown(scene.weather.label);
         setTrip({ m: scene.trip, s: tripS });
+        setAdviceShown(Math.round(advice / 5) * 5);
         setSetKmh(Math.round(setKmhRef.current));
         setFps({ now: Math.round((frames * 1000) / Math.max(1, now - fpsAt)), screen: Math.round(1000 / gate.screenMs) });
         setRenderScale(scene.renderScale);
         setOdo(odoRef.current);
+        setDriveShown({ ...drive, places: [...drive.places], placeIds: [...drive.placeIds] });
+        setJourney({ ...journey, cars: { ...journey.cars }, places: { ...journey.places }, lastDrive: journey.lastDrive ? { ...journey.lastDrive, places: [...journey.lastDrive.places], placeIds: [...journey.lastDrive.placeIds] } : null });
         frames = 0;
         fpsAt = now;
       }
@@ -848,7 +921,8 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   });
   const { sim, input, press, subscribe } = rig;
   const { ignition } = useEngineState(sim.store);
-  const accent = vehicle.ui.accent;
+  const accent = ACCENTS.find((a) => a.id === journeyAccent)?.color || vehicle.ui.accent;
+  useEffect(() => { journeyAccentRef.current = accent; }, [accent]);
   const iconBtn =
     "grid shrink-0 place-items-center";
   const quickBtn = `${iconBtn} cruise-quick-button`;
@@ -858,7 +932,12 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   };
 
   return (
-    <main ref={mainRef} className="drive cruise" onContextMenu={blockTouchMenu} data-controller={controllerUsed ? "1" : undefined} data-idle={idle && !settingsOpen ? "1" : undefined} data-hidden={hidden ? "1" : undefined} data-paused={settingsOpen ? "1" : undefined} style={{ "--accent": accent } as React.CSSProperties}>
+    <main onClickCapture={(e) => {
+      const link = (e.target as HTMLElement).closest<HTMLAnchorElement>("a[href]");
+      if (!link || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || link.target === "_blank" || driveRef.current.metres < 5000) return;
+      e.preventDefault(); e.stopPropagation();
+      requestLeave(() => router.push(link.getAttribute("href")!));
+    }} ref={mainRef} className="drive cruise" onContextMenu={blockTouchMenu} data-controller={controllerUsed ? "1" : undefined} data-idle={idle && !settingsOpen ? "1" : undefined} data-hidden={hidden ? "1" : undefined} data-paused={settingsOpen ? "1" : undefined} style={{ "--accent": accent } as React.CSSProperties}>
       <canvas ref={canvasRef} className="cruise-canvas" aria-label={`Driving the ${vehicle.name} down an endless road`} />
       <div className="cruise-vignette" aria-hidden />
 
@@ -881,6 +960,8 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
           </p>
         </div>
       )}
+
+      {toast && <p className="cruise-discovery cruise-fade" role="status">{toast}</p>}
 
       {controllerNote && <p className="cruise-controller-note" role="status">Controller connected</p>}
 
@@ -933,9 +1014,19 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         </button>
       </div>
 
-      {settingsOpen && <SettingsPanel settings={settings} update={update} fps={fps} renderScale={renderScale} accent={accent} car={{ name: vehicle.name, aids: rig.carAids }} onClose={() => setSettingsOpen(false)}
+      {settingsOpen && <SettingsPanel settings={settings} update={update} fps={fps} renderScale={renderScale} accent={accent} car={{ name: vehicle.name, aids: rig.carAids }} onClose={() => { pendingLeave.current = null; setLeaving(false); setSettingsOpen(false); }}
+        journeyValue={`${totalKm(journey).toFixed(1)} km · ${Object.keys(journey.places).length} places`}
+        journey={<JourneyPanel journey={journey} drive={driveShown} carId={vehicle.id} cars={garage} onAccent={(id) => {
+          const choice = ACCENTS.find((a) => a.id === id);
+          if (!choice || Math.max(journey.bestFlow, driveRef.current.bestFlow) < choice.seconds) return;
+          if (journeyRef.current) journeyRef.current.accent = id;
+          setJourneyAccent(id); saveJourneyRef.current();
+        }} />}
+        driveSummary={driveShown.metres >= 5000 ? <DriveSummary drive={driveShown} onLeave={leaving ? () => {
+          const leave = pendingLeave.current; pendingLeave.current = null; setLeaving(false); leave?.();
+        } : undefined} /> : undefined}
         instrumentsValue={`${(trip.m / 1000).toFixed(1)} km · ${duration(trip.s)}`} hour={hourShown} weatherNow={weatherShown} road={seed} muted={muted} onMute={toggleMute}
-        onNewRoad={() => {
+        onNewRoad={() => requestLeave(() => {
           setSettingsOpen(false);
           setLoading(true);
           setOverlayOn(true);
@@ -943,8 +1034,8 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
           void forgetRoad(seed);
           saveWorld(null);
           setSeed(1 + Math.floor(Math.random() * 9999));
-        }}
-        carPicker={<CruiseCarPicker vehicles={garage} current={vehicle.id} onPick={(id) => router.push(`/cruise/${id}`)} />}
+        })}
+        carPicker={<CruiseCarPicker vehicles={garage} current={vehicle.id} onPick={(id) => requestLeave(() => router.push(`/cruise/${id}`))} />}
         instruments={<>
           <div className="track-lights">
             <ShiftLights state={sim.state} redlineRpm={vehicle.engine.redlineRpm} />
@@ -1050,8 +1141,10 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         <b>{clock(hourShown)}</b>
         <span>{WEATHERS.find((w) => w.id === settings.weather)?.label}</span>
         <span>{(trip.m / 1000).toFixed(1)} km</span>
+        <span title="A comfortable pace for the road ahead">Easy pace · {adviceShown} km/h</span>
       </aside>
       <div className="cruise-instruments cruise-cluster">
+        <span ref={flowGlowRef} className="cruise-flow-glow" aria-hidden />
         <PhoneDash state={sim.state} redlineRpm={vehicle.engine.redlineRpm} accent={accent} />
         <p ref={gripRef} className="cruise-grip" aria-live="off">
           <span>Tarmac grip ×1.00</span>

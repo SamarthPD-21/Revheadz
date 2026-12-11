@@ -1,3 +1,4 @@
+import { JourneyScenery } from "./journeyScenery";
 import { RoadFeedback, speedBlurAmount, windBuffet } from "../../lib/cruise/roadFeel";
 import { bridgeAt } from "../../lib/cruise/verge";
 import { speedBlurPass } from "./speedBlur";
@@ -125,6 +126,7 @@ export class CruiseScene {
   private readonly bloom: UnrealBloomPass;
   private readonly land: Landscape;
   private readonly world: World;
+  readonly journeyScenery: JourneyScenery;
   private readonly atmo: Atmosphere;
   private car: CarModel;
   private readonly reflections = new CarReflections();
@@ -281,6 +283,8 @@ export class CruiseScene {
     this.renderer.shadowMap.autoUpdate = false;
 
     this.land = new Landscape(seed);
+    this.journeyScenery = new JourneyScenery(this.land);
+    this.scene.add(this.journeyScenery.group);
     this.world = new World(this.land, this.renderer.capabilities.getMaxAnisotropy());
     this.probe = new GroundProbe(this.land);
     this.world.onRoadGrew = () => this.probe.reset();
@@ -642,6 +646,9 @@ export class CruiseScene {
     const f = this.footing;
     return { offRoad: !!f && !f.road, depth: f ? f.depth : 0, blocked: this.blocked, slide: this.slide };
   }
+
+  get journeyOnRoad(): boolean { return !!this.footing?.road && !this.blocked && !this.airborne; }
+  get journeySmooth(): boolean { return this.journeyOnRoad && this.slide < 0.2; }
 
   /** The road ahead, for a driver (or the autopilot) choosing a speed: tightest bend within `ahead` m. */
   bendAhead(ahead: number): { curvature: number; at: number }[] {
@@ -1652,6 +1659,7 @@ export class CruiseScene {
 
   dispose(): void {
     this.car.dispose();
+    this.journeyScenery.dispose();
     this.world.dispose();
     this.atmo.dispose();
     this.nightRoad.dispose();

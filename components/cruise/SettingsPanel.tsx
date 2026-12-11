@@ -19,6 +19,9 @@ interface Props {
   onClose: () => void;
   carPicker: ReactNode;
   instruments: ReactNode;
+  journey?: ReactNode;
+  journeyValue?: string;
+  driveSummary?: ReactNode;
   instrumentsValue?: string;
   hour: number;
   weatherNow: string;
@@ -65,7 +68,7 @@ const SHADOWS: { id: Settings["shadows"]; label: string }[] = [
   { id: "high", label: "High" },
 ];
 
-export function SettingsPanel({ settings: s, update, fps, renderScale, accent, car, onClose, carPicker, instruments, instrumentsValue = "Gauges & trip", hour, weatherNow, road, muted, onMute, onNewRoad }: Props) {
+export function SettingsPanel({ settings: s, update, fps, renderScale, accent, car, onClose, carPicker, instruments, journey, journeyValue = "Your road journal", driveSummary, instrumentsValue = "Gauges & trip", hour, weatherNow, road, muted, onMute, onNewRoad }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [tiltRefused, setTiltRefused] = useState(false);
   const preset = presetOf(s);
@@ -104,7 +107,9 @@ export function SettingsPanel({ settings: s, update, fps, renderScale, accent, c
         <header className="menu-heading"><div><small>CRUISE / PAUSED</small><h2 id="cruise-menu-title">Take a moment.</h2></div><button type="button" className="cruise-menu-button" aria-label="Resume drive" title="Resume drive (Esc / O)" onClick={onClose}><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden><path d="M3.5 6h13M3.5 10h13M3.5 14h13" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" /></svg></button></header>
         <button type="button" className="menu-resume" onClick={onClose}>Resume drive <span aria-hidden>↗</span></button>
         <div className="menu-scroll">
+        {driveSummary}
         <div className="menu-tiles">
+          <MenuSection label="Journey" value={journeyValue}>{journey ?? <p className="cruise-hint">Your journey begins on the road.</p>}</MenuSection>
           <MenuSection label="Car" value={car.name}>
             {carPicker}
             <Row label="Headlights" hint="L · LB" />

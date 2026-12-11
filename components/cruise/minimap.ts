@@ -1,10 +1,12 @@
+import type { Landmark } from "../../lib/cruise/landmarks";
+
 /**
  * The little map in the corner: the road round the car, turned so the way it's pointing is
  * up, with the car near the bottom so most of it shows what's coming. Bends are tinted by how
  * tight they are (white for sweepers, amber, then red for the hairpins), the guardrails run as
  * thin lines along their edges, and a tick marks every 500 m ahead.
  */
-export function drawMinimap(canvas: HTMLCanvasElement, route: { x: number; z: number; yaw: number; pts: Float32Array; from: number; s: number }, accent: string): void {
+export function drawMinimap(canvas: HTMLCanvasElement, route: { x: number; z: number; yaw: number; pts: Float32Array; from: number; s: number }, accent: string, landmarks?: readonly Landmark[]): void {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const size = canvas.clientWidth;
   if (!size) return;
@@ -103,6 +105,19 @@ export function drawMinimap(canvas: HTMLCanvasElement, route: { x: number; z: nu
       g.arc(mx[i], my[i], 2.2, 0, Math.PI * 2);
       g.fill();
       g.fillText(`${((at - carS) / 1000).toFixed(1)}`, mx[i] + 5, my[i] + 3);
+    }
+  }
+  if (landmarks) {
+    g.fillStyle = accent;
+    g.font = "600 8px ui-monospace, monospace";
+    for (const place of landmarks) {
+      const distance = place.s - carS;
+      if (distance <= 0 || distance > 1300) continue;
+      const i = Math.round((place.s - from) / 10);
+      if (i < 0 || i >= n) continue;
+      g.beginPath(); g.arc(mx[i], my[i], 3.5, 0, Math.PI * 2); g.fill();
+      g.fillText(`${place.kind} · ${(distance / 1000).toFixed(1)} km`, mx[i] + 7, my[i] - 5);
+      break;
     }
   }
   g.restore();

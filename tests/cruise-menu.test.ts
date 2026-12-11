@@ -47,8 +47,8 @@ describe("cruise menu", () => {
     expect(html).toContain('<dialog');
     expect(html).toContain('aria-labelledby="cruise-menu-title"');
     expect(html).toContain('aria-modal="true"');
-    expect(html.match(/name="cruise-tile"/g)).toHaveLength(6);
-    for (const tile of ["Car", "Time &amp; weather", "Camera", "Sound", "Graphics", "Instruments"]) {
+    expect(html.match(/name="cruise-tile"/g)).toHaveLength(7);
+    for (const tile of ["Journey", "Car", "Time &amp; weather", "Camera", "Sound", "Graphics", "Instruments"]) {
       expect(html).toContain(`<summary><span>${tile}</span>`);
     }
     expect(html).toContain("CRUISE / PAUSED");

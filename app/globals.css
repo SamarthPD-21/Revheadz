@@ -1358,3 +1358,51 @@ button.menu-option:hover { background: #17171d; }
 @media (max-width: 520px) {
   .cruise-fps { top: max(218px, calc(env(safe-area-inset-top) + 208px)); }
 }
+
+.cruise-discovery {
+  position: absolute;
+  top: max(100px, calc(env(safe-area-inset-top) + 80px));
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(90vw, 520px);
+  padding: 10px 18px;
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  border-radius: 18px;
+  background: rgba(14, 18, 22, .8);
+  color: #e4e4e7;
+  font-size: 12px;
+  text-align: center;
+  pointer-events: none;
+}
+.cruise-flow-glow {
+  position: absolute;
+  bottom: 0;
+  left: 18%;
+  width: 64%;
+  height: 2px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 12px 3px color-mix(in srgb, var(--accent) 55%, transparent);
+  opacity: 0;
+  transition: opacity .6s ease;
+  pointer-events: none;
+}
+.journey-summary { padding: 18px; margin-bottom: 14px; border: 1px solid #ffffff14; border-radius: 18px; background: #ffffff05; }
+.journey-summary > small { color: #a1a1aa; font-size: 11px; }
+.journey-summary h3 { margin: 5px 0 14px; color: #f4f4f5; font-size: 18px; }
+.journey-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 12px 0 18px; }
+.journey-stats dt { color: #a1a1aa; font-size: 11px; }
+.journey-stats dd { margin: 3px 0 0; color: #f4f4f5; font-size: 15px; font-variant-numeric: tabular-nums; }
+.journey-milestones, .journey-colours { display: flex; flex-wrap: wrap; gap: 7px; margin: 14px 0; }
+.journey-milestones span { border: 1px solid #ffffff18; border-radius: 8px; padding: 5px 8px; color: #71717a; font-size: 11px; }
+.journey-milestones [data-earned="true"] { color: var(--accent); border-color: var(--accent); }
+.journey-colours button { display: inline-flex; align-items: center; gap: 7px; font-size: 11px; }
+.journey-colours button:disabled { opacity: .45; cursor: default; }
+.journey-colours [aria-pressed="true"] { border-color: var(--accent); }
+.journey-colours i { width: 9px; height: 9px; border-radius: 50%; }
+.journey-places { padding: 0; list-style: none; color: #d4d4d8; font-size: 12px; }
+.journey-places li { padding: 7px 0; border-bottom: 1px solid #ffffff0a; }
+.cruise[data-idle="1"]:not([data-hidden="1"]) .cruise-discovery { opacity: 1; }
+@media (max-width: 700px), (pointer: coarse), (max-height: 600px) {
+  .menu-scroll:has(> .journey-summary) { display: block; overflow-y: auto; }
+}
