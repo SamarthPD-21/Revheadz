@@ -151,8 +151,12 @@ An endless road you never drive the same way twice. Pick a machine at `/cruise`,
 - **Driver aids as built**: ABS, traction and stability control as the car left the factory (an F40 or a '71 'Cuda has
   none, so it spins its wheels, locks them under hard braking and can spin), or each one set yourself in Settings. Dash lights show
   each one working
+- **Starting up**: the starter cranks, the engine catches with a rev flare and settles into a slightly uneven idle
 - **Gears**: automatic, or manual on `E` / `Q`, where a car with a clutch pedal stalls like a real one (brake to a stop
-  in gear and it dies: `N`, then `I`)
+  in gear and it dies: `N`, then `I`). Each gearbox shifts at its own pace (a quick dual-clutch, a slower manual or
+  torque-converter automatic), downshifts blip the throttle, the limiter bounces, turbos take a moment to spool,
+  lifting off brings engine braking, and the body squats, dives and rolls under power, braking and cornering
+- **Steering that settles at speed**: quick and light in town, calmer and steadier on a fast sweeper
 - **Grip and traction**: every car has its own tyres and copes with dirt, wet and snow in its own way (the rally car
   best, slicks hopeless), the driven wheels can only put down so much, and the HUD shows the surface and your grip on it
 - **Off the road**: grass and dirt let the car float and slide, the tail steps out under power, braking takes longer
@@ -177,6 +181,9 @@ An endless road you never drive the same way twice. Pick a machine at `/cruise`,
 - **Felt and heard**: the engine's own recordings, plus wind that builds with speed, the drone of the road, a soft rumble
   off it, rain on the glass and wet tyres hissing, tyres squealing in a slide. The engine echoes under bridges and
   beside rock walls
+- **Speed you can feel in the road**: tyre roar that changes with the surface, rumble strips on tight bends, a thump
+  over every bridge joint, reflector posts and kilometre markers flicking past, and a light motion blur above
+  200 km/h on High and Ultra
 - **Bikes are in beta**: they ride, but their handling and models are still being tuned
 
 ### On screen
@@ -189,6 +196,16 @@ An endless road you never drive the same way twice. Pick a machine at `/cruise`,
   the right stick to look round the car. Film cuts between roadside, low and helicopter shots
 - **One tap away**: camera, back to the road and fullscreen sit beside the menu button (stacked down the side on a
   phone held upright), and a phone goes fullscreen when you start the engine
+
+### The long drive
+
+- **Named landmarks**: summits (with their height), bridges, lakes, viewpoints and villages get names that show
+  briefly as you reach them
+- **Flow**: a quiet meter fills while you drive smoothly. Your best
+  flow unlocks new HUD colours
+- **Milestones**: total distance across every drive, marked at 10, 50, 100, 500 and 1000 km
+- **A summary at the end**: distance, time moving, top and average speed, best flow and the places you passed, ready
+  to share
 
 ### Menu
 
@@ -203,6 +220,7 @@ applied as you make them and remembered. Resume drive returns to the road:
   and grass grow, shadows, glow and clouds underneath. New scenery is built a little at a time ahead of the car and
   shadows follow it every frame, so even 250 km/h stays smooth
 - **Instruments**: the full dials, boost, odometer, trip computer and key help
+- **Journey**: total kilometres, your longest drive, milestones and the HUD colours you have unlocked
 
 ## Quick start
 
