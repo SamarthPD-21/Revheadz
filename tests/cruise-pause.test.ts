@@ -1,3 +1,5 @@
+import { FrameTimings } from "../components/cruise/frameTimings";
+import { CameraFade } from "../components/cruise/cameraFade";
 import { describe, expect, it, vi } from "vitest";
 import { Color, Group, PerspectiveCamera, Scene } from "three";
 import { CruiseScene, type Drive, type Look } from "../components/cruise/scene";
@@ -13,6 +15,7 @@ function fixture() {
   camera.position.set(12, 4, -6);
   camera.lookAt(0, 1, 0);
   const state = {
+    timings: new FrameTimings(),
     camera, cameraHeight: () => 0, scene: new Scene(), carRoot: new Group(), car: { length: 4.5 },
     time: 14, lookTime: 14, previewHour: false, distance: 100, s: 40, yaw: 0.3, pauseActive: false, resumeFrame: false,
     pauseMotion: false, pauseAngle: 0, pauseCamera: null, seed: 42,
@@ -20,7 +23,7 @@ function fixture() {
     fovBase: 58, bloomAllowed: false, bloom: { strength: 0 }, bloomOn: false,
     season: "summer", seasonStart: "summer", seasonAt: 0, seasonCycle: true,
     shownHour: 12.5, requestedHour: 12.5, hourFrom: 12.5, hourAt: 0, lastHour: NaN,
-    world: { setSeason: vi.fn(), setLight: vi.fn(), setSnow: vi.fn(), update: vi.fn(), animate: vi.fn() },
+    world: { cameraFade: new CameraFade(), setSeason: vi.fn(), setLight: vi.fn(), setSnow: vi.fn(), update: vi.fn(), animate: vi.fn() },
     atmo: { set: vi.fn(), follow: vi.fn(), hemi: { color: new Color() }, light: { night: 0, wet: 0, elevation: 1 } },
     reflections: { setLight: vi.fn() }, renderer: { shadowMap: { needsUpdate: false }, render: vi.fn(), getPixelRatio: () => 1 },
     speedBlur: { enabled: false, uniforms: { amount: { value: 0 } } },

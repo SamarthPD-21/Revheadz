@@ -11,7 +11,17 @@ export function landmarkName(seed: number, index: number, kind: LandmarkKind): s
   return `${kind === "Summit" ? "Col de" : kind === "Bridge" ? "Pont de" : kind === "Lake" ? "Lac de" : kind === "Village" ? "Hameau de" : "Belvédère de"} ${name}`;
 }
 export function landmarkFor(land: Landscape, index: number): Landmark {
-  land.road.ensure((index + 1) * LANDMARK_SPACING + 2400);
+  const work = landmarkSteps(land, index);
+  let result = work.next();
+  while (!result.done) result = work.next();
+  return result.value;
+}
+export function *landmarkSteps(land: Landscape, index: number): Generator<void, Landmark> {
+  const end = (index + 1) * LANDMARK_SPACING + 2400;
+  while (land.road.length < end) {
+    land.road.ensure(Math.min(end, land.road.length + 128));
+    yield;
+  }
   let s = index * LANDMARK_SPACING + 900;
   let kind: LandmarkKind = "Viewpoint";
   const phase = index % 10;
@@ -21,12 +31,14 @@ export function landmarkFor(land: Landscape, index: number): Landmark {
     kind = "Summit";
     let highest = -Infinity;
     for (let at = index * LANDMARK_SPACING; at < (index + 1) * LANDMARK_SPACING; at += 60) {
+      yield;
       const p = land.road.at(at);
       if (p.y > highest) { highest = p.y; s = at; }
     }
   } else if (phase === 9) {
     let best = 3;
     for (let at = index * LANDMARK_SPACING + 240; at < (index + 1) * LANDMARK_SPACING - 240; at += 120) {
+      yield;
       const lots = villageLots(land, at);
       if (lots.length > best) { best = lots.length; s = at; kind = "Village"; }
       if (best === 12) break;
@@ -34,6 +46,7 @@ export function landmarkFor(land: Landscape, index: number): Landmark {
   }
   else {
     for (let at = index * LANDMARK_SPACING + 240; at < (index + 1) * LANDMARK_SPACING - 240; at += 120) {
+      yield;
       const p = land.road.at(at);
       if (bridgeAt(p, hills, support) && bridgeAt(land.road.at(at + 120), hills, support)) { s = at; kind = "Bridge"; break; }
       const rx = -Math.sin(p.heading), rz = Math.cos(p.heading);

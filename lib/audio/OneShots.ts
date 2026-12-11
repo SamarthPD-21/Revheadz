@@ -16,24 +16,52 @@ const MAX_SIMULTANEOUS = 4;
 
 /** Fire-and-forget sounds: starter, stop, gear shifts, backfire pops. */
 export class OneShots {
-  private active = new Set<AudioBufferSourceNode>();
+  private disposed = false;
+  private readonly voices: { source: AudioBufferSourceNode; gain: GainNode; busy: boolean }[] = [];
 
   constructor(
-    private readonly ctx: AudioContext,
+    ctx: AudioContext,
     private readonly buffers: OneShotBuffers,
-    private readonly destination: AudioNode,
-  ) {}
+    destination: AudioNode,
+  ) {
+    for (let i = 0; i < MAX_SIMULTANEOUS; i++) {
+      const gain = ctx.createGain();
+      gain.connect(destination);
+      const voice = { source: ctx.createBufferSource(), gain, busy: false };
+      const ended = () => {
+        voice.source.disconnect();
+        if (this.disposed) return;
+        voice.source = ctx.createBufferSource();
+        voice.source.connect(gain);
+        voice.source.onended = ended;
+        voice.busy = false;
+      };
+      voice.source.connect(gain);
+      voice.source.onended = ended;
+      this.voices.push(voice);
+    }
+  }
 
   /** `offset` starts that far (s) into the sound, e.g. to catch up with a start requested while loading. */
   play(kind: OneShotKind, opts?: { gain?: number; rate?: number; index?: number; offset?: number }): void {
-    if (this.active.size >= MAX_SIMULTANEOUS) return;
+    if (this.disposed) return;
+    let voice: typeof this.voices[number] | undefined;
+    for (let i = 0; i < this.voices.length; i++) if (!this.voices[i].busy) { voice = this.voices[i]; break; }
+    if (!voice) return;
     const b = this.buffers;
-    const list = kind === "start" ? [b.start] : kind === "stop" ? [b.stop] : b[kind];
-    if (!list.length) return;
-    const buffer = opts?.index !== undefined ? list[Math.min(opts.index, list.length - 1)] : kind === "shift" ? list[0] : pick(list);
-    const src = this.ctx.createBufferSource();
+    let buffer: AudioBuffer;
+    if (kind === "start" || kind === "stop") buffer = b[kind];
+    else {
+      const list = b[kind];
+      if (!list.length) return;
+      buffer = opts?.index !== undefined ? list[Math.min(opts.index, list.length - 1)] : kind === "shift" ? list[0] : pick(list);
+    }
+    const offset = Math.max(0, opts?.offset ?? 0);
+    if (offset >= buffer.duration - 0.05) return;
+    const src = voice.source;
+    const gain = voice.gain;
     src.buffer = buffer;
-    const gain = this.ctx.createGain();
+    src.playbackRate.value = 1;
     gain.gain.value = 1;
     if (kind === "backfire" || kind === "crackle") {
       // random pitch (+-8%) and level so repeats don't sound copied
@@ -47,28 +75,19 @@ export class OneShots {
     }
     if (opts?.gain !== undefined) gain.gain.value *= opts.gain;
     if (opts?.rate !== undefined) src.playbackRate.value *= opts.rate;
-    const offset = Math.max(0, opts?.offset ?? 0);
-    if (offset >= buffer.duration - 0.05) return;
-    src.connect(gain).connect(this.destination);
-    this.active.add(src);
-    src.onended = () => {
-      this.active.delete(src);
-      src.disconnect();
-      gain.disconnect();
-    };
+    voice.busy = true;
     src.start(0, offset);
   }
 
   dispose(): void {
-    for (const s of this.active) {
-      s.onended = null;
-      try {
-        s.stop();
-      } catch {
-        /* ended */
+    this.disposed = true;
+    for (const voice of this.voices) {
+      voice.source.onended = null;
+      if (voice.busy) {
+        try { voice.source.stop(); } catch {}
       }
-      s.disconnect();
+      voice.source.disconnect();
+      voice.gain.disconnect();
     }
-    this.active.clear();
   }
 }

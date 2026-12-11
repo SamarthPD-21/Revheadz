@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { landmarkFor, villageLots, LANDMARK_SPACING, type Landmark } from "../../lib/cruise/landmarks";
+import { landmarkSteps, villageLots, LANDMARK_SPACING, type Landmark } from "../../lib/cruise/landmarks";
 import type { Landscape } from "../../lib/cruise/terrain";
 
 export class JourneyScenery {
@@ -10,25 +10,35 @@ export class JourneyScenery {
   private block = -1;
   private readonly cache = new Map<number, Landmark>();
   private village = -1;
+  private pending: { index: number; work: Generator<void, Landmark> } | null = null;
   landmarks: Landmark[] = [];
   constructor(private readonly land: Landscape) {
     this.group.add(this.walls, this.roofs);
     this.walls.count = this.roofs.count = 0;
   }
-  update(s: number): void {
+  update(s: number, budgetMs = Infinity): number {
     const block = Math.floor(s / LANDMARK_SPACING);
-    if (block === this.block) return;
-    this.block = block;
-    this.landmarks = [];
-    for (let index = Math.max(0, block - 1); index <= block + 1; index++) {
-      let place = this.cache.get(index);
-      if (!place) { place = landmarkFor(this.land, index); this.cache.set(index, place); }
-      this.landmarks.push(place);
+    const start = performance.now();
+    for (let index = Math.max(0, block - 1); index <= block + 2; index++) {
+      if (this.cache.has(index)) continue;
+      if (this.pending?.index !== index) this.pending = { index, work: landmarkSteps(this.land, index) };
+      let result = this.pending.work.next();
+      while (!result.done) {
+        if (performance.now() - start >= budgetMs) return 1;
+        result = this.pending.work.next();
+      }
+      this.cache.set(index, result.value);
+      this.pending = null;
+      if (performance.now() - start >= budgetMs) return 1;
     }
-    for (const index of this.cache.keys()) if (index < block - 1 || index > block + 1) this.cache.delete(index);
+    if (block === this.block) return 0;
+    this.block = block;
+    this.landmarks.length = 0;
+    for (let index = Math.max(0, block - 1); index <= block + 1; index++) this.landmarks.push(this.cache.get(index)!);
+    for (const index of this.cache.keys()) if (index < block - 1 || index > block + 2) this.cache.delete(index);
     const village = this.landmarks.find((p) => p.kind === "Village");
     const id = village ? Math.floor(village.s / LANDMARK_SPACING) : -1;
-    if (id === this.village) return;
+    if (id === this.village) return 0;
     this.village = id;
     this.walls.count = this.roofs.count = 0;
     if (village) {
@@ -48,6 +58,7 @@ export class JourneyScenery {
     }
     this.walls.instanceMatrix.needsUpdate = this.roofs.instanceMatrix.needsUpdate = true;
     this.walls.computeBoundingSphere(); this.roofs.computeBoundingSphere();
+    return 0;
   }
   dispose(): void {
     this.walls.geometry.dispose(); this.walls.material.dispose();

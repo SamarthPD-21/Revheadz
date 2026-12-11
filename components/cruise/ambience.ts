@@ -34,18 +34,21 @@ export class Ambience {
   private volume = 0.8;
   private noise: AudioBuffer | null = null;
 
-  /** True once a tap has started the sound. */
+  /** True once the audio graph has been prepared. */
   get unlocked(): boolean {
     return this.ctx !== null;
   }
 
   unlock(): void {
-    if (this.ctx) {
-      if (this.ctx.state !== "running") void this.ctx.resume();
-      return;
-    }
+    this.prepare();
+    if (this.ctx && this.ctx.state !== "running") void this.ctx.resume();
+  }
+
+  prepare(): void {
+    if (this.ctx) return;
     const ctx = new AudioContext({ latencyHint: "playback" });
     this.ctx = ctx;
+    void ctx.suspend();
     const noise = ctx.createBuffer(1, ctx.sampleRate * 4, ctx.sampleRate);
     this.noise = noise;
     const d = noise.getChannelData(0);

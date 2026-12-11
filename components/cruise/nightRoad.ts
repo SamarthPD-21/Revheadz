@@ -1,3 +1,4 @@
+import type { CameraFade } from "./cameraFade";
 import * as THREE from "three";
 import type { Landscape } from "../../lib/cruise/terrain";
 import { roadHalfAt, surfaceY, type RoadPoint } from "../../lib/cruise/road";
@@ -40,7 +41,9 @@ export class NightRoad {
   private readonly support = (x: number, z: number) => this.land.supportHeight(x, z);
   private readonly hills = (x: number, z: number) => this.land.hills(x, z);
 
-  constructor(private readonly land: Landscape) {
+  constructor(private readonly land: Landscape, fade?: CameraFade) {
+    fade?.apply(this.poleMaterial);
+    fade?.apply(this.headMaterial);
     const uv = new Float32Array(CAPACITY * 13 * 2 * 2);
     const indices: number[] = [];
     for (let lamp = 0; lamp < CAPACITY; lamp++) for (let row = 0; row <= 12; row++) {

@@ -1,3 +1,4 @@
+import { CameraFade } from "./cameraFade";
 import { RoadDetails } from "./roadDetails";
 import { roadSurfaceAt } from "../../lib/cruise/roadFeel";
 import { AcousticChunk, type AcousticSample } from "../../lib/cruise/acoustics";
@@ -395,6 +396,7 @@ export class World {
   private readonly woodland: ReturnType<typeof gradientNoise>;
   private readonly snowCover = { value: 0 };
   private readonly terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0, envMapIntensity: 0.35 });
+  readonly cameraFade = new CameraFade();
   private readonly roadDetails: RoadDetails;
   private readonly highwayMat: THREE.MeshStandardMaterial;
   private readonly roadMat: THREE.MeshStandardMaterial;
@@ -474,7 +476,7 @@ export class World {
     this.barriers = new Barriers(land);
     this.farDist = new RoadDistance(land.road);
     const highwayTex = roadTexture(false, true);
-    this.roadDetails = new RoadDetails(maxAnisotropy);
+    this.roadDetails = new RoadDetails(maxAnisotropy, this.cameraFade);
     highwayTex.anisotropy = maxAnisotropy;
     this.highwayMat = new THREE.MeshStandardMaterial({ map: highwayTex, vertexColors: true, roughness: 0.88, metalness: 0, envMapIntensity: 0.25 });
     const tex = roadTexture();
@@ -482,6 +484,7 @@ export class World {
     solidTex.anisotropy = maxAnisotropy;
     this.roadMatSolid = new THREE.MeshStandardMaterial({ map: solidTex, vertexColors: true, roughness: 0.88, metalness: 0, envMapIntensity: 0.25 });
     this.chevronMats = [chevronMaterial(1), chevronMaterial(-1)];
+    for (const material of [this.poleMat, this.signPostMat, this.postMat, this.reflectorMat, ...this.chevronMats]) this.cameraFade.apply(material);
     tex.anisotropy = maxAnisotropy;
     this.roadMat = new THREE.MeshStandardMaterial({ map: tex, vertexColors: true, roughness: 0.88, metalness: 0, envMapIntensity: 0.25 });
     for (const mat of [this.roadMat, this.roadMatSolid, this.highwayMat]) {
@@ -537,6 +540,7 @@ export class World {
             .replace("#include <color_fragment>", "#include <color_fragment>\nif (uSeason > 2.5) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.7,0.79,0.83),0.85);");
         };
       }
+      if (tree) this.cameraFade.apply(mat);
       if (kind in IMPOSTOR_SIZE) sceneryTransition(mat, this.groundQuality, false, this.sceneryCentre);
       const m = new THREE.InstancedMesh(plantGeometry(kind), mat, CAP[kind]);
       m.name = kind;
@@ -867,6 +871,7 @@ export class World {
       mesh.frustumCulled = false;
       group.add(mesh);
     }
+    this.roadDetails.shaderSamples(group, geometry);
     const wires = new THREE.LineSegments(geometry, this.wireMat);
     wires.frustumCulled = false;
     group.add(wires);
@@ -1557,7 +1562,7 @@ export class World {
     const deck: number[] = [];
     const support = (x: number, z: number) => this.land.supportHeight(x, z);
     const elevated = (p: RoadPoint) => bridgeAt(p, (x, z) => this.land.hills(x, z), support);
-    this.roadDetails.build(group, i0 * STEP, (i0 + CHUNK) * STEP, (s) => road.at(s), elevated);
+    yield* this.roadDetails.buildSteps(group, i0 * STEP, (i0 + CHUNK) * STEP, (s) => road.at(s), elevated);
     yield;
     const approach = (p: RoadPoint): boolean | number => elevated(p) ? true : abutmentBlend(bridgeClearance(p, (x, z) => this.land.hills(x, z), support));
     const boundary = (s: number) => {

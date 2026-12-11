@@ -1,3 +1,4 @@
+import type { CameraFade } from "./cameraFade";
 import * as THREE from "three";
 import { JOINT_SPACING, RUMBLE_SPACING, rumbleContact } from "../../lib/cruise/roadFeel";
 import { bankOf, surfaceY, type RoadPoint } from "../../lib/cruise/road";
@@ -9,7 +10,7 @@ export class RoadDetails {
   private readonly metal = new THREE.MeshStandardMaterial({ color: 0x8c979c, roughness: 0.6, metalness: 0.5 });
   private readonly sign: THREE.MeshStandardMaterial;
 
-  constructor(anisotropy: number) {
+  constructor(anisotropy: number, fade?: CameraFade) {
     const canvas = document.createElement("canvas");
     canvas.width = 1024;
     canvas.height = 128;
@@ -27,9 +28,28 @@ export class RoadDetails {
     map.colorSpace = THREE.SRGBColorSpace;
     map.anisotropy = anisotropy;
     this.sign = new THREE.MeshStandardMaterial({ map, roughness: 0.7, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: 0.12, side: THREE.DoubleSide });
+    fade?.apply(this.metal);
+    fade?.apply(this.sign);
+  }
+
+  shaderSamples(group: THREE.Group, geometry: THREE.BufferGeometry): void {
+    for (const material of [this.joint, this.strip, this.metal]) {
+      const mesh = new THREE.InstancedMesh(geometry, material, 1);
+      mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+      group.add(mesh);
+    }
+    const mesh = new THREE.Mesh(geometry, this.sign);
+    mesh.frustumCulled = false;
+    group.add(mesh);
   }
 
   build(group: THREE.Group, start: number, end: number, at: (s: number) => RoadPoint, bridge: (p: RoadPoint) => boolean): void {
+    const work = this.buildSteps(group, start, end, at, bridge);
+    while (!work.next().done) {}
+  }
+
+  *buildSteps(group: THREE.Group, start: number, end: number, at: (s: number) => RoadPoint, bridge: (p: RoadPoint) => boolean): Generator<void> {
     const joints = new THREE.InstancedMesh(this.box, this.joint, 6);
     const strips = new THREE.InstancedMesh(this.box, this.strip, Math.ceil((end - start) / RUMBLE_SPACING) + 1);
     const frames = new THREE.InstancedMesh(this.box, this.metal, 12);
@@ -51,6 +71,7 @@ export class RoadDetails {
       if (bridge(p)) place(joints, nj++, p, 0, 0.008, (p.halfWidth ?? 4.2) * 2, 0.016, 0.12);
     }
     for (let n = Math.ceil(start / RUMBLE_SPACING); n * RUMBLE_SPACING < end; n++) {
+      if (n % 32 === 0) yield;
       const p = at(n * RUMBLE_SPACING);
       const half = p.halfWidth ?? 4.2;
       const side = p.curvature > 0 ? -1 : 1;

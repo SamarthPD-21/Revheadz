@@ -1,3 +1,4 @@
+import { FrameTimings } from "./frameTimings";
 import { JourneyScenery } from "./journeyScenery";
 import { RoadFeedback, speedBlurAmount, windBuffet } from "../../lib/cruise/roadFeel";
 import { bridgeAt } from "../../lib/cruise/verge";
@@ -127,6 +128,7 @@ export class CruiseScene {
   private readonly land: Landscape;
   private readonly world: World;
   readonly journeyScenery: JourneyScenery;
+  readonly timings = new FrameTimings();
   private readonly atmo: Atmosphere;
   private car: CarModel;
   private readonly reflections = new CarReflections();
@@ -289,7 +291,7 @@ export class CruiseScene {
     this.probe = new GroundProbe(this.land);
     this.world.onRoadGrew = () => this.probe.reset();
     this.atmo = new Atmosphere(this.renderer, seed);
-    this.nightRoad = new NightRoad(this.land);
+    this.nightRoad = new NightRoad(this.land, this.world.cameraFade);
     this.scene.add(this.nightRoad.group, this.beamGlow.mesh);
     this.scene.add(this.world.group, this.atmo.group, this.atmo.sun, this.atmo.sun.target, this.atmo.moon, this.atmo.moon.target, this.atmo.hemi);
 
@@ -350,7 +352,7 @@ export class CruiseScene {
    */
   warmStep(look: Look, budgetMs: number, first: boolean): number {
     if (first) this.applyLook(look, true);
-    const left = this.world.warmStep(this.fx, this.fz, this.s, budgetMs);
+    const left = this.world.warmStep(this.fx, this.fz, this.s, budgetMs) + this.journeyScenery.update(this.s, budgetMs);
     if (left === 0) this.settle(look);
     return left;
   }
@@ -365,6 +367,7 @@ export class CruiseScene {
    * driving off doesn't start with a frozen second while the GPU programs are linked.
    */
   async precompile(draw = true): Promise<void> {
+    const started = this.timings.start();
     await this.world.prepareTextures(this.renderer);
     const samples = this.world.shaderSamples();
     samples.position.copy(this.carRoot.position);
@@ -372,6 +375,8 @@ export class CruiseScene {
     // the headlight beams are only in the scene after dark (two spotlights cost every pixel by
     // day), so build the shaders both with and without them: switching is then just a lookup
     const shown = this.beams.map((b) => b.visible);
+    const blurShown = this.speedBlur.enabled;
+    this.speedBlur.enabled = true;
     const glowShown = this.beamGlow.mesh.visible;
     this.beamGlow.mesh.visible = true;
     try {
@@ -389,9 +394,11 @@ export class CruiseScene {
     } finally {
       this.beams.forEach((b, i) => (b.visible = shown[i]));
       this.beamGlow.mesh.visible = glowShown;
+      this.speedBlur.enabled = blurShown;
       this.scene.remove(samples);
       for (const mesh of samples.children) if (mesh instanceof THREE.InstancedMesh) mesh.dispose();
       (samples.children[0] as THREE.Mesh).geometry.dispose();
+      this.timings.end("shaders", started);
     }
   }
 
@@ -713,7 +720,9 @@ export class CruiseScene {
     this.camera.updateProjectionMatrix();
     this.updateLights(drive);
     this.updateRain(this.weather.snow || this.weather.rain, Math.abs(drive.speedKmh) / 3.6, this.yaw);
+    const worldAt = this.timings.start();
     this.world.update(this.camera.position.x, this.camera.position.z, this.s);
+    this.timings.end("world", worldAt);
     this.atmo.follow(this.camera.position, car, this.time);
     this.renderer.shadowMap.needsUpdate = true;
     this.speedBlur.enabled = false;
@@ -750,9 +759,13 @@ export class CruiseScene {
     this.place(dt, drive);
     this.updateRoadFeedback(dt, drive.speedKmh);
     const heading = this.yaw;
+    const worldAt = this.timings.start();
     this.world.update(this.camera.position.x, this.camera.position.z, this.s);
+    this.timings.end("world", worldAt);
     this.updateLights(drive);
     this.placeCamera(dt, look.camera, v, false);
+    this.world.cameraFade.target.value.copy(this.carRoot.position);
+    this.world.cameraFade.target.value.y += 0.8;
     if (this.shakeAllowed) this.camera.rotateX((drive.shiftImpulse ?? 0) * 0.004);
     this.updateRain(this.weather.snow || this.weather.rain, v, heading);
     this.world.animate(this.time, look.weather === "changing" ? this.weather.cloud * 0.3 + this.weather.rain * 0.7 : look.weather === "rain" ? 1 : look.weather === "fog" ? 0.25 : 0);
@@ -766,8 +779,10 @@ export class CruiseScene {
     this.speedBlur.uniforms.amount.value = speedBlurAmount(drive.speedKmh, this.blurAllowed && (look.camera === "chase" || look.camera === "far" || look.camera === "hood"));
     this.speedBlur.enabled = this.speedBlur.uniforms.amount.value > 0;
     this.bloom.enabled = this.bloomOn;
+    const renderAt = this.timings.start();
     if (this.bloomOn || this.speedBlur.enabled) this.composer.render(dt);
     else this.renderer.render(this.scene, this.camera);
+    this.timings.end("render", renderAt);
   }
 
   private updateRoadFeedback(dt: number, speedKmh: number): void {

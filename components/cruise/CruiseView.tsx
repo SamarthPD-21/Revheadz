@@ -37,7 +37,7 @@ import { Ambience, type TyreSound } from "./ambience";
 import { FrameGate } from "../../lib/cruise/frameGate";
 import { forgetRoad, loadTiles, saveTiles } from "../../lib/cruise/tileCache";
 import { hasAuthoredModel, loadCarModel } from "./carGltf";
-import { loadView, type LoadView } from "./loadProgress";
+import { finishWarmup, loadView, type LoadView } from "./loadProgress";
 import { CruiseScene, type Place, type Weather } from "./scene";
 import { SettingsPanel } from "./SettingsPanel";
 import { CAMERA_LABEL, cameraModeOf, nextCameraMode } from "./cameraMode";
@@ -233,7 +233,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   const saveJourneyRef = useRef(() => undefined as void);
   const pendingLeave = useRef<(() => void) | null>(null);
   const [journeyAccent, setJourneyAccent] = useState("original");
-  const [toast, setToast] = useState("");
+  const toastRef = useRef<HTMLParagraphElement>(null);
   const flowGlowRef = useRef<HTMLSpanElement>(null);
   const journeyAccentRef = useRef(vehicle.ui.accent);
   const requestLeave = (leave: () => void) => {
@@ -291,11 +291,6 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     saveSettings({ ...next, hour: hourRef.current });
   };
 
-  useEffect(() => {
-    if (!toast) return;
-    const timer = window.setTimeout(() => setToast(""), 6500);
-    return () => clearTimeout(timer);
-  }, [toast]);
   useEffect(() => { if (settingsOpen) saveJourneyRef.current(); }, [settingsOpen]);
 
   const toggleMute = () => setMuted((m) => !m);
@@ -519,6 +514,37 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     };
   }, []);
 
+  // sound, controls and the sim's lifetime follow the car
+  useEffect(() => {
+    const { sim, audio, ambience, input } = rig;
+    audio.attach();
+    input.attach();
+    const off = sim.subscribe((e) => {
+      audio.handleEvent(e);
+      if (e.type === "stall") {
+        setStalled(true);
+        navigator.vibrate?.([30, 40, 60]);
+      }
+      if (e.type === "start") setStalled(false);
+      if (e.type === "shift") navigator.vibrate?.(12);
+      // fire from the exhaust
+      if (e.type === "backfire") sceneRef.current?.burst("bang");
+      else if (e.type === "crackle" || e.type === "limiter") sceneRef.current?.burst("pop");
+      else if (e.type === "shiftCrack") sceneRef.current?.burst("crack");
+    });
+    const onVis = () => ambience.suspend(document.hidden);
+    document.addEventListener("visibilitychange", onVis);
+    const startedAt = performance.now();
+    return () => {
+      off();
+      input.detach();
+      audio.dispose();
+      ambience.dispose();
+      document.removeEventListener("visibilitychange", onVis);
+      trackEvent("cruise_seconds", { vehicle: vehicle.id, seconds: Math.round((performance.now() - startedAt) / 1000) });
+    };
+  }, [rig, vehicle.id]);
+
   // the scene: built per car and per road, then driven every frame
   useEffect(() => {
     if (!journeyRef.current) {
@@ -551,6 +577,13 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       scene.setCarModel(m);
       if (ready) void scene.precompile(false);
     });
+    scene.timings.enabled = process.env.NODE_ENV !== "production" || new URLSearchParams(location.search).has("debug");
+    let audioAt = scene.timings.start();
+    rig.audio.prepare();
+    scene.timings.end("audioGraph", audioAt);
+    audioAt = scene.timings.start();
+    rig.ambience.prepare();
+    scene.timings.end("ambienceGraph", audioAt);
     void rig.audio.download((done, total) => (parts.sound = total ? done / total : 1)).then(() => (parts.sound = 1));
     scene.setGraphics(graphicsOf(settingsRef.current));
     // in development, or with ?debug in the address: lets a test drive measure the renderer
@@ -584,16 +617,28 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     let previousS = scene.s;
     let advice = 100;
     let lastAdvice = -Infinity;
-    let previousKm = totalKm(journey);
+    const initialKm = totalKm(journey);
+    let previousKm = initialKm;
     let rewardLevel = ACCENTS.filter((a) => journey.bestFlow >= a.seconds).length;
-    scene.journeyScenery.update(scene.s);
     let lastMap = 0;
+    let toastUntil = 0;
+    const showToast = (text: string, now: number) => {
+      const el = toastRef.current;
+      if (!el) return;
+      el.textContent = text;
+      el.hidden = false;
+      toastUntil = now + 6500;
+    };
     const save = () => {
+      const saveAt = scene.timings.start();
       recordDrive(journey, drive);
+      setDriveShown({ ...drive, places: [...drive.places], placeIds: [...drive.placeIds] });
+      setJourney({ ...journey, cars: { ...journey.cars }, places: { ...journey.places } });
       try { saveJourney(localStorage, journey); } catch {}
       saveOdometer(vehicle.id, odoRef.current);
       saveWorld({ seed, place: scene.placeNow, tripM: scene.trip, tripS });
       void saveTiles(seed, scene.takeFreshTiles());
+      scene.timings.end("save", saveAt);
     };
     saveJourneyRef.current = save;
     // load the map kept from earlier visits, then build the rest a slice a frame (behind the
@@ -614,11 +659,11 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       }
     };
     const reveal = async () => {
-      // (reflections too: a lost context must not hold the loading screen either)
-      await Promise.race([scene.prepareLighting().catch(() => {}), new Promise((resolve) => setTimeout(resolve, PRECOMPILE_WAIT_MS))]);
+      const unavailable = () => cancelled || scene.renderer.getContext().isContextLost();
+      await finishWarmup(scene.prepareLighting().catch(() => {}), unavailable, PRECOMPILE_WAIT_MS);
       if (cancelled) return;
-      // (never wait on the GPU forever: a lost context must not leave the loading screen up)
-      await Promise.race([scene.precompile(), new Promise((resolve) => setTimeout(resolve, PRECOMPILE_WAIT_MS))]);
+      await audio.whenReady(PRECOMPILE_WAIT_MS);
+      await finishWarmup(scene.precompile(), unavailable, PRECOMPILE_WAIT_MS);
       if (cancelled) return;
       ready = true;
       setLoading(false);
@@ -663,6 +708,10 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
 
     const tick = (now: number) => {
       raf = requestAnimationFrame(tick);
+      if (toastUntil && now > toastUntil) {
+        if (toastRef.current) toastRef.current.hidden = true;
+        toastUntil = 0;
+      }
       const pad = controllerFrame.current(now);
       const s = settingsRef.current;
       // the chosen frame rate: on a screen faster than it, some refreshes are skipped
@@ -751,7 +800,9 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       // the map, fifteen times a second
       if (mapRef.current && now - lastMap > 66) {
         lastMap = now;
-        scene.journeyScenery.update(scene.s);
+        const landmarkAt = scene.timings.start();
+        scene.journeyScenery.update(scene.s, 0.5);
+        scene.timings.end("landmarks", landmarkAt);
         drawMinimap(mapRef.current, scene.route(), journeyAccentRef.current, scene.journeyScenery.landmarks);
       }
       // a knock against a guardrail costs the speed it cost, and sounds like it
@@ -777,9 +828,11 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
           !s.autopilot && runningNow && scene.journeySmooth && !sim.state.locked && !scene.warning,
           Boolean(hit));
         drive.bestFlow = flow.best;
+        const journeyAt = scene.timings.start();
         const discovery = passLandmarks(journey, drive, scene.journeyScenery.landmarks, previousS, scene.s, scene.journeyOnRoad);
-        if (discovery) setToast(landmarkLabel(discovery));
+        if (discovery) showToast(landmarkLabel(discovery), now);
         previousS = scene.s;
+        scene.timings.end("journey", journeyAt);
       }
       // grip readout: what's underfoot, how grippy it is for this car, and any wheelspin or slide
       const gripEl = gripRef.current;
@@ -807,12 +860,12 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       if (now - lastUi > 400) {
         lastUi = now;
         if (flowGlowRef.current) flowGlowRef.current.style.opacity = String(flow.value);
-        const km = totalKm(journey);
+        const km = initialKm + drive.metres / 1000;
         const milestone = crossedMilestone(previousKm, km);
         previousKm = km;
         const unlocked = ACCENTS.filter((a) => Math.max(journey.bestFlow, flow.best) >= a.seconds).length;
-        if (milestone) setToast(`${milestone.toLocaleString("en-US")} km of open road · Journey milestone`);
-        else if (unlocked > rewardLevel) setToast(`${ACCENTS[unlocked - 1].name} · A new HUD colour in Journey`);
+        if (milestone) showToast(`${milestone.toLocaleString("en-US")} km of open road · Journey milestone`, now);
+        else if (unlocked > rewardLevel) showToast(`${ACCENTS[unlocked - 1].name} · A new HUD colour in Journey`, now);
         rewardLevel = unlocked;
         setHourShown(hourRef.current);
         setWeatherShown(scene.weather.label);
@@ -822,12 +875,10 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         setFps({ now: Math.round((frames * 1000) / Math.max(1, now - fpsAt)), screen: Math.round(1000 / gate.screenMs) });
         setRenderScale(scene.renderScale);
         setOdo(odoRef.current);
-        setDriveShown({ ...drive, places: [...drive.places], placeIds: [...drive.placeIds] });
-        setJourney({ ...journey, cars: { ...journey.cars }, places: { ...journey.places }, lastDrive: journey.lastDrive ? { ...journey.lastDrive, places: [...journey.lastDrive.places], placeIds: [...journey.lastDrive.placeIds] } : null });
         frames = 0;
         fpsAt = now;
       }
-      if (now - lastSave > 4000) {
+      if (now - lastSave > 30_000) {
         lastSave = now;
         save();
       }
@@ -884,37 +935,6 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     };
   }, [rig, vehicle, seed, maxKmh]);
 
-  // sound, controls and the sim's lifetime follow the car
-  useEffect(() => {
-    const { sim, audio, ambience, input } = rig;
-    audio.attach();
-    input.attach();
-    const off = sim.subscribe((e) => {
-      audio.handleEvent(e);
-      if (e.type === "stall") {
-        setStalled(true);
-        navigator.vibrate?.([30, 40, 60]);
-      }
-      if (e.type === "start") setStalled(false);
-      if (e.type === "shift") navigator.vibrate?.(12);
-      // fire from the exhaust
-      if (e.type === "backfire") sceneRef.current?.burst("bang");
-      else if (e.type === "crackle" || e.type === "limiter") sceneRef.current?.burst("pop");
-      else if (e.type === "shiftCrack") sceneRef.current?.burst("crack");
-    });
-    const onVis = () => ambience.suspend(document.hidden);
-    document.addEventListener("visibilitychange", onVis);
-    const startedAt = performance.now();
-    return () => {
-      off();
-      input.detach();
-      audio.dispose();
-      ambience.dispose();
-      document.removeEventListener("visibilitychange", onVis);
-      trackEvent("cruise_seconds", { vehicle: vehicle.id, seconds: Math.round((performance.now() - startedAt) / 1000) });
-    };
-  }, [rig, vehicle.id]);
-
   useGestureResume(() => {
     if (rig.audio.unlocked) rig.audio.unlock();
     if (rig.ambience.unlocked) rig.ambience.unlock();
@@ -961,7 +981,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         </div>
       )}
 
-      {toast && <p className="cruise-discovery cruise-fade" role="status">{toast}</p>}
+      <p ref={toastRef} className="cruise-discovery cruise-fade" role="status" hidden />
 
       {controllerNote && <p className="cruise-controller-note" role="status">Controller connected</p>}
 

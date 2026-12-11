@@ -28,3 +28,19 @@ export function loadView(p: LoadParts): LoadView {
   const stage = road < 1 ? "Laying the road" : model < 1 ? "Bringing the car out" : sound < 1 ? "Loading the engine sounds" : "Almost ready";
   return { share, stage };
 }
+
+export async function finishWarmup(work: Promise<unknown>, unavailable: () => boolean, timeoutMs: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const fallback = new Promise<void>(resolve => {
+      const check = () => {
+        if (unavailable()) resolve();
+        else timer = setTimeout(check, timeoutMs);
+      };
+      timer = setTimeout(check, timeoutMs);
+    });
+    await Promise.race([work, fallback]);
+  } finally {
+    clearTimeout(timer);
+  }
+}

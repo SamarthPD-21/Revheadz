@@ -31,8 +31,8 @@ type Status = "idle" | "loading" | "ready" | "error";
  *   off-load bus -/                        idle --+-> low-pass -> compressor -> master -> speakers
  *   one-shots ----------------------------------------^
  *
- * The AudioContext is created and resumed only inside `unlock()`, which the
- * ignition button calls from its tap handler (browser autoplay rules).
+ * The AudioContext and its buffers are prepared during loading. `unlock()` resumes
+ * playback inside the ignition button's tap handler (browser autoplay rules).
  */
 export class AudioEngine {
   private ctx: AudioContext | null = null;
@@ -84,13 +84,13 @@ export class AudioEngine {
   /** Starts downloading the sounds and watching tab visibility. Pair with dispose(); may be repeated. */
   attach(): void {
     this.disposed = false;
-    // Download right away; decoding waits for the AudioContext, which needs a tap.
+    // Downloads are shared with loading-screen preparation.
     void prefetch(this.soundUrls()).catch(() => undefined);
     document.addEventListener("visibilitychange", this.onVisibility);
   }
 
   /**
-   * Downloads this engine's sounds (decoding waits for a tap), reporting files landed of the
+   * Downloads this engine's sounds, reporting files landed of the
    * total. Shares the downloads `attach` starts, so nothing is fetched twice.
    */
   download(onProgress?: (done: number, total: number) => void): Promise<void> {
@@ -102,7 +102,7 @@ export class AudioEngine {
     );
   }
 
-  /** True once a user gesture has created the AudioContext. */
+  /** True once the audio graph has been prepared. */
   get unlocked(): boolean {
     return this.ctx !== null;
   }
@@ -140,8 +140,7 @@ export class AudioEngine {
     return referencedSoundFiles(this.cfg, this.audio).map((f) => base + f);
   }
 
-  /** Call from a user gesture. Safe to call repeatedly. */
-  unlock(): void {
+  prepare(): void {
     if (this.disposed) return;
     if (!this.ctx) {
       const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -149,10 +148,16 @@ export class AudioEngine {
       // buffer runs dry and the engine note chops up. The extra few ms can't be heard against the
       // 20 ms parameter smoothing.
       this.ctx = new Ctor({ latencyHint: "balanced" });
+      void this.ctx.suspend();
       this.buildGraph(this.ctx);
       void this.load(this.ctx);
     }
-    if (this.ctx.state !== "running") void this.ctx.resume();
+  }
+
+  /** Call from a user gesture. Safe to call repeatedly. */
+  unlock(): void {
+    this.prepare();
+    if (this.ctx && this.ctx.state !== "running") void this.ctx.resume();
   }
 
   private buildGraph(ctx: AudioContext) {
@@ -265,7 +270,7 @@ export class AudioEngine {
 
     // The synth is the instant sound while recordings load (and the whole engine for synth vehicles).
     const synthPromise = SynthEngine.create(ctx, cfg.engine.cylinders, tone, this.lowpass!).then((s) => {
-      if (this.disposed) s?.dispose();
+      if (this.disposed || this.ctx !== ctx) s?.dispose();
       else this.synth = s;
     });
 
@@ -275,7 +280,7 @@ export class AudioEngine {
       if (a.mode === "samples") {
         const base = `${vehicleBaseUrl(cfg.id)}/sounds/`;
         const buffers = await decodeAll(ctx, referencedSoundFiles(cfg, a).map((f) => base + f));
-        if (this.disposed) return;
+        if (this.disposed || this.ctx !== ctx) return;
         const keyOf = (r: SampleRef) => base + r.file;
         // Real recordings: re-splice short loops into a few non-repeating seconds (the engine-model
         // set is built phase-locked across loops, so it is played as is).
@@ -285,7 +290,7 @@ export class AudioEngine {
             if (buf) buffers.set(keyOf(ref), shuffleLoop(ctx, buf, { rpm: ref.rpm, seed: Math.round(ref.rpm) }));
             // one loop per task: splicing them all at once froze the screen for half a second at start-up
             await yieldToMain();
-            if (this.disposed) return;
+            if (this.disposed || this.ctx !== ctx) return;
           }
         }
         // One shared start time keeps every loop on the same crank angle (phase-locked).
@@ -318,13 +323,14 @@ export class AudioEngine {
       }
       this.flushPendingStart();
       await synthPromise;
-      this.setStatus("ready");
+      if (this.ctx === ctx && !this.disposed) this.setStatus("ready");
     } catch (e) {
+      if (this.disposed || this.ctx !== ctx) return;
       console.error("Failed to load vehicle sounds", e);
       this.oneShots ??= new OneShots(ctx, this.proceduralOneShots(ctx), compressor);
       this.flushPendingStart();
       await synthPromise;
-      this.setStatus("error"); // synth keeps running as the fallback
+      if (this.ctx === ctx && !this.disposed) this.setStatus("error"); // synth keeps running as the fallback
     }
   }
 
