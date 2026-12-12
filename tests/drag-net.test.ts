@@ -24,6 +24,8 @@ describe("drag rooms: connecting", () => {
   it("reads room codes the way people type them", () => {
     expect(normaliseCode(" ab-c d ")).toBe("ABCD");
     expect(normaliseCode("wxyz9")).toBe("WXYZ");
+    expect(normaliseCode("")).toBe("");
+    expect(normaliseCode("1i0o")).toBe("1I0O");
   });
 });
 

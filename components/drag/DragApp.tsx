@@ -77,6 +77,7 @@ export function DragApp() {
   const [score, setScore] = useState({ me: 0, them: 0 });
   const [copied, setCopied] = useState(false);
   const [assist, setAssist] = useState(false);
+  const [retryAction, setRetryAction] = useState<"create" | "join" | null>(null);
   const [sfx] = useState(() => new Sfx());
   const [challenge, setChallenge] = useState<VerifiedChallenge | null>(null);
   // my last finished run, so it can be shared as a challenge
@@ -98,6 +99,9 @@ export function DragApp() {
   const oppAudioRef = useRef<{ engine: AudioEngine; carId: string } | null>(null);
   const [oppAudio, setOppAudio] = useState<AudioEngine | null>(null);
   const warmSim = useRef<Simulation | null>(null);
+  const pageHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const classHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const previousPhase = useRef<Phase | null>(null);
 
   const myCfg = getVehicle(carId)!;
   // heads-up classes: the CPU always brings a car from your class
@@ -142,6 +146,14 @@ export function DragApp() {
       }
     }
   }, []);
+
+  useEffect(() => {
+    if (previousPhase.current !== null && previousPhase.current !== phase) {
+      const heading = phase === "lobby" || phase === "results" ? classHeadingRef.current : pageHeadingRef.current;
+      heading?.focus();
+    }
+    previousPhase.current = phase;
+  }, [phase]);
 
   // keep the engine-sound object for my car; the warm sim idles it between races
   const ensureAudio = (cfg: VehicleConfig) => {
@@ -247,6 +259,7 @@ export function DragApp() {
     setMode("cpu");
     setChallenge(null);
     setSetting(false);
+    if (!msg) setRetryAction(null);
     if (window.location.hash) history.replaceState(null, "", window.location.pathname + window.location.search);
     if (msg) setError(msg);
   };
@@ -303,6 +316,7 @@ export function DragApp() {
     onOpen: (room: Room) => {
       roomRef.current = room;
       setError(null);
+      setRetryAction(null);
       setPhase("lobby");
       room.send({ type: "hello", player: me });
       trackEvent("drag_room", { role: room.isHost ? "host" : "guest" });
@@ -318,6 +332,7 @@ export function DragApp() {
   const create = async () => {
     setMode("online");
     setError(null);
+    setRetryAction("create");
     const c = randomCode();
     setCode(c);
     setPhase("hosting");
@@ -327,10 +342,12 @@ export function DragApp() {
     const c = normaliseCode(joinCode);
     if (c.length !== 4) {
       setError("Room codes are 4 characters.");
+      setRetryAction("join");
       return;
     }
     setMode("online");
     setError(null);
+    setRetryAction("join");
     setCode(c);
     setPhase("joining");
     cancelRef.current = await joinRoom(c, events);
@@ -414,6 +431,13 @@ export function DragApp() {
   };
   const canShare = phase === "results" && lastRun && result && !result.mine.redLight && !result.mine.dnf;
   const shareUrl = typeof window !== "undefined" && code ? `${window.location.origin}/drag?room=${code}` : "";
+  const statusText =
+    error ??
+    (phase === "hosting"
+      ? "Room created. Waiting for an opponent."
+      : phase === "joining"
+        ? `Connecting to room ${code}...`
+        : "");
 
   if (phase === "race" && race && oppCfg && raceAudio) {
     return (
@@ -454,18 +478,25 @@ export function DragApp() {
         </nav>
 
         <header className="mt-10">
-          <h1 className="display text-5xl text-zinc-50 sm:text-6xl">Drag racing</h1>
+          <h1 ref={pageHeadingRef} tabIndex={-1} className="display text-5xl text-zinc-50 sm:text-6xl">Drag racing</h1>
           <p className="mt-3 max-w-xl text-zinc-400">
             A quarter mile, heads-up: both lights go green together and the first car to the line wins. Every car in a class runs the same
             perfect time, so it comes down to your launch and your shifts. Leave before the green and you lose.
           </p>
         </header>
 
-        {error && (
-          <p role="alert" className="mt-5 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">
-            {error}
-          </p>
-        )}
+        <div className="drag-status" role={error ? "alert" : "status"} aria-live={error ? "assertive" : "polite"}>
+          {statusText}
+          {error && retryAction && (
+            <button
+              type="button"
+              className="drag-status-retry"
+              onClick={() => (retryAction === "create" ? void create() : void join())}
+            >
+              Retry
+            </button>
+          )}
+        </div>
 
         {phase === "menu" && (
           <div className="drag-lobby">
@@ -492,23 +523,29 @@ export function DragApp() {
                   <b>Join a room</b>
                   <span>Enter your friend&apos;s code.</span>
                 </label>
-                <div className="menu-join-row">
+                <form
+                  className="menu-join-row"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void join();
+                  }}
+                >
                   <input
                     id="drag-code"
                     className="drag-input font-mono uppercase tracking-[0.3em]"
                     placeholder="ABCD"
                     value={joinCode}
                     onChange={(e) => setJoinCode(normaliseCode(e.target.value))}
-                    onKeyDown={(e) => e.key === "Enter" && void join()}
+                    autoComplete="off"
                   />
-                  <button type="button" className="btn" onClick={() => void join()} disabled={joinCode.length !== 4}>
+                  <button type="submit" className="btn" disabled={joinCode.length !== 4}>
                     Join
                   </button>
-                </div>
+                </form>
               </div>
             </div>
           </section>
-          <ClassBoard />
+          <ClassBoard headingRef={classHeadingRef} />
           </div>
         )}
 
@@ -527,11 +564,8 @@ export function DragApp() {
                 >
                   {copied ? "Link copied" : "Copy invite link"}
                 </button>
-                <p className="mt-6 animate-pulse text-sm text-zinc-500">Waiting for them to join…</p>
               </>
-            ) : (
-              <p className="animate-pulse text-zinc-400">Connecting to room {code}…</p>
-            )}
+            ) : null}
           </section>
         )}
 

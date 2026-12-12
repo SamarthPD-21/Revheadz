@@ -1,16 +1,17 @@
 import { CLASSES, classTarget } from "../../lib/drag/classes";
 import { getVehicle } from "../../lib/vehicles";
 import { cardOf } from "../../lib/vehicles/garage";
+import type { Ref } from "react";
 import { Silhouette } from "../Silhouette";
 
 /**
  * The lobby's class board, slowest class first: what each class runs a perfect quarter mile in,
  * and a few of the cars in it.
  */
-export function ClassBoard() {
+export function ClassBoard({ headingRef }: { headingRef?: Ref<HTMLHeadingElement> }) {
   return (
     <section className="class-board" aria-labelledby="class-board-title">
-      <h2 id="class-board-title" className="class-board-title">
+      <h2 ref={headingRef} id="class-board-title" tabIndex={-1} className="class-board-title">
         Classes
       </h2>
       <p className="class-board-note">Perfect quarter-mile time for each class. You race cars in your own class.</p>
