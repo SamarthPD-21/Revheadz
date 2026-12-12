@@ -42,6 +42,7 @@ next-env.d.ts
 
 # downloaded source recordings (scripts/build-real-sounds.mjs)
 /.sound-cache/
+/.oc/
 
 # local notes, not part of the app
 *.pdf

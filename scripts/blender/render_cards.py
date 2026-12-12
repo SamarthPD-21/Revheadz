@@ -8,6 +8,7 @@ from mathutils import Vector
 argv = sys.argv[sys.argv.index("--") + 1:]
 SRC, OUT = argv[0], argv[1]
 PAINT = argv[2] if len(argv) > 2 else None
+ANGLE = float(argv[3]) if len(argv) > 3 else -38
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath=SRC)
@@ -53,15 +54,18 @@ world.use_nodes = True
 world.node_tree.nodes["Background"].inputs[0].default_value = (0.55, 0.57, 0.6, 1)
 world.node_tree.nodes["Background"].inputs[1].default_value = 0.35
 
+vehicle_id = pathlib.Path(SRC).parent.name
+supra_lighting = vehicle_id == "supra_mk4"
+
 def light(name, kind, energy, loc, size=4):
     d = bpy.data.lights.new(name, kind); d.energy = energy
     if kind == "AREA": d.size = size
     o = bpy.data.objects.new(name, d); scene.collection.objects.link(o)
     o.location = mid + Vector(loc)
     o.rotation_euler = (mid - o.location).to_track_quat("-Z", "Y").to_euler()
-light("key", "AREA", 700, (3, -4, 5), 5)
-light("rim", "AREA", 450, (-5, 4, 3), 4)
-light("top", "AREA", 110, (0, 0, 6), 6)
+light("key", "AREA", 300 if supra_lighting else 700, (3, -4, 5), 8 if supra_lighting else 5)
+light("rim", "AREA", 220 if supra_lighting else 450, (-5, 4, 3), 6 if supra_lighting else 4)
+light("top", "AREA", 50 if supra_lighting else 110, (0, 0, 6), 8 if supra_lighting else 6)
 
 # the car in its own colour (the model's paint is a stand-in the game repaints too)
 if PAINT:
@@ -78,7 +82,6 @@ bpy.ops.mesh.primitive_plane_add(size=40, location=(mid.x, mid.y, lo.z))
 floor = bpy.context.object
 floor.is_shadow_catcher = True
 sources = json.loads(pathlib.Path(__file__).with_name("replacement-sources.json").read_text())
-vehicle_id = pathlib.Path(SRC).parent.name
 floor.hide_render = not sources.get(vehicle_id, {}).get("cardShadow", True)
 
 cam_data = bpy.data.cameras.new("cam")
@@ -87,7 +90,7 @@ cam = bpy.data.objects.new("cam", cam_data); scene.collection.objects.link(cam)
 scene.camera = cam
 # One viewing angle for every footprint. Use only the model bounds, keeping the
 # same 5% margin on the limiting side of a fixed 2:1 canvas.
-ang = math.radians(-38)
+ang = math.radians(ANGLE)
 direction = Vector((math.cos(ang), math.sin(ang), 0.23)).normalized()
 cam.rotation_euler = (-direction).to_track_quat("-Z", "Y").to_euler()
 rotation = cam.rotation_euler.to_matrix()

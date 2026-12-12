@@ -1,4 +1,52 @@
 {
+  "ninja_h2": {
+    "uid": "0ab38d6e39664b25bfaf9f5c3e0c767c",
+    "url": "https://sketchfab.com/3d-models/kawasaki-ninja-h2-free-0ab38d6e39664b25bfaf9f5c3e0c767c",
+    "license": "http://creativecommons.org/licenses/by/4.0/",
+    "author": "Anshuman dutta",
+    "sourceFile": "source.glb",
+    "prepare": false,
+    "flip": false,
+    "manualLamps": false,
+    "length": 2.083974,
+    "maxTris": 120000
+  },
+  "panigale_v4": {
+    "uid": "47f87e3d70f644289e34cbff91255d0c",
+    "url": "https://sketchfab.com/3d-models/ducati-panigale-v4-47f87e3d70f644289e34cbff91255d0c",
+    "license": "http://creativecommons.org/licenses/by/4.0/",
+    "author": "ROY",
+    "sourceFile": "source.glb",
+    "prepare": false,
+    "flip": false,
+    "manualLamps": false,
+    "length": 2.103181,
+    "maxTris": 120000
+  },
+  "superbike_i4": {
+    "uid": "bb6af20f81d1473ea9f064a6e41d352c",
+    "url": "https://sketchfab.com/3d-models/2008-bmw-s1000rr-bb6af20f81d1473ea9f064a6e41d352c",
+    "license": "http://creativecommons.org/licenses/by/4.0/",
+    "author": "dragos12_",
+    "sourceFile": "source.glb",
+    "prepare": false,
+    "flip": false,
+    "manualLamps": false,
+    "length": 2.075188,
+    "maxTris": 120000
+  },
+  "vtwin_cruiser": {
+    "uid": "4e7dc9622b3b457793fadeed4b5b2ff0",
+    "url": "https://sketchfab.com/3d-models/motorcycle-harley-davidson-fat-boy-inspired-4e7dc9622b3b457793fadeed4b5b2ff0",
+    "license": "http://creativecommons.org/licenses/by/4.0/",
+    "author": "christianchristian",
+    "sourceFile": "source.glb",
+    "prepare": false,
+    "flip": false,
+    "manualLamps": false,
+    "length": 2.396836,
+    "maxTris": 120000
+  },
   "bmw_m3_e46": {
     "uid": "f1b00ff37d504629b10031da32bc7497",
     "url": "https://sketchfab.com/3d-models/bmw-m3-e46-f1b00ff37d504629b10031da32bc7497",
@@ -7,7 +55,20 @@
     "sourceFile": "bmw_m3_e46.glb",
     "prepare": true,
     "flip": false,
-    "manualLamps": true
+    "manualLamps": true,
+    "refine": true
+  },
+  "amg_c63": {
+    "uid": "8d93ea44119b42efa616619a62bc20e3",
+    "url": "https://sketchfab.com/3d-models/free-mercedes-benz-c63-amg-8d93ea44119b42efa616619a62bc20e3",
+    "license": "http://creativecommons.org/licenses/by/4.0/",
+    "author": "Aaditya1149",
+    "sourceFile": "source.glb",
+    "prepare": false,
+    "flip": true,
+    "manualLamps": false,
+    "maxTris": 200000,
+    "refine": true
   },
   "hellcat": {
     "uid": "94208b77d32a4934afd88f52615fd4b8",
@@ -17,7 +78,20 @@
     "sourceFile": "hellcat.glb",
     "prepare": true,
     "flip": false,
-    "manualLamps": true
+    "manualLamps": true,
+    "refine": true
+  },
+  "muscle_v8": {
+    "uid": "9b150d3d204f4f44960442de7d81d015",
+    "url": "https://sketchfab.com/3d-models/1970-plymouth-hemi-cuda-j-blax-9b150d3d204f4f44960442de7d81d015",
+    "license": "http://creativecommons.org/licenses/by/4.0/",
+    "author": "Cr0ss39",
+    "sourceFile": "source.glb",
+    "prepare": false,
+    "flip": false,
+    "manualLamps": false,
+    "maxTris": 200000,
+    "refine": true
   },
   "pagani_zonda": {
     "uid": "6cf8c75a54794fdf895c2d005cbde426",
@@ -27,7 +101,8 @@
     "sourceFile": "pagani_zonda.glb",
     "prepare": true,
     "flip": false,
-    "manualLamps": true
+    "manualLamps": true,
+    "refine": true
   },
   "lexus_lfa": {
     "uid": "71725",
@@ -52,7 +127,8 @@
     "sourceFile": "ferrari_f40.glb",
     "prepare": true,
     "flip": false,
-    "manualLamps": true
+    "manualLamps": true,
+    "refine": true
   },
   "synth_v6": {
     "uid": "fd07f3373c9d49128e6c508339e2a726",
@@ -64,7 +140,8 @@
     "flip": false,
     "manualLamps": true,
     "length": 4.405,
-    "maxTris": 220000
+    "maxTris": 200000,
+    "refine": true
   },
   "v10_supercar": {
     "uid": "90d32f48d4964bc9b5a9df88fcc3aa3d",
@@ -76,7 +153,7 @@
     "flip": false,
     "manualLamps": true,
     "length": 4.61,
-    "maxTris": 180000
+    "refine": true
   },
   "porsche_gt3rs": {
     "uid": "ad3cb0c4f4f745ae9f5ff2fee0170d51",
@@ -87,7 +164,50 @@
     "prepare": false,
     "flip": false,
     "manualLamps": false,
-    "length": 4.557
+    "length": 4.557,
+    "refine": true
+  },
+  "flat6_sports": {
+    "uid": "8568d9d14a994b9cae59499f0dbed21e",
+    "url": "https://sketchfab.com/3d-models/free-1975-porsche-911-930-turbo-8568d9d14a994b9cae59499f0dbed21e",
+    "license": "http://creativecommons.org/licenses/by/4.0/",
+    "author": "Lionsharp Studios",
+    "sourceFile": "flat6_sports.glb",
+    "prepare": false,
+    "flip": false,
+    "manualLamps": false,
+    "length": 4.291,
+    "fix": true,
+    "refine": true
+  },
+  "gp_racer": {
+    "uid": "9a92ae63616b41019b0059a428d8f6f5",
+    "url": "https://sketchfab.com/3d-models/2006-williams-fw28-9a92ae63616b41019b0059a428d8f6f5",
+    "license": "http://creativecommons.org/licenses/by/4.0/",
+    "author": "Dave Love SketchFab",
+    "sourceFile": "gp_racer.glb",
+    "prepare": false,
+    "flip": false,
+    "manualLamps": false,
+    "length": 4.64983,
+    "fix": true,
+    "noHeadLamps": true,
+    "refine": true
+  },
+  "ferrari_f2004": {
+    "uid": "827e64acecba4f008759ae30a5bfeecc",
+    "url": "https://sketchfab.com/3d-models/2004-ferrari-f2004-827e64acecba4f008759ae30a5bfeecc",
+    "license": "http://creativecommons.org/licenses/by/4.0/",
+    "author": "Dave Love SketchFab",
+    "sourceFile": "ferrari_f2004.glb",
+    "prepare": false,
+    "flip": false,
+    "manualLamps": false,
+    "length": 4.54491,
+    "maxTris": 170000,
+    "fix": true,
+    "noHeadLamps": true,
+    "refine": true
   },
   "corvette_z06": {
     "uid": "6f9ecf35cac5461fb7ec1410b9bf05a2",
@@ -98,7 +218,9 @@
     "prepare": true,
     "flip": true,
     "manualLamps": true,
-    "length": 4.492
+    "length": 4.492,
+    "maxTris": 170000,
+    "refine": true
   },
   "jdm_i6_turbo": {
     "uid": "7e856b85c32a40bea7a88b5852ded4a9",
@@ -123,6 +245,7 @@
     "flip": false,
     "manualLamps": true,
     "maxTris": 180000,
+    "refine": true,
     "cardShadow": false
   },
   "twin_turbo_i6": {
@@ -134,7 +257,19 @@
     "prepare": true,
     "flip": false,
     "manualLamps": true,
-    "length": 4.671,
-    "maxTris": 350000
+    "length": 4.671
+  },
+  "supra_mk4": {
+    "uid": "3c6d255109cd4ecb882002d6fdccf71b",
+    "url": "https://sketchfab.com/3d-models/toyota-supra-mk4-3c6d255109cd4ecb882002d6fdccf71b",
+    "license": "http://creativecommons.org/licenses/by/4.0/",
+    "author": "samydepapelo3",
+    "sourceFile": "source.glb",
+    "prepare": false,
+    "flip": true,
+    "manualLamps": false,
+    "length": 4.52,
+    "maxTris": 190000,
+    "refine": true
   }
 }

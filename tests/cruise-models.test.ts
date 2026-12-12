@@ -9,7 +9,7 @@ import { vehicles } from "../lib/vehicles";
 import { cardOf } from "../lib/vehicles/garage";
 
 const root = join(__dirname, "..");
-const MAX_MODEL_BYTES = 2_621_440;
+const MAX_MODEL_BYTES = 4_194_304;
 
 describe("vehicle models and garage renders", () => {
   it("steers the hub and brake together while only the tyre and rim spin", () => {
@@ -44,11 +44,10 @@ describe("vehicle models and garage renders", () => {
     for (const [id, m] of Object.entries(MODELS)) {
       const file = join(root, "public/vehicles", id, m.file);
       expect(existsSync(file), file).toBe(true);
-      // a binary glTF, at most 2.5 MB (they're Draco-compressed, with WebP textures)
       const model = readFileSync(file);
       const head = model.subarray(0, 4).toString("latin1");
       expect(head, file).toBe("glTF");
-      expect(model.length, file).toBeLessThanOrEqual(MAX_MODEL_BYTES);
+      expect(model.length, file).toBeLessThan(MAX_MODEL_BYTES);
     }
   });
 

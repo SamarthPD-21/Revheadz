@@ -2,7 +2,7 @@
 
 Blender --background --python scripts/blender/prepare_import.py -- <source.glb> <out.glb> <vehicle id>
 """
-import bpy,sys,re,math,pathlib
+import bpy,sys,re,math,os,pathlib
 import numpy as np
 from mathutils import Vector,Matrix
 src,out,kind=sys.argv[-3:]
@@ -17,9 +17,13 @@ objects=[o for o in bpy.context.scene.objects if o.type=='MESH']
 # Reduce the dense Corvette before copying or combining its meshes.
 source_wheels=set();source_brakes=set()
 if kind=='corvette_z06':
+ triangle_target=int(os.environ.get('MAX_TRIS','110000'))
+ texture_limit=int(os.environ.get('MAX_TEX','512'))
  for o in list(objects):
   if o.name.startswith('Roof_1_'):
    objects.remove(o);bpy.data.objects.remove(o,do_unlink=True)
+ total=sum(len(o.data.polygons) for o in objects)
+ source_ratio=min(1,triangle_target/total)
  for o in objects:
   parent=o.parent;names=[]
   while parent:
@@ -28,11 +32,11 @@ if kind=='corvette_z06':
   if any(n=='caliper' for n in names):source_brakes.add(o)
   if len(o.data.polygons)>200:
    bpy.context.view_layer.objects.active=o
-   mod=o.modifiers.new('surface reduction','DECIMATE');mod.ratio=max(.025,min(1,100/len(o.data.polygons)))
+   mod=o.modifiers.new('surface reduction','DECIMATE');mod.ratio=max(source_ratio,min(1,100/len(o.data.polygons)))
    bpy.ops.object.modifier_apply(modifier=mod.name)
  for image in bpy.data.images:
-  if image.size[0] and max(image.size)>512:
-   ratio=512/max(image.size);image.scale(max(1,round(image.size[0]*ratio)),max(1,round(image.size[1]*ratio)))
+  if image.size[0] and max(image.size)>texture_limit:
+   ratio=texture_limit/max(image.size);image.scale(max(1,round(image.size[0]*ratio)),max(1,round(image.size[1]*ratio)))
 
 # Bake transforms before separating the paired axle meshes.
 for o in objects:
@@ -300,16 +304,49 @@ if kind=='synth_v6':
  panel.data.set_sharp_from_angle(angle=math.radians(50))
 # Reduce each mesh while it is small; joining the original dense parts can exhaust memory.
 objects=[o for o in bpy.context.scene.objects if o.type=='MESH'];total=sum(len(o.data.polygons) for o in objects)
-ratio=min(1,110000/total)
+target = int(os.environ.get('MAX_TRIS', '110000')) if kind in {'corvette_z06', 'ferrari_f40', 'pagani_zonda', 'bmw_m3_e46', 'hellcat'} else 110000
+ratio=min(1,target/total)
+if kind == 'synth_v6':
+    target = int(os.environ.get('MAX_TRIS', '200000'))
+    preserved = sum(len(obj.data.polygons) for obj in objects if len(obj.data.polygons) <= 250)
+    synth_reduction = min(1.0, max(0, target - preserved) / max(1, total - preserved))
+if kind == 'twin_turbo_i6':
+    # Keep fine exterior contours and preserve the existing exhaust outlet fitment.
+    target = int(os.environ.get('MAX_TRIS', '200000'))
+    fixed_ratios = {}
+    weights = {}
+    for obj in objects:
+        materials = {material.name for material in obj.data.materials if material}
+        if len(obj.data.polygons) <= 250:
+            fixed_ratios[obj] = 1.0
+        elif 'chrome_010.005' in materials:
+            fixed_ratios[obj] = 0.16
+        elif 'paint_body' in materials:
+            weights[obj] = 4.5
+        elif 'tail_lamp' in materials:
+            weights[obj] = 3.0
+        else:
+            weights[obj] = 1.0
+    reserved = sum(len(obj.data.polygons) * rate for obj, rate in fixed_ratios.items())
+    weighted = sum(len(obj.data.polygons) * weight for obj, weight in weights.items())
+    m4_ratio = max(0, target - reserved) / max(1, weighted)
 for o in objects:
  # Keep the 458's authored split normals; its final reduction happens during import.
  if kind in ['gt_racer','v10_supercar']:continue
- if kind in ['twin_turbo_i6','synth_v6']:
-  if len(o.data.polygons)>250:
-   bpy.context.view_layer.objects.active=o
-   mod=o.modifiers.new('surface reduction','DECIMATE');mod.ratio=.16 if kind=='twin_turbo_i6' else .22
+ if kind == 'twin_turbo_i6':
+  reduction = fixed_ratios[o] if o in fixed_ratios else min(1.0, max(4 / len(o.data.polygons), m4_ratio * weights[o]))
+  if reduction < 1:
+   bpy.context.view_layer.objects.active = o
+   mod = o.modifiers.new('surface reduction', 'DECIMATE')
+   mod.ratio = reduction
    bpy.ops.object.modifier_apply(modifier=mod.name)
-  if kind=='synth_v6' and any(m and m.name=='paint_body' for m in o.data.materials):
+  continue
+ if kind=='synth_v6':
+  if len(o.data.polygons)>250 and synth_reduction < 1:
+   bpy.context.view_layer.objects.active=o
+   mod=o.modifiers.new('surface reduction','DECIMATE');mod.ratio=synth_reduction
+   bpy.ops.object.modifier_apply(modifier=mod.name)
+  if any(m and m.name=='paint_body' for m in o.data.materials):
    mod=o.modifiers.new('panel normals','WEIGHTED_NORMAL');mod.keep_sharp=True;mod.weight=50
    bpy.ops.object.modifier_apply(modifier=mod.name)
   continue
@@ -330,6 +367,7 @@ for m in bpy.data.materials:
  if kind=='ferrari_f40' and m.name=='Headlight_Glass':m.name='head_lamp'
  if kind=='ferrari_f40' and m.name=='material_7':m.name='tail_lamp'
  if kind=='ferrari_f40' and m.name=='material_9':
+  m.name='tyre_rubber'
   m.use_nodes=True;b=m.node_tree.nodes.get('Principled BSDF')
   for slot in ['Base Color','Metallic','Roughness']:
    for link in list(b.inputs[slot].links):m.node_tree.links.remove(link)

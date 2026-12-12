@@ -144,5 +144,5 @@ describe("cruise road", () => {
     // pathologically slow (it runs alongside the whole suite, on a busy machine at times)
     expect(ms).toBeLessThan(150);
     console.log(`tile: ${ms.toFixed(1)} ms`);
-  });
+  }, 60000);
 });

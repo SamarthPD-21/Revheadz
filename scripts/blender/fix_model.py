@@ -328,12 +328,16 @@ for p in me.polygons:
     n = (nm @ p.normal).normalized()
     z = (c.z - lo.z) / H
     side = abs(c.y - (lo.y + hi.y) / 2) / W
+    if mat and mat.name in HINTS.get("head_in_zone", []) and c.x > hi.x - 0.13 * L and n.x > 0.35 and side > 0.15:
+        p.material_index = idx["head"]
+        counts["head"] += 1
+        continue
     # a material shared with other parts: only its faces where that lamp sits, clear of the number plate
-    if mat and mat.name in HINTS.get("tail_in_zone", []) and c.x < lo.x + 0.12 * L and n.x < -0.35 and 0.4 < z < 0.85 and side > 0.18:
+    if mat and mat.name in HINTS.get("tail_in_zone", []) and c.x < lo.x + 0.13 * L and n.x < -0.35 and (0.4 < z < 0.85 or mat.name in HINTS.get("zone_no_height", [])) and side > 0.18:
         p.material_index = idx["tail"]
         counts["tail"] += 1
         continue
-    if not have["head"] and not HINTS.get("head") and c.x > hi.x - 0.12 * L and n.x > 0.35 and 0.3 < z < 0.82 and (BIKE or side > 0.15):
+    if not have["head"] and not HINTS.get("no_head") and not HINTS.get("head") and c.x > hi.x - 0.12 * L and n.x > 0.35 and 0.3 < z < 0.82 and (BIKE or side > 0.15):
         r, g, b = face_colour(p)
         if min(r, g, b) > HINTS.get("head_bright", 0.6) and max(r, g, b) - min(r, g, b) < 0.25:
             p.material_index = idx["head"]

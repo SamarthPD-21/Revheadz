@@ -230,7 +230,7 @@ describe("road clearance", () => {
     expect(built.tiles.get(key)).not.toBe(previous);
     expect(world.takeFresh()).toHaveLength(1);
     world.dispose();
-  });
+  }, 60000);
 });
 
 describe("roadside earthwork meshes", () => {

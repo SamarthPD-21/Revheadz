@@ -1,5 +1,13 @@
 {
-  "flat6_sports": { "head_bright": 0.5, "tail_red": 1.8 },
+  "flat6_sports": {
+    "head_bright": 0.5,
+    "tail_red": 1.8,
+    "head_in_zone": ["930_lights", "930_lights_refraction"],
+    "tail_in_zone": ["930_lights", "930_lights_refraction"],
+    "zone_no_height": ["930_lights", "930_lights_refraction"]
+  },
+  "gp_racer": { "tail": ["Light.003"], "no_head": true },
+  "ferrari_f2004": { "tail": ["Meshpart25Mtl.001"] },
   "mustang_gt": { "tail": ["Material.003", "Material.007"] },
   "rx7_fd": { "tail": ["Material.016"] },
   "skyline_r34": { "tail": ["rear_lights"] },
