@@ -54,7 +54,8 @@
     "url": "https://sketchfab.com/3d-models/lamborghini-aventador-svj-sdc-free-784e4656aca649cca55d6b18740a19b2",
     "author": "SDC PERFORMANCE™️",
     "profile": "https://sketchfab.com/Lambo_SC04",
-    "license": "CC BY 4.0"
+    "license": "CC BY 4.0",
+    "changes": "Reduced the body mesh for the game, retained the source carbon-fibre texture, and fitted wheels and lamps."
   },
   {
     "vehicle": "Mazda 787B",
@@ -62,7 +63,8 @@
     "url": "https://sketchfab.com/3d-models/1991-mazda-787b-1b68abbc96554baf8961b4c177393574",
     "author": "Dave Love SketchFab",
     "profile": "https://sketchfab.com/Tyler_Dave",
-    "license": "CC BY 4.0"
+    "license": "CC BY 4.0",
+    "changes": "Fitted wheels and lamps for the game and restored the full-resolution livery texture."
   },
   {
     "vehicle": "Mercedes-AMG C63",
@@ -137,7 +139,8 @@
     "author": "Govind B Raj",
     "profile": "https://sketchfab.com/Govind_B_Raj",
     "license": "CC BY 4.0",
-    "licenseUrl": "http://creativecommons.org/licenses/by/4.0/"
+    "licenseUrl": "http://creativecommons.org/licenses/by/4.0/",
+    "changes": "Reduced the mesh for the game and fitted wheels, calipers and lamps."
   },
   {
     "vehicle": "Lexus LFA",
@@ -156,7 +159,8 @@
     "author": "vecarz",
     "profile": "https://sketchfab.com/heynic",
     "license": "CC BY 4.0",
-    "licenseUrl": "http://creativecommons.org/licenses/by/4.0/"
+    "licenseUrl": "http://creativecommons.org/licenses/by/4.0/",
+    "changes": "Fitted wheels and lamps for the game and adjusted paint, glass, tyres and textures."
   },
   {
     "vehicle": "Nissan 370Z",
@@ -164,7 +168,8 @@
     "url": "https://sketchfab.com/3d-models/nissan-370z-nismo-2009-fd07f3373c9d49128e6c508339e2a726",
     "author": "Nieve5677",
     "profile": "https://sketchfab.com/niev",
-    "license": "CC BY 4.0"
+    "license": "CC BY 4.0",
+    "changes": "Reduced the mesh for the game, fitted the wheels, lamps and exhausts, and adjusted paint, glass and tyres."
   },
   {
     "vehicle": "Porsche Carrera GT",
@@ -172,7 +177,8 @@
     "url": "https://sketchfab.com/3d-models/porsche-carrara-gt-90d32f48d4964bc9b5a9df88fcc3aa3d",
     "author": "No Limits",
     "profile": "https://sketchfab.com/nolimitsofficial",
-    "license": "CC BY 4.0"
+    "license": "CC BY 4.0",
+    "changes": "Fitted wheels and lamps for the game and adjusted paint, glass and tyres."
   },
   {
     "vehicle": "Porsche 911 GT3 RS",
@@ -218,6 +224,17 @@
     "url": "https://sketchfab.com/3d-models/bmw-m4-f82-5d392c37794441d19c65fb1a5acbb19e",
     "author": "3D Cars Studio",
     "profile": "https://sketchfab.com/3DC_STUDIO",
-    "license": "CC BY 4.0"
+    "license": "CC BY 4.0",
+    "changes": "Reduced the mesh with more detail on the painted panels, fitted the wheels and calipers, and adjusted the paint, glass, lamps and exhaust outlets."
+  },
+  {
+    "vehicle": "Toyota Supra MK4",
+    "title": "Toyota Supra MK4",
+    "url": "https://sketchfab.com/3d-models/toyota-supra-mk4-3c6d255109cd4ecb882002d6fdccf71b",
+    "author": "samydepapelo3",
+    "profile": "https://sketchfab.com/samydepapelo3",
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+    "changes": "Fitted wheels and lamps, smoothed the paint, adjusted the glass and separated the tyres."
   }
 ]
