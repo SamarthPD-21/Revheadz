@@ -2,7 +2,9 @@
 
 :root {
   --background: #0b0b0f;
-  --foreground: #ededf2;
+  --foreground: #f5f5f6;
+  --text-secondary: #aaaab4;
+  --focus-ring: #fdba74;
 }
 
 @theme inline {
@@ -27,8 +29,8 @@ body {
 }
 
 :focus-visible {
-  outline: 2px solid #fdba74;
-  outline-offset: 2px;
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
 }
 
 /* ---- Drive screen layout ------------------------------------------------
@@ -114,6 +116,35 @@ body {
   .drive-header { padding-top: 0.4rem; }
   .drive-touch-brake { height: 4rem; }
   .drive-touch-gas { height: 8.25rem; }
+}
+
+.credits-page {
+  color: var(--foreground);
+  font-family: var(--font-sans);
+}
+.credits-page h1, .credits-page h2, .credits-page h3 {
+  font-family: var(--font-display);
+  font-weight: 700;
+}
+.credits-page h1 { font-size: clamp(2.25rem, 5vw, 3.25rem); line-height: 1; }
+.credits-page h2 { font-size: clamp(1.5rem, 3vw, 2rem); line-height: 1.1; }
+.credits-page h3 { font-size: 1.125rem; line-height: 1.25; }
+.credits-page p, .credits-page li, .credits-page dd, .credits-page dt { line-height: 1.5; }
+.credits-page .credits-metadata { font-size: 13px; line-height: 18px; }
+.credits-page .credits-secondary { color: var(--text-secondary); }
+.credits-page a, .credits-page dd { overflow-wrap: anywhere; }
+.credits-nav { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; }
+.credits-nav a { min-height: 2.75rem; display: inline-flex; align-items: center; text-underline-offset: 3px; }
+.credits-sounds { display: grid; gap: 0.75rem; }
+.credits-sound-group { border: 1px solid rgb(255 255 255 / 10%); border-radius: 0.75rem; background: #141419; }
+.credits-sound-group > summary { min-height: 2.75rem; padding: 0.75rem 1rem; cursor: pointer; }
+.credits-sound-group > summary::marker { color: var(--text-secondary); }
+.credits-sound-group[open] > summary { border-bottom: 1px solid rgb(255 255 255 / 10%); }
+.credits-source-list { display: grid; grid-template-columns: 6rem minmax(0, 1fr); gap: 0.25rem 0.75rem; padding: 0.75rem 1rem 1rem; }
+.credits-source-list dt { color: var(--text-secondary); }
+@media (max-width: 479px) {
+  .credits-source-list { grid-template-columns: minmax(0, 1fr); gap: 0.125rem; }
+  .credits-source-list dd:not(:last-child) { margin-bottom: 0.5rem; }
 }
 
 /* ---- Phones while driving ------------------------------------------------
