@@ -4,7 +4,6 @@ import { Logo } from "../components/Logo";
 import { HeroRev } from "../components/HeroRev";
 import { Parade } from "../components/Parade";
 import { Silhouette } from "../components/Silhouette";
-import { CLASSES } from "../lib/drag/classes";
 import { getVehicle } from "../lib/vehicles";
 import { garageList } from "../lib/vehicles/garage";
 
@@ -18,7 +17,6 @@ const HERO = ["supra_mk4", "skyline_r34", "rx7_fd", "aventador_svj", "honda_s200
 
 export default function Home() {
   const list = garageList();
-  const recorded = list.filter((v) => v.recorded).length;
   const showcase = SHOWCASE.map((id) => list.find((v) => v.id === id)).filter((v) => v !== undefined);
   const hero = HERO.map((id) => list.find((v) => v.id === id)).flatMap((v) => (v?.card && v.preview ? [{ ...v, card: v.card, preview: v.preview }] : []))
     .map((v) => ({ ...v, driveHref: `/${getVehicle(v.id) ? "cruise" : "drive"}/${v.id}` }));
@@ -33,15 +31,12 @@ export default function Home() {
         </Link>
       </header>
 
-      <section className="hero mt-10 sm:mt-14">
+      <section className="hero mt-8 sm:mt-14">
         <div className="hero-copy">
           <h1 className="display text-5xl text-zinc-50 sm:text-7xl">Hear the real thing</h1>
-          <p className="mt-5 max-w-md text-lg text-zinc-400">
-            Every engine here is a recording of the real car, from a Toyota Supra to Ferrari&apos;s 2004 F1 car. Turn your sound up, rev one,
-            then drive it, race it or take it on a long road.
-          </p>
-          <p className="mt-6 text-sm text-zinc-500">
-            {list.length} machines, {recorded} of them recorded from the real thing. {CLASSES.length} drag classes.
+          <p className="hero-intro mt-3 max-w-md text-lg text-zinc-400 sm:mt-5">
+            <span>Every engine is a real recording.</span>
+            <span>Turn it up, rev it, then take it for a drive.</span>
           </p>
         </div>
         {hero.length > 0 && <HeroRev cars={hero} />}

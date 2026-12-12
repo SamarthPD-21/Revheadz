@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { trackEvent } from "../lib/analytics";
 import { blipRpm, playPreview, stopPreview } from "../lib/audio/preview";
 import type { GarageVehicle } from "./GarageGrid";
+import { Silhouette } from "./Silhouette";
 
 /** The tach's sweep: 240 degrees, starting bottom-left. */
 const SWEEP = 240;
@@ -19,6 +20,10 @@ type HeroCar = GarageVehicle & { card: string; preview: NonNullable<GarageVehicl
 export function HeroRev({ cars }: { cars: HeroCar[] }) {
   const [i, setI] = useState(0);
   const [state, setState] = useState<"idle" | "loading" | "revving">("idle");
+  const [art, setArt] = useState<{ src: string | null; kind: GarageVehicle["silhouette"] }>(() => ({
+    src: cars[0]?.card ?? null,
+    kind: cars[0]?.silhouette ?? "sport",
+  }));
   const needle = useRef<SVGGElement>(null);
   const readout = useRef<HTMLSpanElement>(null);
   const frame = useRef(0);
@@ -42,6 +47,29 @@ export function HeroRev({ cars }: { cars: HeroCar[] }) {
     },
     [],
   );
+  useEffect(() => {
+    let active = true;
+    const pending = new window.Image();
+    pending.onload = () => {
+      void pending.decode().then(
+        () => {
+          if (active) setArt({ src: car.card, kind: car.silhouette });
+        },
+        () => {
+          if (active) setArt({ src: null, kind: car.silhouette });
+        },
+      );
+    };
+    pending.onerror = () => {
+      if (active) setArt({ src: null, kind: car.silhouette });
+    };
+    pending.src = car.card;
+    return () => {
+      active = false;
+      pending.onload = null;
+      pending.onerror = null;
+    };
+  }, [car]);
 
   const rev = () => {
     if (state !== "idle") {
@@ -80,31 +108,12 @@ export function HeroRev({ cars }: { cars: HeroCar[] }) {
   return (
     <div className="hero-rev">
       <div className="hero-stage">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img key={car.id} src={car.card} alt={car.name} className="hero-car" width={720} height={300} />
-      </div>
-
-      <div className="hero-dash">
-        <svg viewBox="0 0 200 150" className="hero-tach" aria-hidden>
-          <path d={arc(START, redFrom)} className="hero-tach-track" />
-          <path d={arc(redFrom, START + SWEEP)} className="hero-tach-red" />
-          {ticks.map((k) => {
-            const a = ((START + (k / (max / 1000)) * SWEEP) * Math.PI) / 180;
-            const [x, y] = [100 + 64 * Math.sin(a), 100 - 64 * Math.cos(a)];
-            return (
-              <text key={k} x={x} y={y + 5} className="hero-tach-num">
-                {k}
-              </text>
-            );
-          })}
-          <g ref={needle}>
-            <line x1="100" y1="112" x2="100" y2="22" className="hero-tach-needle" />
-          </g>
-          <circle cx="100" cy="100" r="5" className="hero-tach-hub" />
-        </svg>
-        <p className="hero-rpm">
-          <span ref={readout}>{car.preview.idleRpm.toLocaleString("en-US")}</span> rpm
-        </p>
+        {art.src ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={art.src} alt={art.src === car.card ? car.name : cars.find((c) => c.card === art.src)?.name ?? car.name} className="hero-car" width={720} height={360} />
+        ) : (
+          <Silhouette kind={art.kind} accent={car.accent} className="hero-car hero-silhouette" />
+        )}
       </div>
 
       <div className="hero-meta">
@@ -114,13 +123,37 @@ export function HeroRev({ cars }: { cars: HeroCar[] }) {
             {car.engineType}, {car.powerHp.toLocaleString("en-US")} hp, redline {car.redlineRpm.toLocaleString("en-US")}
           </p>
         </div>
-        <div className="hero-actions">
-          <button type="button" className="hero-rev-btn" onClick={rev} aria-pressed={state !== "idle"}>
-            {state === "loading" ? "Starting…" : state === "revving" ? "Stop" : "Rev it"}
-          </button>
-          <Link href={car.driveHref} className="hero-drive" onClick={() => trackEvent("vehicle_picked", { vehicle: car.id, via: "hero" })}>
-            Drive it
-          </Link>
+        <div className="hero-controls">
+          <div className="hero-dash">
+            <svg viewBox="0 0 200 150" className="hero-tach" aria-hidden>
+              <path d={arc(START, redFrom)} className="hero-tach-track" />
+              <path d={arc(redFrom, START + SWEEP)} className="hero-tach-red" />
+              {ticks.map((k) => {
+                const a = ((START + (k / (max / 1000)) * SWEEP) * Math.PI) / 180;
+                const [x, y] = [100 + 64 * Math.sin(a), 100 - 64 * Math.cos(a)];
+                return (
+                  <text key={k} x={x} y={y + 5} className="hero-tach-num">
+                    {k}
+                  </text>
+                );
+              })}
+              <g ref={needle}>
+                <line x1="100" y1="112" x2="100" y2="22" className="hero-tach-needle" />
+              </g>
+              <circle cx="100" cy="100" r="5" className="hero-tach-hub" />
+            </svg>
+            <p className="hero-rpm">
+              <span ref={readout}>{car.preview.idleRpm.toLocaleString("en-US")}</span> rpm
+            </p>
+          </div>
+          <div className="hero-actions">
+            <button type="button" className="hero-rev-btn" onClick={rev} aria-pressed={state !== "idle"}>
+              {state === "loading" ? "Starting…" : state === "revving" ? "Stop" : "Rev it"}
+            </button>
+            <Link href={car.driveHref} className="hero-drive" onClick={() => trackEvent("vehicle_picked", { vehicle: car.id, via: "hero" })}>
+              Drive it
+            </Link>
+          </div>
         </div>
       </div>
 
