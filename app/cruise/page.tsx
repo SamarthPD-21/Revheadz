@@ -26,8 +26,7 @@ export default function CruiseGarage() {
           </nav>
           <h1 className="display mt-8 text-4xl text-zinc-50 sm:text-5xl">Cruise</h1>
           <p className="mt-3 max-w-2xl text-zinc-400">
-            Pick a car and drive. The road runs on through hills, forest, desert and mountains, and it&apos;s different every time. You can
-            change the time of day and the weather, or turn on the <b className="text-zinc-200">autopilot</b> and just listen.
+            Pick a car and drive an ever-changing road through hills, forest, desert and mountains, with weather, time-of-day and autopilot controls.
           </p>
         </header>
         <GarageGrid vehicles={list} base="/cruise" betaBikes />

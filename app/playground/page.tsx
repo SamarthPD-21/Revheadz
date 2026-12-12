@@ -29,8 +29,7 @@ export default function Playground() {
           </nav>
           <h1 className="display mt-8 text-4xl text-zinc-50 sm:text-5xl">Playground</h1>
           <p className="mt-3 max-w-2xl text-zinc-400">
-            Start any engine and drive it with nothing timing you. Not sure which one? Hit <b className="text-zinc-200">Hear it</b> on a card
-            for a quick rev. Sounds best on headphones.
+            Rev any engine with <b className="text-zinc-200">Hear it</b>, then start driving, shifting and bouncing it off the limiter.
           </p>
         </header>
 

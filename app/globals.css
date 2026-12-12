@@ -390,6 +390,12 @@ button.menu-option:active { transform: scale(0.99); }
 
 /* ---- Garage toolbar, search, card actions -------------------------------------- */
 .garage-toolbar { background: #0b0b0f; border-bottom: 1px solid #1c1c22; }
+.garage-toolbar-main { min-width: 0; }
+.garage-controls { min-width: 0; }
+.garage-controls-summary { display: none; }
+.garage-controls-panel { display: flex; flex-direction: column; gap: 0.75rem; }
+.garage-sort { width: fit-content; min-width: 9rem; }
+.garage-filter-list { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .search {
   display: flex; flex: 1; min-width: 0; align-items: center; gap: 0.6rem;
   height: 2.5rem; padding: 0 0.85rem; border-radius: 6px;
@@ -476,7 +482,26 @@ button.menu-option:active { transform: scale(0.99); }
 .picker-item-on { background: #1f1f26; color: #fff; }
 @media (prefers-reduced-motion: reduce) { .picker-panel { animation: none; } }
 .search input:focus, .search input:focus-visible { outline: none; box-shadow: none; }
-@media (max-width: 639px) { .garage-toolbar .search { flex-basis: 100%; } }
+@media (max-width: 639px) {
+  .garage-toolbar-main .search { flex-basis: 0; }
+  .garage-controls-summary {
+    display: flex; min-height: 44px; align-items: center; gap: 0.5rem;
+    padding: 0 0.85rem; border: 1px solid #2a2a31; border-radius: 6px;
+    background: #121217; color: #d4d4d8; font-size: 0.875rem;
+    cursor: pointer; list-style: none;
+  }
+  .garage-controls-summary::-webkit-details-marker { display: none; }
+  .garage-controls-summary::after {
+    content: ""; width: 6px; height: 6px; margin-left: auto;
+    border-right: 1.5px solid #a1a1aa; border-bottom: 1.5px solid #a1a1aa;
+    transform: translateY(-2px) rotate(45deg);
+  }
+  .garage-controls[open] .garage-controls-summary::after { transform: translateY(2px) rotate(225deg); }
+  .garage-controls-active { color: #fff; font-weight: 600; }
+  .garage-controls-panel { padding-top: 0.75rem; }
+  .garage-sort { width: 100%; }
+  .garage-filter-list { flex-wrap: nowrap; margin: 0 -1rem; padding: 0 1rem; overflow-x: auto; }
+}
 
 /* ---- Home: mode cards --------------------------------------------------------- */
 .mode-card {

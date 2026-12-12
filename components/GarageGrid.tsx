@@ -157,7 +157,7 @@ export function GarageGrid({ vehicles, base = "/drive", betaBikes = false }: { v
       )}
 
       <div className="garage-toolbar sticky top-0 z-20 -mx-4 mb-6 space-y-3 px-4 py-3">
-        <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+        <div className="garage-toolbar-main flex items-center gap-2">
           <label className="search">
             <SearchIcon />
             <input
@@ -183,32 +183,40 @@ export function GarageGrid({ vehicles, base = "/drive", betaBikes = false }: { v
               <kbd className="keycap hidden pointer-fine:inline-block">/</kbd>
             )}
           </label>
-          <label className="select min-w-0 flex-1 sm:flex-none">
-            <span className="sr-only">Sort by</span>
-            <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Sort vehicles">
-              {Object.entries(SORTS).map(([k, s]) => (
-                <option key={k} value={k}>
-                  {s.label}
-                </option>
-              ))}
-            </select>
-          </label>
           <button type="button" onClick={random} className="chip shrink-0 gap-2" title="Jump into a random machine" aria-label="Surprise me: random vehicle">
             <DiceIcon />
             <span className="hidden md:inline">Surprise me</span>
           </button>
         </div>
-        <div className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 sm:mx-0 sm:flex-wrap sm:px-0" role="group" aria-label="Filter vehicles">
-          {chips.map((f) => {
-            const on = filter === f.id;
-            return (
-              <button key={f.id} type="button" aria-pressed={on} onClick={() => setFilter(f.id)} className={`chip shrink-0 ${on ? "chip-on" : ""}`}>
-                {f.label}
-                <span className={`chip-count ${on ? "text-black/60" : "text-zinc-500"}`}>{f.n}</span>
-              </button>
-            );
-          })}
-        </div>
+        <details className="garage-controls">
+          <summary className="garage-controls-summary">
+            <span>Filter</span>
+            <span className="garage-controls-active">{chips.find((f) => f.id === filter)?.label}</span>
+          </summary>
+          <div className="garage-controls-panel">
+            <label className="select garage-sort">
+              <span className="sr-only">Sort by</span>
+              <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Sort vehicles">
+                {Object.entries(SORTS).map(([k, s]) => (
+                  <option key={k} value={k}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="no-scrollbar garage-filter-list" role="group" aria-label="Filter vehicles">
+              {chips.map((f) => {
+                const on = filter === f.id;
+                return (
+                  <button key={f.id} type="button" aria-pressed={on} onClick={() => setFilter(f.id)} className={`chip shrink-0 ${on ? "chip-on" : ""}`}>
+                    {f.label}
+                    <span className={`chip-count ${on ? "text-black/60" : "text-zinc-500"}`}>{f.n}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </details>
       </div>
 
       {shown.length === 0 ? (
