@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ACCENTS, Flow, JOURNEY_KEY, advanceJourney, crossedMilestone, driveSummary, loadJourney, migrateJourney, newDrive, recordDrive, saveJourney, totalKm } from "../lib/cruise/journey";
-import { landmarkFor, landmarkLabel, landmarkName, passLandmarks } from "../lib/cruise/landmarks";
+import { JourneyAnnouncements, approachingLandmark, landmarkFor, landmarkLabel, landmarkName, passLandmarks } from "../lib/cruise/landmarks";
 import { Landscape } from "../lib/cruise/terrain";
 import { JourneyScenery } from "../components/cruise/journeyScenery";
 import { DriveSummary, JourneyPanel } from "../components/cruise/JourneyPanel";
@@ -125,6 +125,13 @@ describe("gentle flow", () => {
 });
 
 describe("seeded places", () => {
+  it("highlights the marker only on a forward approach within 120 metres", () => {
+    expect(approachingLandmark(121, true)).toBe(false);
+    expect(approachingLandmark(120, true)).toBe(true);
+    expect(approachingLandmark(1, true)).toBe(true);
+    expect(approachingLandmark(0, true)).toBe(false);
+    expect(approachingLandmark(30, false)).toBe(false);
+  });
   it("names places deterministically and varies names by seed, index and kind", () => {
     expect(landmarkName(42, 4, "Summit")).toBe(landmarkName(42, 4, "Summit"));
     expect(landmarkName(42, 4, "Summit")).not.toBe(landmarkName(43, 4, "Summit"));
@@ -138,6 +145,8 @@ describe("seeded places", () => {
     expect(passLandmarks(j, d, [place], 1990, 2010, false)).toBeNull();
     expect(passLandmarks(j, d, [place], 1800, 2010, true)).toBeNull();
     expect(passLandmarks(j, d, [place], 2010, 1990, true)).toBeNull();
+    expect(passLandmarks(j, d, [place], 1990, 2010, true, true)).toBeNull();
+    expect(passLandmarks(j, d, [place], 2010, 2011, true)).toBeNull();
     expect(Object.keys(j.places)).toHaveLength(0);
     expect(passLandmarks(j, d, [place], 1990, 2010, true)).toBe(place);
     expect(passLandmarks(j, d, [place], 1990, 2010, true)).toBeNull();
@@ -177,6 +186,89 @@ describe("seeded places", () => {
     expect(scenery.landmarks.some((p) => p.kind === "Village")).toBe(true);
     scenery.dispose();
   }, 60_000);
+});
+
+describe("discovery announcements", () => {
+  it("deduplicates pending and active items and clears the sequence on reset", () => {
+    const present = vi.fn<(text: string | null) => void>();
+    const queue = new JourneyAnnouncements(present);
+    queue.enqueue("Lake · Lac de Avel", true);
+    queue.enqueue("Lake · Lac de Avel", true);
+    queue.update(0, false);
+    queue.enqueue("Lake · Lac de Avel", true);
+    queue.enqueue("10 km");
+    queue.enqueue("10 km");
+    expect(present.mock.calls).toEqual([["Lake · Lac de Avel"]]);
+    queue.reset();
+    expect(present.mock.lastCall).toEqual([null]);
+    queue.update(1000, false);
+    expect(present).toHaveBeenCalledTimes(2);
+  });
+
+  it("presents simultaneous discoveries, milestones and colours once, with a hold and gap", () => {
+    let now = 0;
+    const present = vi.fn<(text: string | null) => void>();
+    const queue = new JourneyAnnouncements(present);
+    const tick = () => queue.update(now, false);
+    queue.enqueue("Lake · Lac de Avel", true);
+    tick();
+    queue.enqueue("10 km of open road · Journey milestone");
+    queue.enqueue("Sage · A new HUD colour in Journey");
+    for (now = 16; now < 3660; now += 16) tick();
+    expect(present.mock.calls).toEqual([["Lake · Lac de Avel"]]);
+    now = 3660;
+    tick();
+    expect(present.mock.lastCall).toEqual([null]);
+    now = 4679;
+    tick();
+    expect(present).toHaveBeenCalledTimes(2);
+    now = 4680;
+    tick();
+    now = 8340;
+    tick();
+    now = 9360;
+    tick();
+    now = 13020;
+    tick();
+    now = 20000;
+    tick();
+    expect(present.mock.calls).toEqual([
+      ["Lake · Lac de Avel"], [null],
+      ["10 km of open road · Journey milestone"], [null],
+      ["Sage · A new HUD colour in Journey"], [null],
+    ]);
+  });
+
+  it("holds pending events during overlays and gives discoveries the two pending slots", () => {
+    const present = vi.fn<(text: string | null) => void>();
+    const queue = new JourneyAnnouncements(present);
+    const journey = migrateJourney(null);
+    const drive = newDrive("Car");
+    const place = { id: "42:1", s: 2000, kind: "Lake" as const, name: "Lac de Avel", elevation: 4, x: 0, z: 0, heading: 0 };
+    queue.enqueue("Sage");
+    queue.update(0, false);
+    queue.enqueue("10 km");
+    queue.enqueue("Golden hour");
+    queue.update(100, true);
+    const discovery = passLandmarks(journey, drive, [place], 1990, 2010, true);
+    if (discovery) queue.enqueue(journey.places[discovery.id], true);
+    expect(journey.places[place.id]).toBe("Lake · Lac de Avel");
+    expect(passLandmarks(journey, drive, [place], 2010, 1990, true, true)).toBeNull();
+    expect(passLandmarks(journey, drive, [place], 1990, 2010, true)).toBeNull();
+    queue.enqueue("Summit · Col de Brume", true);
+    queue.enqueue("Glacier");
+    queue.update(900, true);
+    expect(present.mock.calls).toEqual([["Sage"], [null]]);
+    queue.update(5000, false);
+    queue.update(8660, false);
+    queue.update(9680, false);
+    queue.update(13340, false);
+    queue.update(20000, false);
+    expect(present.mock.calls).toEqual([
+      ["Sage"], [null], ["Lake · Lac de Avel"], [null], ["Summit · Col de Brume"], [null],
+    ]);
+    expect(drive.placeIds).toEqual([place.id]);
+  });
 });
 
 it("renders journey collection, locked rewards, drive details and sharing", () => {

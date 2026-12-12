@@ -1,4 +1,5 @@
 import { mulberry32 } from "./noise";
+import type { Drive, Journey } from "./journey";
 import type { Landscape } from "./terrain";
 import { bridgeAt } from "./verge";
 export const LANDMARK_SPACING = 1800;
@@ -72,14 +73,69 @@ export function villageLots(land: Landscape, s: number): { x: number; y: number;
   return lots;
 }
 
-export function passLandmarks(journey: import("./journey").Journey, drive: import("./journey").Drive, landmarks: readonly Landmark[], previousS: number, s: number, onRoad: boolean): Landmark | null {
-  if (!onRoad || s < previousS || s - previousS >= 100) return null;
+export function approachingLandmark(distance: number, forward: boolean): boolean {
+  return forward && distance > 0 && distance <= 120;
+}
+
+export function passLandmarks(journey: Journey, drive: Drive, landmarks: readonly Landmark[], previousS: number, s: number, onRoad: boolean, reverse = false): Landmark | null {
+  if (!onRoad || reverse || s <= previousS || s - previousS >= 100) return null;
   let discovery: Landmark | null = null;
   for (const place of landmarks) {
     if (place.s <= previousS || place.s > s) continue;
+    const visited = drive.placeIds.includes(place.id);
+    const discovered = Object.hasOwn(journey.places, place.id);
+    if (visited && discovered) continue;
     const label = landmarkLabel(place);
-    if (!drive.placeIds.includes(place.id)) { drive.placeIds.push(place.id); drive.places.push(label); }
-    if (!Object.hasOwn(journey.places, place.id)) { journey.places[place.id] = label; discovery = place; }
+    if (!visited) { drive.placeIds.push(place.id); drive.places.push(label); }
+    if (!discovered) { journey.places[place.id] = label; discovery = place; }
   }
   return discovery;
+}
+
+const ENTER_MS = 160;
+const HOLD_MS = 3500;
+const EXIT_MS = 220;
+const GAP_MS = 800;
+
+export class JourneyAnnouncements {
+  private readonly pending: { text: string; discovery: boolean }[] = [];
+  private activeUntil = 0;
+  private nextAt = 0;
+  private activeText: string | null = null;
+
+  constructor(private readonly present: (text: string | null) => void) {}
+
+  enqueue(text: string, discovery = false): void {
+    if (text === this.activeText || this.pending.some((item) => item.text === text)) return;
+    let at = this.pending.length;
+    if (discovery) {
+      at = 0;
+      while (this.pending[at]?.discovery) at++;
+    }
+    if (at >= 2) return;
+    if (this.pending.length === 2) this.pending.pop();
+    this.pending.splice(at, 0, { text, discovery });
+  }
+
+  update(now: number, suppressed: boolean): void {
+    if (this.activeUntil && (suppressed || now >= this.activeUntil)) {
+      this.activeUntil = 0;
+      this.nextAt = now + (suppressed ? 0 : EXIT_MS) + GAP_MS;
+      this.activeText = null;
+      this.present(null);
+    }
+    if (suppressed || this.activeUntil || now < this.nextAt || !this.pending.length) return;
+    const next = this.pending.shift()!;
+    this.activeUntil = now + ENTER_MS + HOLD_MS;
+    this.activeText = next.text;
+    this.present(next.text);
+  }
+
+  reset(): void {
+    this.pending.length = 0;
+    this.activeUntil = 0;
+    this.nextAt = 0;
+    this.activeText = null;
+    this.present(null);
+  }
 }

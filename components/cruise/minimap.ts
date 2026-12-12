@@ -1,4 +1,8 @@
-import type { Landmark } from "../../lib/cruise/landmarks";
+import { approachingLandmark, type Landmark } from "../../lib/cruise/landmarks";
+
+export function minimapScratch() {
+  return { x: new Float32Array(0), y: new Float32Array(0) };
+}
 
 /**
  * The little map in the corner: the road round the car, turned so the way it's pointing is
@@ -6,7 +10,7 @@ import type { Landmark } from "../../lib/cruise/landmarks";
  * tight they are (white for sweepers, amber, then red for the hairpins), the guardrails run as
  * thin lines along their edges, and a tick marks every 500 m ahead.
  */
-export function drawMinimap(canvas: HTMLCanvasElement, route: { x: number; z: number; yaw: number; pts: Float32Array; from: number; s: number }, accent: string, landmarks?: readonly Landmark[]): void {
+export function drawMinimap(canvas: HTMLCanvasElement, route: { x: number; z: number; yaw: number; pts: Float32Array; from: number; s: number }, accent: string, landmarks: readonly Landmark[], forward: boolean, scratch: ReturnType<typeof minimapScratch>): void {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const size = canvas.clientWidth;
   if (!size) return;
@@ -35,8 +39,11 @@ export function drawMinimap(canvas: HTMLCanvasElement, route: { x: number; z: nu
   const s = Math.sin(route.yaw);
   const pts = route.pts;
   const n = pts.length / 4;
-  const mx = new Float32Array(n);
-  const my = new Float32Array(n);
+  if (scratch.x.length < n) {
+    scratch.x = new Float32Array(n);
+    scratch.y = new Float32Array(n);
+  }
+  const { x: mx, y: my } = scratch;
   for (let i = 0; i < n; i++) {
     const dx = pts[i * 4] - route.x;
     const dz = pts[i * 4 + 1] - route.z;
@@ -49,7 +56,7 @@ export function drawMinimap(canvas: HTMLCanvasElement, route: { x: number; z: nu
   // a faint grid ring every 500 m, for scale
   g.strokeStyle = "rgba(255,255,255,0.06)";
   g.lineWidth = 1;
-  for (const m of [500, 1000]) {
+  for (let m = 500; m <= 1000; m += 500) {
     g.beginPath();
     g.arc(carX, carY, m * scale, 0, Math.PI * 2);
     g.stroke();
@@ -75,7 +82,8 @@ export function drawMinimap(canvas: HTMLCanvasElement, route: { x: number; z: nu
   // guardrails along the edges
   g.lineWidth = 1.2;
   g.strokeStyle = "rgba(186, 230, 253, 0.85)";
-  for (const [bit, side] of [[1, -1], [2, 1]] as const) {
+  for (let bit = 1; bit <= 2; bit++) {
+    const side = bit === 1 ? -1 : 1;
     g.beginPath();
     let open = false;
     for (let i = 0; i + 1 < n; i++) {
@@ -107,18 +115,24 @@ export function drawMinimap(canvas: HTMLCanvasElement, route: { x: number; z: nu
       g.fillText(`${((at - carS) / 1000).toFixed(1)}`, mx[i] + 5, my[i] + 3);
     }
   }
-  if (landmarks) {
-    g.fillStyle = accent;
-    g.font = "600 8px ui-monospace, monospace";
-    for (const place of landmarks) {
-      const distance = place.s - carS;
-      if (distance <= 0 || distance > 1300) continue;
-      const i = Math.round((place.s - from) / 10);
-      if (i < 0 || i >= n) continue;
-      g.beginPath(); g.arc(mx[i], my[i], 3.5, 0, Math.PI * 2); g.fill();
-      g.fillText(`${place.kind} · ${(distance / 1000).toFixed(1)} km`, mx[i] + 7, my[i] - 5);
-      break;
+  g.font = "600 8px ui-monospace, monospace";
+  for (const place of landmarks) {
+    const distance = place.s - carS;
+    if (distance <= 0 || distance > 1300) continue;
+    const i = Math.round((place.s - from) / 10);
+    if (i < 0 || i >= n) continue;
+    const near = approachingLandmark(distance, forward);
+    if (near) {
+      g.beginPath();
+      g.arc(mx[i], my[i], 6, 0, Math.PI * 2);
+      g.lineWidth = 1.5;
+      g.strokeStyle = "#f5f5f6";
+      g.stroke();
     }
+    g.fillStyle = accent;
+    g.beginPath(); g.arc(mx[i], my[i], 3.5, 0, Math.PI * 2); g.fill();
+    g.fillText(`${place.kind} · ${(distance / 1000).toFixed(1)} km`, mx[i] + (near ? 9 : 7), my[i] - 5);
+    break;
   }
   g.restore();
 

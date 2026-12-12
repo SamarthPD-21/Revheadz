@@ -3,7 +3,7 @@ import { toggleHeadlights } from "../../lib/cruise/headlights";
 
 import Link from "next/link";
 import { ACCENTS, Flow, advanceJourney, crossedMilestone, loadJourney, migrateJourney, newDrive, recordDrive, saveJourney, totalKm, type Journey } from "../../lib/cruise/journey";
-import { landmarkLabel, passLandmarks } from "../../lib/cruise/landmarks";
+import { JourneyAnnouncements, passLandmarks } from "../../lib/cruise/landmarks";
 import { DriveSummary, JourneyPanel } from "./JourneyPanel";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -41,7 +41,7 @@ import { finishWarmup, loadView, type LoadView } from "./loadProgress";
 import { CruiseScene, type Place, type Weather } from "./scene";
 import { SettingsPanel } from "./SettingsPanel";
 import { CAMERA_LABEL, cameraModeOf, nextCameraMode } from "./cameraMode";
-import { drawMinimap } from "./minimap";
+import { drawMinimap, minimapScratch } from "./minimap";
 import { Odometer, loadOdometer, saveOdometer } from "./Odometer";
 import { DEFAULTS, graphicsOf, type Settings } from "./settings";
 import { NO_STEER, steerHold, type SteerHeld } from "./touchSteer";
@@ -234,6 +234,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   const pendingLeave = useRef<(() => void) | null>(null);
   const [journeyAccent, setJourneyAccent] = useState("original");
   const toastRef = useRef<HTMLParagraphElement>(null);
+  const announcementRef = useRef<HTMLSpanElement>(null);
   const flowGlowRef = useRef<HTMLSpanElement>(null);
   const journeyAccentRef = useRef(vehicle.ui.accent);
   const requestLeave = (leave: () => void) => {
@@ -614,21 +615,22 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     flowRef.current = new Flow();
     const drive = driveRef.current;
     const flow = flowRef.current;
-    let previousS = scene.s;
+    const mapScratch = minimapScratch();
     let advice = 100;
     let lastAdvice = -Infinity;
     const initialKm = totalKm(journey);
     let previousKm = initialKm;
     let rewardLevel = ACCENTS.filter((a) => journey.bestFlow >= a.seconds).length;
     let lastMap = 0;
-    let toastUntil = 0;
-    const showToast = (text: string, now: number) => {
-      const el = toastRef.current;
-      if (!el) return;
-      el.textContent = text;
-      el.hidden = false;
-      toastUntil = now + 6500;
-    };
+    let suppressed = false;
+    let presentationAt = Infinity;
+    const toast = toastRef.current;
+    const announcement = announcementRef.current;
+    const announcements = new JourneyAnnouncements((text) => {
+      if (text !== null && toast) toast.textContent = text;
+      toast?.toggleAttribute("data-visible", text !== null);
+      if (announcement) announcement.textContent = text ?? "";
+    });
     const save = () => {
       const saveAt = scene.timings.start();
       recordDrive(journey, drive);
@@ -669,6 +671,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       setLoading(false);
       fade = window.setTimeout(() => setOverlayOn(false), OVERLAY_FADE_MS);
       last = performance.now();
+      presentationAt = last + OVERLAY_FADE_MS;
       raf = requestAnimationFrame(tick);
     };
     void loadTiles<TileData>(seed, World.keysAround(start.x, start.z, RANGES[settingsRef.current.distance].ring)).then((tiles) => {
@@ -708,10 +711,6 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
 
     const tick = (now: number) => {
       raf = requestAnimationFrame(tick);
-      if (toastUntil && now > toastUntil) {
-        if (toastRef.current) toastRef.current.hidden = true;
-        toastUntil = 0;
-      }
       const pad = controllerFrame.current(now);
       const s = settingsRef.current;
       // the chosen frame rate: on a screen faster than it, some refreshes are skipped
@@ -786,11 +785,14 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         const pad = padState.current;
         if (pad.lookX || pad.lookY) scene.nudgeOrbit(pad.lookX * dt * 240, pad.lookY * dt * 180);
       }
+      const previousS = scene.s;
+      const reverse = sim.state.gear === -1;
       scene.frame(scene.paused ? frameDt : dt, {
-        speedKmh: sim.state.speedKmh, reverse: sim.state.gear === -1,
+        speedKmh: sim.state.speedKmh, reverse,
         throttle: sim.input.throttle, brake: sim.input.brake, wheelspin: sim.state.wheelspin ?? 0,
         locked: Boolean(sim.state.locked), handbrake: sim.input.handbrake, steer: filteredSteer, ignition: runningNow, shiftImpulse: sim.state.shiftImpulse,
       }, { hour: hourRef.current, weather: s.weather, camera: s.camera, season: s.season, seasonCycle: s.seasonCycle, headlights: s.headlights, beam: s.beam });
+      if (!scene.paused && !reverse && scene.s + 100 < previousS) announcements.reset();
       // heading back down the road, or up to where it's closed: tell them to turn round
       const warnEl = warnRef.current;
       if (warnEl && warnEl.dataset.kind !== (scene.warning ?? "")) {
@@ -803,7 +805,8 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         const landmarkAt = scene.timings.start();
         scene.journeyScenery.update(scene.s, 0.5);
         scene.timings.end("landmarks", landmarkAt);
-        drawMinimap(mapRef.current, scene.route(), journeyAccentRef.current, scene.journeyScenery.landmarks);
+        const forward = !scene.paused && !reverse && scene.journeyOnRoad && scene.s > previousS;
+        drawMinimap(mapRef.current, scene.route(), journeyAccentRef.current, scene.journeyScenery.landmarks, forward, mapScratch);
       }
       // a knock against a guardrail costs the speed it cost, and sounds like it
       const hit = scene.takeImpact();
@@ -819,6 +822,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
           void pad.vibrationActuator?.playEffect("dual-rumble", rumbleOptions).catch(ignoreRumble);
         } catch {}
       }
+      let earned = false;
       if (!scene.paused) {
         if (now - lastAdvice > 200) {
           advice = safeSpeedKmh(scene.bendAhead(260), 100);
@@ -829,10 +833,37 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
           Boolean(hit));
         drive.bestFlow = flow.best;
         const journeyAt = scene.timings.start();
-        const discovery = passLandmarks(journey, drive, scene.journeyScenery.landmarks, previousS, scene.s, scene.journeyOnRoad);
-        if (discovery) showToast(landmarkLabel(discovery), now);
-        previousS = scene.s;
+        const discovery = passLandmarks(journey, drive, scene.journeyScenery.landmarks, previousS, scene.s, scene.journeyOnRoad, reverse);
+        if (discovery) {
+          announcements.enqueue(journey.places[discovery.id], true);
+          earned = true;
+        }
         scene.timings.end("journey", journeyAt);
+      }
+      const suppress = scene.paused || Boolean(scene.warning) || !runningNow ||
+        now < presentationAt || mainRef.current?.dataset.hidden === "1";
+      if (suppress !== suppressed) {
+        suppressed = suppress;
+        toast?.toggleAttribute("data-suppressed", suppressed);
+      }
+      announcements.update(now, suppressed);
+      if (!scene.paused) {
+        const km = initialKm + drive.metres / 1000;
+        const milestone = crossedMilestone(previousKm, km);
+        previousKm = km;
+        if (milestone) {
+          announcements.enqueue(`${milestone.toLocaleString("en-US")} km of open road · Journey milestone`);
+          earned = true;
+        }
+        while (rewardLevel < ACCENTS.length && flow.best >= ACCENTS[rewardLevel].seconds) {
+          announcements.enqueue(`${ACCENTS[rewardLevel].name} · A new HUD colour in Journey`);
+          rewardLevel++;
+          earned = true;
+        }
+        journey.bestFlow = Math.max(journey.bestFlow, drive.bestFlow);
+      }
+      if (earned) {
+        try { saveJourney(localStorage, journey); } catch {}
       }
       // grip readout: what's underfoot, how grippy it is for this car, and any wheelspin or slide
       const gripEl = gripRef.current;
@@ -860,13 +891,6 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       if (now - lastUi > 400) {
         lastUi = now;
         if (flowGlowRef.current) flowGlowRef.current.style.opacity = String(flow.value);
-        const km = initialKm + drive.metres / 1000;
-        const milestone = crossedMilestone(previousKm, km);
-        previousKm = km;
-        const unlocked = ACCENTS.filter((a) => Math.max(journey.bestFlow, flow.best) >= a.seconds).length;
-        if (milestone) showToast(`${milestone.toLocaleString("en-US")} km of open road · Journey milestone`, now);
-        else if (unlocked > rewardLevel) showToast(`${ACCENTS[unlocked - 1].name} · A new HUD colour in Journey`, now);
-        rewardLevel = unlocked;
         setHourShown(hourRef.current);
         setWeatherShown(scene.weather.label);
         setTrip({ m: scene.trip, s: tripS });
@@ -922,6 +946,9 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       window.removeEventListener("pagehide", save);
       if (ready) save(); // (not before the world was even built: that would save the start)
       cancelAnimationFrame(raf);
+      toast?.removeAttribute("data-visible");
+      toast?.removeAttribute("data-suppressed");
+      if (announcement) announcement.textContent = "";
       ro.disconnect();
       canvas.removeEventListener("contextmenu", context);
       canvas.removeEventListener("pointercancel", pu);
@@ -980,8 +1007,6 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
           </p>
         </div>
       )}
-
-      <p ref={toastRef} className="cruise-discovery cruise-fade" role="status" hidden />
 
       {controllerNote && <p className="cruise-controller-note" role="status">Controller connected</p>}
 
@@ -1149,7 +1174,11 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         </p>
       )}
 
-      <canvas ref={mapRef} className="cruise-map cruise-fade" aria-label="Map of the road ahead" />
+      <div className="cruise-map-hud">
+        <canvas ref={mapRef} className="cruise-map cruise-fade" aria-label="Map of the road ahead" />
+        <p ref={toastRef} className="cruise-discovery cruise-fade" aria-hidden="true" />
+        <span ref={announcementRef} className="sr-only" role="status" />
+      </div>
       <div ref={warnRef} className="cruise-turn" data-kind="" role="status" aria-live="polite">
         <svg viewBox="0 0 24 24" aria-hidden>
           <path d="M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 010 11H11" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
