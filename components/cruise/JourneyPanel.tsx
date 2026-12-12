@@ -20,10 +20,16 @@ export function DriveSummary({ drive, onLeave }: { drive: Drive; onLeave?: () =>
     }}>Share</button>{onLeave && <button type="button" className="chip" onClick={onLeave}>Continue leaving</button>}<span role="status">{copied}</span></div>
   </section>;
 }
-export function JourneyPanel({ journey, drive, carId, cars = [], onAccent }: { journey: Journey; drive: Drive; carId: string; cars?: readonly { id: string; name: string }[]; onAccent: (id: string) => void }) {
+export function JourneyPanel({ journey, drive, carId, cars = [], current, onAccent }: { journey: Journey; drive: Drive; carId: string; cars?: readonly { id: string; name: string }[]; current: { time: string; weather: string; trip: string; pace: string }; onAccent: (id: string) => void }) {
   const km = totalKm(journey);
   const places = Object.entries(journey.places);
   return <>
+    <dl className="journey-stats cruise-menu-live-stats" aria-label="Current road">
+      <div><dt>Time</dt><dd>{current.time}</dd></div>
+      <div><dt>Weather</dt><dd>{current.weather}</dd></div>
+      <div><dt>Trip</dt><dd>{current.trip}</dd></div>
+      <div><dt>Easy pace</dt><dd>{current.pace}</dd></div>
+    </dl>
     <dl className="journey-stats">
       <div><dt>All cars</dt><dd>{km.toFixed(1)} km</dd></div>
       <div><dt>This car</dt><dd>{(journey.cars[carId] ?? 0).toFixed(1)} km</dd></div>

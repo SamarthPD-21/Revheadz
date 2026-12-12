@@ -2,7 +2,9 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { SettingsPanel } from "../components/cruise/SettingsPanel";
+import { JourneyPanel } from "../components/cruise/JourneyPanel";
 import { DEFAULTS, PRESETS, type Settings } from "../components/cruise/settings";
+import { migrateJourney, newDrive } from "../lib/cruise/journey";
 
 function menu(patch: Partial<Settings> = {}, weatherNow = "light rain") {
   return renderToStaticMarkup(createElement(SettingsPanel, {
@@ -25,6 +27,18 @@ function menu(patch: Partial<Settings> = {}, weatherNow = "light rain") {
 }
 
 describe("cruise menu", () => {
+  it("provides live road details inside the journey menu for compact layouts", () => {
+    const html = renderToStaticMarkup(createElement(JourneyPanel, {
+      journey: migrateJourney(null),
+      drive: newDrive("Test car"),
+      carId: "test-car",
+      current: { time: "12:30", weather: "Clear", trip: "3.2 km", pace: "80 km/h" },
+      onAccent: () => undefined,
+    }));
+    expect(html).toContain('class="journey-stats cruise-menu-live-stats" aria-label="Current road"');
+    for (const value of ["12:30", "Clear", "3.2 km", "80 km/h"]) expect(html).toContain(value);
+  });
+
   it("calls fixed winter precipitation snow in the summary and picker", () => {
     const html = menu({ season: "winter", weather: "rain" });
     expect(html).toContain("snow · winter");

@@ -1061,7 +1061,12 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
 
       {settingsOpen && <SettingsPanel settings={settings} update={update} fps={fps} renderScale={renderScale} accent={accent} car={{ name: vehicle.name, aids: rig.carAids }} onClose={() => { pendingLeave.current = null; setLeaving(false); setSettingsOpen(false); }}
         journeyValue={`${totalKm(journey).toFixed(1)} km · ${Object.keys(journey.places).length} places`}
-        journey={<JourneyPanel journey={journey} drive={driveShown} carId={vehicle.id} cars={garage} onAccent={(id) => {
+        journey={<JourneyPanel journey={journey} drive={driveShown} carId={vehicle.id} cars={garage} current={{
+          time: clock(hourShown),
+          weather: WEATHERS.find((w) => w.id === settings.weather)?.label ?? "Clear",
+          trip: `${(trip.m / 1000).toFixed(1)} km`,
+          pace: `${adviceShown} km/h`,
+        }} onAccent={(id) => {
           const choice = ACCENTS.find((a) => a.id === id);
           if (!choice || Math.max(journey.bestFlow, driveRef.current.bestFlow) < choice.seconds) return;
           if (journeyRef.current) journeyRef.current.accent = id;
@@ -1157,7 +1162,10 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
           {stalled && <p className="cruise-stalled">Stalled</p>}
           <IgnitionButton store={sim.store} onPress={startPress} pending={pending} subscribe={subscribe} />
           <p className="text-xs text-zinc-300">
-            {stalled ? "Knock it into neutral (N) or 1st, then start it again (I)" : "Start it up and take it for a drive"}
+            {stalled ? <>
+              <span className="cruise-key-hint">Knock it into neutral (N) or 1st, then start it again (I)</span>
+              <span className="cruise-touch-hint">Shift to neutral or 1st, then tap Start again</span>
+            </> : "Start it up and take it for a drive"}
           </p>
         </div>
       )}
@@ -1170,7 +1178,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
 
       {settings.autopilot && ignition === "running" && (
         <p className="cruise-pilot cruise-fade" aria-live="polite">
-          Autopilot at {setKmh} km/h <span>W / S to change</span>
+          Autopilot at {setKmh} km/h <span className="cruise-key-hint">W / S to change</span><span className="cruise-touch-hint">Gas / brake pedals to change</span>
         </p>
       )}
 

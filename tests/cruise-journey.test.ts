@@ -274,7 +274,7 @@ describe("discovery announcements", () => {
 it("renders journey collection, locked rewards, drive details and sharing", () => {
   const j = migrateJourney({ cars: { car: 50 }, places: { "42:4": "Summit · Col de Avel · 300 m" } });
   const d = newDrive("Coupe"); d.metres = 6000; d.seconds = 300; d.topKmh = 90; d.bestFlow = 65;
-  const html = renderToStaticMarkup(createElement(JourneyPanel, { journey: j, drive: d, carId: "car", onAccent: () => undefined }));
+  const html = renderToStaticMarkup(createElement(JourneyPanel, { journey: j, drive: d, carId: "car", current: { time: "12:30", weather: "Clear", trip: "6.0 km", pace: "80 km/h" }, onAccent: () => undefined }));
   expect(html).toContain("Collected places");
   expect(html).toContain("Sage");
   expect(html).toContain("300s flow");

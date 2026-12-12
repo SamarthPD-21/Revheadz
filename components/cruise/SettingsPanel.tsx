@@ -112,10 +112,10 @@ export function SettingsPanel({ settings: s, update, fps, renderScale, accent, c
           <MenuSection label="Journey" value={journeyValue}>{journey ?? <p className="cruise-hint">Your journey begins on the road.</p>}</MenuSection>
           <MenuSection label="Car" value={car.name}>
             {carPicker}
-            <Row label="Headlights" hint="L · LB" />
+            <Row label="Headlights" hint="L · LB" keyboardHint touchHint="Headlight controls below" />
             <Segmented label="Headlights" options={[{ id: "auto", label: "Auto" }, { id: "on", label: "On" }, { id: "off", label: "Off" }]} value={s.headlights} onPick={(headlights) => update({ headlights })} />
-            <Segmented label="Beam" options={[{ id: "low", label: "Low" }, { id: "high", label: "High · H / RB" }]} value={s.beam} onPick={(beam) => update({ beam, headlights: "on" })} />
-          <Row label="Gearbox" hint="G" />
+            <Segmented label="Beam" options={[{ id: "low", label: "Low" }, { id: "high", label: "High" }]} value={s.beam} onPick={(beam) => update({ beam, headlights: "on" })} />
+          <Row label="Gearbox" hint="G" keyboardHint touchHint="Gearbox options below" />
           <Segmented
             label="Gearbox"
             options={[
@@ -254,11 +254,12 @@ function MenuSection({ label, value, children, lazy = false }: { label: string; 
   );
 }
 
-function Row({ label, hint }: { label: string; hint?: string }) {
+function Row({ label, hint, keyboardHint = false, touchHint }: { label: string; hint?: string; keyboardHint?: boolean; touchHint?: string }) {
   return (
     <div className="cruise-row">
       <span className="cruise-label">{label}</span>
-      {hint ? <span className="cruise-hint">{hint}</span> : null}
+      {hint ? <span className={`cruise-hint${keyboardHint ? " cruise-key-hint" : ""}`}>{hint}</span> : null}
+      {touchHint ? <span className="cruise-hint cruise-touch-hint">{touchHint}</span> : null}
     </div>
   );
 }

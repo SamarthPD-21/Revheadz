@@ -1008,7 +1008,13 @@ button.menu-option:hover { background: #17171d; }
 }
 
 /* ---- Cruise: the endless road in 3D --------------------------------------- */
-.cruise { background: #05060a; }
+.cruise {
+  --edge: calc(env(safe-area-inset-left) + 8px);
+  --edge-r: calc(env(safe-area-inset-right) + 8px);
+  --top-edge: calc(env(safe-area-inset-top) + 8px);
+  --foot: calc(env(safe-area-inset-bottom) + 8px);
+  background: #05060a;
+}
 .cruise-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
 .cruise-canvas:active { cursor: grabbing; }
 .cruise-overlay {
@@ -1051,8 +1057,10 @@ button.menu-option:hover { background: #17171d; }
 .cruise-trip { align-self: flex-end; display: flex; gap: 0.9em; margin-right: 0.4rem; font-family: var(--font-mono); font-size: 0.68rem; color: #a1a1aa; text-shadow: 0 1px 4px #000; }
 .cruise-start { top: 40%; }
 .cruise-start p { text-shadow: 0 1px 6px #000; }
+.cruise-key-hint { display: inline; }
+.cruise-touch-hint { display: none; }
 .cruise-pilot {
-  position: absolute; left: 50%; top: calc(var(--hud-top) + 0.4rem); z-index: 10; transform: translateX(-50%);
+  position: absolute; left: 50%; top: calc(var(--top-edge) + var(--hud-top) + 0.4rem); z-index: 10; transform: translateX(-50%);
   padding: 0.3rem 0.8rem; border-radius: 9999px; background: rgba(5, 6, 10, 0.55); border: 1px solid rgba(255, 255, 255, 0.08);
   font-size: 0.75rem; color: #e4e4e7; white-space: nowrap;
 }
@@ -1075,7 +1083,7 @@ button.menu-option:hover { background: #17171d; }
 .beta-tag { display: inline-block; padding: 0.05rem 0.4rem; border-radius: 999px; font-size: 0.6rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: #1c1917; background: #fbbf24; vertical-align: middle; }
 .cruise-beta { position: absolute; top: 4.4rem; left: 50%; transform: translateX(-50%); z-index: 5; display: flex; align-items: center; gap: 0.45rem; padding: 0.3rem 0.7rem; border-radius: 999px; font-size: 0.72rem; color: #e4e4e7; background: rgba(10, 11, 16, 0.7); border: 1px solid rgba(251, 191, 36, 0.35); pointer-events: none; white-space: nowrap; }
 /* turn around: a banner across the top while heading back down the road or into the mist */
-.cruise-turn { position: absolute; top: 5.2rem; left: 50%; z-index: 6; display: flex; align-items: center; gap: 0.6rem; padding: 0.55rem 1.1rem; border-radius: 999px; font-weight: 800; font-size: 0.95rem; letter-spacing: 0.04em; text-transform: uppercase; color: #1c1917; background: #fbbf24; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45); pointer-events: none; opacity: 0; transform: translate(-50%, -8px) scale(0.96); transition: opacity 180ms ease, transform 180ms ease; white-space: nowrap; }
+.cruise-turn { position: absolute; top: calc(var(--top-edge) + var(--hud-top) + 3.4rem); left: 50%; z-index: 6; display: flex; align-items: center; gap: 0.6rem; padding: 0.55rem 1.1rem; border-radius: 999px; font-weight: 800; font-size: 0.95rem; letter-spacing: 0.04em; text-transform: uppercase; color: #1c1917; background: #fbbf24; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45); pointer-events: none; opacity: 0; transform: translate(-50%, -8px) scale(0.96); transition: opacity 180ms ease, transform 180ms ease; white-space: nowrap; }
 .cruise-turn svg { width: 1.3rem; height: 1.3rem; }
 .cruise-turn[data-kind="wrong-way"], .cruise-turn[data-kind="closed"] { opacity: 1; transform: translate(-50%, 0) scale(1); animation: cruise-turn-pulse 1s ease-in-out infinite; }
 .cruise-turn[data-kind="closed"] { background: #ef4444; color: #fff; }
@@ -1166,13 +1174,10 @@ button.menu-option:hover { background: #17171d; }
 @media (pointer: coarse) {
   .cruise {
     --thumb: clamp(2.75rem, 15vmin, 5rem);
-    --foot: max(0.9rem, env(safe-area-inset-bottom));
-    --edge: max(1rem, env(safe-area-inset-left));
-    --edge-r: max(1rem, env(safe-area-inset-right));
     min-height: 100svh;
     height: 100dvh;
   }
-  .cruise .drive-header { padding-top: max(0.6rem, env(safe-area-inset-top)); }
+  .cruise .drive-header { padding-top: var(--top-edge); }
   .cruise-touch { bottom: var(--foot); }
   .cruise-steer { gap: 0.5rem; }
   .cruise-steer .ctl { width: var(--thumb); height: var(--thumb); }
@@ -1205,7 +1210,7 @@ button.menu-option:hover { background: #17171d; }
 
 /* Cruise keeps the driving readout separate from the journey and optional instruments. */
 .cruise-instruments {
-  position: absolute; right: var(--edge-r); bottom: max(1.5rem, env(safe-area-inset-bottom)); z-index: 5;
+  position: absolute; left: 50%; bottom: var(--foot); z-index: 5; transform: translateX(-50%);
   width: 15rem; padding: 1rem 1.25rem; border-radius: 1.25rem;
   background: linear-gradient(135deg, rgba(9, 12, 18, 0.85), rgba(9, 12, 18, 0.5));
   border: 1px solid rgba(255, 255, 255, 0.1); pointer-events: none;
@@ -1223,9 +1228,10 @@ button.menu-option:hover { background: #17171d; }
 .cruise-instruments .phone-dash-revs span[data-red="1"] { background: #ef4444; }
 .cruise-instruments .cruise-grip { margin: 0.65rem 0 0; font-size: 0.6rem; flex-wrap: wrap; gap: 0.35rem; }
 .cruise-instruments .cruise-lights { margin-left: auto; }
-.cruise-journey { position: absolute; left: var(--edge); top: calc(var(--hud-top) + 0.5rem); z-index: 5; display: flex; align-items: center; gap: 0.65rem; color: #d4d4d8; font-family: var(--font-mono); font-size: 0.7rem; text-shadow: 0 1px 5px #000; pointer-events: none; }
+.cruise-journey { position: absolute; left: var(--edge); top: calc(var(--top-edge) + var(--hud-top) + 0.5rem); z-index: 5; display: flex; align-items: center; gap: 0.65rem; color: #d4d4d8; font-family: var(--font-mono); font-size: 0.7rem; text-shadow: 0 1px 5px #000; pointer-events: none; }
 .cruise-journey b { color: #fafafa; }
 .cruise-journey > span { border-left: 1px solid rgba(255, 255, 255, 0.25); padding-left: 0.65rem; }
+.cruise-menu .journey-stats.cruise-menu-live-stats { display: none; }
 .cruise-telemetry .track-dials { display: flex; align-items: center; gap: 0.25rem; }
 .cruise-telemetry .track-gauge { width: 7rem; height: 7rem; }
 .cruise-telemetry .track-boost { width: 5rem; height: 5rem; }
@@ -1254,12 +1260,17 @@ button.menu-option:hover { background: #17171d; }
   .cruise-instruments .cruise-grip > span:first-child { display: none; }
   .cruise-instruments .cruise-grip { margin-top: 0.4rem; }
   .cruise-instruments .cruise-lights { margin-left: 0; }
-  .cruise-journey { font-size: 0.62rem; top: calc(var(--hud-top) + 0.25rem); }
-  .cruise-map-hud { top: calc(var(--hud-top) + 1.75rem); }
+  .cruise-journey { font-size: 0.62rem; top: calc(var(--top-edge) + var(--hud-top) + 0.25rem); }
+  .cruise-map-hud { top: calc(var(--top-edge) + var(--hud-top) + 1.75rem); }
   .cruise-telemetry .track-boost { display: block !important; }
+  .cruise-key-hint { display: none; }
+  .cruise-touch-hint { display: inline; }
 }
 @media (pointer: coarse) and (orientation: portrait) {
   .cruise-instruments { bottom: calc(var(--foot) + var(--thumb) * 1.35 + 4.5rem); }
+  .cruise-pilot { top: auto; bottom: calc(var(--foot) + var(--thumb) * 1.35 + 14rem); }
+  .cruise-map-hud { top: auto; bottom: calc(var(--foot) + var(--thumb) + 1rem); }
+  .cruise-controller-note { top: calc(var(--top-edge) + var(--hud-top) + 10rem); }
 }
 @media (pointer: fine) and (max-width: 640px) {
   .cruise-instruments { width: 12rem; }
@@ -1341,7 +1352,7 @@ button.menu-option:hover { background: #17171d; }
 .cruise-menu .track-gauge canvas { width: 100%; height: 100%; }
 .cruise-menu .cruise-control-help { margin-top: 8px; }
 .cruise-menu :focus-visible { outline: 2px solid var(--menu-accent); outline-offset: 3px; }
-.cruise-quick-actions { position: absolute; top: max(10px, env(safe-area-inset-top)); right: max(14px, env(safe-area-inset-right)); z-index: 41; display: flex; align-items: stretch; gap: 0; border: 1px solid rgb(255 255 255 / 10%); border-radius: 1.25rem; background: linear-gradient(135deg, rgb(9 12 18 / 85%), rgb(9 12 18 / 50%)); backdrop-filter: blur(16px); font-family: var(--font-mono); }
+.cruise-quick-actions { position: absolute; top: var(--top-edge); right: var(--edge-r); z-index: 41; display: flex; align-items: stretch; gap: 0; border: 1px solid rgb(255 255 255 / 10%); border-radius: 1.25rem; background: linear-gradient(135deg, rgb(9 12 18 / 85%), rgb(9 12 18 / 50%)); backdrop-filter: blur(16px); font-family: var(--font-mono); }
 .cruise-quick-button, .cruise-menu-button { display: grid; place-items: center; position: relative; background: transparent; border: 0; color: #eef4f2; width: 44px; height: 44px; min-width: 44px; min-height: 44px; border-radius: 0; }
 .cruise-quick-actions > :first-child { border-radius: 1.25rem 0 0 1.25rem; }
 .cruise-quick-actions > :last-child { border-radius: 0 1.25rem 1.25rem 0; }
@@ -1382,7 +1393,7 @@ button.menu-option:hover { background: #17171d; }
 .cruise-menu .track-toggle::before { display: none; }
 .cruise-menu .track-toggle[aria-pressed="true"]::after { content: "✓"; margin-left: 8px; color: var(--menu-accent); }
 .cruise:not([data-idle="1"]):not([data-hidden="1"]) > .drive-header { z-index: 40; pointer-events: auto; }
-.cruise > .drive-header { padding-right: max(236px, calc(env(safe-area-inset-right) + 222px)); }
+.cruise > .drive-header { padding-top: var(--top-edge); padding-right: max(236px, calc(env(safe-area-inset-right) + 222px)); }
 .cruise[data-hidden="1"] > .cruise-quick-actions { opacity: 0; pointer-events: none; }
 @media (max-width: 520px) {
   /* a narrow phone stacks them down the right edge so the car's name keeps the top bar */
@@ -1396,7 +1407,7 @@ button.menu-option:hover { background: #17171d; }
 }
 
 .cruise[data-controller="1"] .cruise-touch { display: none; }
-.cruise-controller-note { position: absolute; top: max(74px, calc(env(safe-area-inset-top) + 64px)); left: 50%; transform: translateX(-50%); z-index: 42; padding: 6px 12px; border-radius: 12px; background: rgb(9 12 18 / 85%); color: #e4e4e7; font-size: 0.75rem; pointer-events: none; }
+.cruise-controller-note { position: absolute; top: max(82px, calc(env(safe-area-inset-top) + 72px)); left: 50%; transform: translateX(-50%); z-index: 42; padding: 6px 12px; border-radius: 12px; background: rgb(9 12 18 / 85%); color: #e4e4e7; font-size: 0.75rem; pointer-events: none; }
 @media (max-width: 520px) {
   .cruise-fps { top: max(218px, calc(env(safe-area-inset-top) + 208px)); }
 }
@@ -1462,4 +1473,8 @@ button.menu-option:hover { background: #17171d; }
 .journey-places li { padding: 7px 0; border-bottom: 1px solid #ffffff0a; }
 @media (max-width: 700px), (pointer: coarse), (max-height: 600px) {
   .menu-scroll:has(> .journey-summary) { display: block; overflow-y: auto; }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  .cruise-journey { display: none; }
+  .cruise-menu .journey-stats.cruise-menu-live-stats { display: grid; }
 }
