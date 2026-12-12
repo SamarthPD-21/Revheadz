@@ -11,8 +11,18 @@ export function CarArt({ v, className = "", flip = false }: { v: Pick<VehicleCon
   const classes = `${flip ? "-scale-x-100" : ""} ${className}`;
   if (card) {
     return (
-      // eslint-disable-next-line @next/next/no-img-element
-      <img src={card} alt="" loading="lazy" decoding="async" className={`object-contain ${classes}`} />
+      <div className={`car-art relative ${classes}`}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={card}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          className="car-art-image"
+          onError={(event) => event.currentTarget.parentElement?.setAttribute("data-image-error", "")}
+        />
+        <Silhouette kind={v.ui.silhouette} accent="#a1a1aa" className="car-art-fallback" />
+      </div>
     );
   }
   return <Silhouette kind={v.ui.silhouette} accent="#a1a1aa" className={classes} />;
