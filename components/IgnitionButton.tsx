@@ -12,6 +12,7 @@ interface Props {
   /** Must run synchronously in the tap handler: it creates/resumes the AudioContext. */
   onPress: () => void;
   pending: boolean;
+  disabled?: boolean;
   /** Simulation events, so the button reacts to the I key as well as taps. */
   subscribe: (fn: SimListener) => () => void;
   /** A small power button for the toolbar instead of the big push-button. */
@@ -19,7 +20,7 @@ interface Props {
 }
 
 /** Push-button start, like a modern car. */
-export function IgnitionButton({ store, onPress, pending, subscribe, compact = false }: Props) {
+export function IgnitionButton({ store, onPress, pending, disabled = false, subscribe, compact = false }: Props) {
   const { ignition } = useEngineState(store);
   const ref = useRef<HTMLButtonElement>(null);
   useEffect(() => subscribe((e) => (e.type === "start" || e.type === "stop") && flash(ref.current, 200)), [subscribe]);
@@ -31,6 +32,7 @@ export function IgnitionButton({ store, onPress, pending, subscribe, compact = f
       <button
         ref={ref}
         type="button"
+        disabled={disabled}
         {...pressHandlers(onPress)}
         aria-label={`${label} (I)`}
         aria-pressed={running}
@@ -48,10 +50,11 @@ export function IgnitionButton({ store, onPress, pending, subscribe, compact = f
     <button
       ref={ref}
       type="button"
+      disabled={disabled}
       {...pressHandlers(onPress)}
       aria-label={`${label} (I)`}
       aria-pressed={running}
-      className={`ignition ${!running && !busy ? "ignition-idle" : ""} group relative grid aspect-square w-24 shrink-0 touch-none select-none place-items-center rounded-full border-4 outline-offset-4 transition sm:w-28 ${
+      className={`ignition ${!running && !busy && !disabled ? "ignition-idle" : ""} group relative grid aspect-square shrink-0 touch-none select-none place-items-center rounded-full border-4 outline-offset-4 transition ${
         running
           ? "border-red-500/70 bg-gradient-to-b from-red-500 to-red-700 shadow-[0_0_30px_-4px_rgba(239,68,68,0.8)]"
           : "border-zinc-600 bg-gradient-to-b from-zinc-700 to-zinc-900 shadow-[0_0_24px_-8px_rgba(249,115,22,0.6)] hover:border-orange-400/70"

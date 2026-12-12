@@ -351,7 +351,7 @@ export default function Simulator({ vehicle, prev, next, maxKmh, garage }: Props
       {ignition === "off" && (
         <div className="drive-start">
           {!everStarted && (
-            <p className="rounded-lg border border-yellow-500/20 bg-yellow-500/10 px-3 py-1.5 text-[11px] text-yellow-200" role="note">
+            <p className="drive-start-warning rounded-lg border border-yellow-500/20 bg-yellow-500/10 px-3 py-1.5 text-[11px] text-yellow-200" role="note">
               Turn your volume down first. Engines are loud.
             </p>
           )}

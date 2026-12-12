@@ -32,13 +32,30 @@ export function DriveLoading() {
 export function CruiseLoading() {
   const car = useContext(LoadingCar);
   return (
-    <div className="drive cruise" role="status" style={car ? ({ "--accent": car.accent } as React.CSSProperties) : undefined}>
-      <div className="cruise-overlay cruise-load">
-        <p className="cruise-load-car">{car?.name}</p>
-        <div className="cruise-load-bar" aria-hidden>
-          <span style={{ transform: "scaleX(0)" }} />
+    <div className="drive cruise" style={car ? ({ "--accent": car.accent } as React.CSSProperties) : undefined}>
+      <CruiseLoadOverlay name={car?.name} share={0} stage="Getting the 3D road ready" />
+      <div className="drive-start cruise-start" aria-hidden>
+        <span className="stage-loading-ignition" />
+      </div>
+    </div>
+  );
+}
+
+export function CruiseLoadOverlay({ name, share, stage, out, onClear }: {
+  name?: string;
+  share: number;
+  stage: string;
+  out?: boolean;
+  onClear?: () => void;
+}) {
+  return (
+    <div className="cruise-overlay cruise-load" data-out={out ? "1" : undefined} onAnimationEnd={out ? onClear : undefined}>
+      <div className="cruise-load-content">
+        <p className="cruise-load-car">{name}</p>
+        <div className="cruise-load-bar" role="progressbar" aria-label="Loading the road, the car and its sounds" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(share * 100)}>
+          <span style={{ transform: `scaleX(${share})` }} />
         </div>
-        <p className="cruise-loading">Getting the 3D road ready</p>
+        <p className="cruise-loading" role="status">{stage}</p>
       </div>
     </div>
   );

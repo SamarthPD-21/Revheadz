@@ -6,7 +6,7 @@ import { ACCENTS, Flow, advanceJourney, crossedMilestone, loadJourney, migrateJo
 import { JourneyAnnouncements, passLandmarks } from "../../lib/cruise/landmarks";
 import { DriveSummary, JourneyPanel } from "./JourneyPanel";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useEngineState } from "../../hooks/useEngineState";
 import { trackEvent } from "../../lib/analytics";
 import { AudioEngine } from "../../lib/audio/AudioEngine";
@@ -26,6 +26,7 @@ import { GasPedal } from "./GasPedal";
 import { PhoneDash } from "./PhoneDash";
 import { useTiltSteer } from "./tiltSteer";
 import { IgnitionButton } from "../IgnitionButton";
+import { CruiseLoadOverlay } from "../LoadingStage";
 import { LogoMark } from "../Logo";
 import { ShiftButtons } from "../ShiftButtons";
 import { ShiftLights } from "../ShiftLights";
@@ -76,8 +77,8 @@ const HOURS_PER_S = 1 / 60;
 const WARM_SLICE_MS = 12;
 /** The loading screen waits this long at most for the model and sounds (they swap in when they land). */
 const LOAD_WAIT_MS = 12000;
-/** Matches the fade on .cruise-load[data-out]. */
-const OVERLAY_FADE_MS = 240;
+/** Allows the 220 ms overlay fade to finish before the startup handoff. */
+const OVERLAY_SETTLE_MS = 240;
 /** Longest the loading screen waits on shader compiling before it lets you drive anyway. */
 const PRECOMPILE_WAIT_MS = 4000;
 const STEER_LEFT = ["KeyA", "ArrowLeft"];
@@ -156,8 +157,10 @@ function createRig(vehicle: VehicleConfig, onPending: (p: boolean) => void) {
   sim.model = roadModel(vehicle);
   const audio = new AudioEngine(vehicle);
   const ambience = new Ambience();
+  let startBlocked = true;
   let starting = false;
   const press = () => {
+    if (sim.state.ignition === "off" && startBlocked) return;
     audio.unlock(); // inside the tap or key press (autoplay rules)
     ambience.unlock();
     if (sim.state.ignition !== "off") {
@@ -182,7 +185,8 @@ function createRig(vehicle: VehicleConfig, onPending: (p: boolean) => void) {
   const neutral = () => sim.neutral();
   const gear = () => sim.state.gear;
   const carAids = chassisOf(vehicle, 4.5).aids;
-  return { sim, audio, ambience, input, press, subscribe, shiftUp, shiftDown, neutral, gear, carAids };
+  const setStartBlocked = (blocked: boolean) => { startBlocked = blocked; };
+  return { sim, audio, ambience, input, press, subscribe, shiftUp, shiftDown, neutral, gear, carAids, setStartBlocked };
 }
 
 /**
@@ -245,7 +249,15 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   const [trip, setTrip] = useState({ m: 0, s: 0 });
   /** Frames drawn a second, and how fast the screen refreshes. */
   const [fps, setFps] = useState({ now: 0, screen: 60 });
+  const startBlocked = overlayOn || failed;
   const [rig] = useState(() => createRig(vehicle, setPending));
+  useLayoutEffect(() => { rig.setStartBlocked(startBlocked); }, [rig, startBlocked]);
+  useEffect(() => {
+    if (loading || !overlayOn || failed) return;
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const timer = window.setTimeout(() => setOverlayOn(false), reducedMotion ? 0 : OVERLAY_SETTLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [loading, overlayOn, failed]);
   const sceneRef = useRef<CruiseScene | null>(null);
   const autoFullscreenDone = useRef(false);
   const cameraLabelTimer = useRef(0);
@@ -648,7 +660,6 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     let cancelled = false;
     let ready = false;
     let warm = 0;
-    let fade = 0;
     const start = scene.placeNow;
     const loadStart = performance.now();
     let shown = -1;
@@ -669,9 +680,8 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       if (cancelled) return;
       ready = true;
       setLoading(false);
-      fade = window.setTimeout(() => setOverlayOn(false), OVERLAY_FADE_MS);
       last = performance.now();
-      presentationAt = last + OVERLAY_FADE_MS;
+      presentationAt = last + OVERLAY_SETTLE_MS;
       raf = requestAnimationFrame(tick);
     };
     void loadTiles<TileData>(seed, World.keysAround(start.x, start.z, RANGES[settingsRef.current.distance].ring)).then((tiles) => {
@@ -941,7 +951,6 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       modelWanted = false;
       cancelled = true;
       cancelAnimationFrame(warm);
-      clearTimeout(fade);
       document.removeEventListener("visibilitychange", onHide);
       window.removeEventListener("pagehide", save);
       if (ready) save(); // (not before the world was even built: that would save the start)
@@ -974,14 +983,17 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     "grid shrink-0 place-items-center";
   const quickBtn = `${iconBtn} cruise-quick-button`;
   const startPress = () => {
-    if (sim.state.ignition === "off") requestAutoFullscreen();
+    if (sim.state.ignition === "off") {
+      if (startBlocked) return;
+      requestAutoFullscreen();
+    }
     press();
   };
 
   return (
     <main onClickCapture={(e) => {
       const link = (e.target as HTMLElement).closest<HTMLAnchorElement>("a[href]");
-      if (!link || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || link.target === "_blank" || driveRef.current.metres < 5000) return;
+      if (!link || failed || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || link.target === "_blank" || driveRef.current.metres < 5000) return;
       e.preventDefault(); e.stopPropagation();
       requestLeave(() => router.push(link.getAttribute("href")!));
     }} ref={mainRef} className="drive cruise" onContextMenu={blockTouchMenu} data-controller={controllerUsed ? "1" : undefined} data-idle={idle && !settingsOpen ? "1" : undefined} data-hidden={hidden ? "1" : undefined} data-paused={settingsOpen ? "1" : undefined} style={{ "--accent": accent } as React.CSSProperties}>
@@ -997,15 +1009,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         </div>
       )}
       {overlayOn && !failed && (
-        <div className="cruise-overlay cruise-load" data-out={loading ? undefined : "1"} aria-busy={loading}>
-          <p className="cruise-load-car">{vehicle.name}</p>
-          <div className="cruise-load-bar" role="progressbar" aria-label="Loading the road, the car and its sounds" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(load.share * 100)}>
-            <span style={{ transform: `scaleX(${load.share})` }} />
-          </div>
-          <p className="cruise-loading" aria-live="polite">
-            {load.stage}
-          </p>
-        </div>
+        <CruiseLoadOverlay name={vehicle.name} share={load.share} stage={load.stage} out={!loading} onClear={() => setOverlayOn(false)} />
       )}
 
       {controllerNote && <p className="cruise-controller-note" role="status">Controller connected</p>}
@@ -1023,7 +1027,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
           />
         </div>
         <div className="flex items-center gap-1.5 sm:gap-2">
-          <IgnitionButton store={sim.store} onPress={startPress} pending={pending} subscribe={subscribe} compact />
+          <IgnitionButton store={sim.store} onPress={startPress} pending={pending} disabled={ignition === "off" && startBlocked} subscribe={subscribe} compact />
         </div>
       </header>
 
@@ -1157,16 +1161,16 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         </p>
       )}
 
-      {ignition === "off" && !loading && !failed && (
+      {ignition === "off" && !failed && (
         <div className="drive-start cruise-start">
-          {stalled && <p className="cruise-stalled">Stalled</p>}
-          <IgnitionButton store={sim.store} onPress={startPress} pending={pending} subscribe={subscribe} />
-          <p className="text-xs text-zinc-300">
+          {!overlayOn && stalled && <p className="drive-start-warning cruise-stalled">Stalled</p>}
+          <IgnitionButton store={sim.store} onPress={startPress} pending={pending} disabled={startBlocked} subscribe={subscribe} />
+          {!overlayOn && <p className="text-xs text-zinc-300">
             {stalled ? <>
               <span className="cruise-key-hint">Knock it into neutral (N) or 1st, then start it again (I)</span>
               <span className="cruise-touch-hint">Shift to neutral or 1st, then tap Start again</span>
             </> : "Start it up and take it for a drive"}
-          </p>
+          </p>}
         </div>
       )}
 

@@ -50,6 +50,7 @@ body {
   --edge: max(0.75rem, env(safe-area-inset-left));
   --edge-r: max(0.75rem, env(safe-area-inset-right));
   --hud-top: 3.6rem;
+  --start-size: 6rem;
 }
 .drive-stage { position: absolute; inset: 0; }
 .drive-header {
@@ -58,10 +59,15 @@ body {
   background: linear-gradient(to bottom, rgba(7, 6, 13, 0.82), rgba(7, 6, 13, 0));
 }
 .drive-start {
-  position: absolute; left: 50%; top: 32%; z-index: 15; transform: translate(-50%, -50%);
-  display: flex; flex-direction: column; align-items: center; gap: 0.6rem; text-align: center;
+  position: absolute; left: 50%; top: 32%; z-index: 15; transform: translate(-50%, calc(var(--start-size) / -2));
+  display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center;
+  width: min(25rem, calc(100% - var(--edge) - var(--edge-r))); pointer-events: none;
 }
-@media (min-width: 640px) { .drive { --hud-top: 4.25rem; } }
+.drive-start .ignition { pointer-events: auto; }
+.drive-start .ignition, .stage-loading-ignition { width: var(--start-size); aspect-ratio: 1; }
+.drive-start-warning { position: absolute; bottom: calc(100% + 12px); }
+.drive-start .ignition:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+@media (min-width: 640px) { .drive { --hud-top: 4.25rem; --start-size: 7rem; } }
 /* phones: the full-screen button gives way to the car's name (the sound switch stays) */
 @media (max-width: 639px) and (pointer: fine) {
   .drive-fs { display: none !important; }
@@ -104,11 +110,10 @@ body {
   .drive .track-cluster { right: var(--edge); bottom: 11rem; }
 }
 @media (orientation: landscape) and (max-height: 520px) {
-  .drive { --hud-top: 3.5rem; }
+  .drive { --hud-top: 3.5rem; --start-size: 4.5rem; }
   .drive-header { padding-top: 0.4rem; }
   .drive-touch-brake { height: 4rem; }
   .drive-touch-gas { height: 8.25rem; }
-  .drive-start .ignition { width: 4.5rem; }
 }
 
 /* ---- Phones while driving ------------------------------------------------
@@ -1013,33 +1018,41 @@ button.menu-option:hover { background: #17171d; }
   --edge-r: calc(env(safe-area-inset-right) + 8px);
   --top-edge: calc(env(safe-area-inset-top) + 8px);
   --foot: calc(env(safe-area-inset-bottom) + 8px);
+  --cruise-start-top: 40%;
   background: #05060a;
 }
 .cruise-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
 .cruise-canvas:active { cursor: grabbing; }
 .cruise-overlay {
-  position: absolute; inset: 0; z-index: 30; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  position: absolute; inset: 0; z-index: 43; display: flex; flex-direction: column; align-items: center; justify-content: center;
   background: radial-gradient(ellipse at 50% 60%, #141824, #05060a 70%); text-align: center; padding: 1rem;
 }
-.cruise-loading { width: min(18rem, 70vw); font-size: 0.9rem; color: #a1a1aa; }
+.cruise-loading { color: #aaaab4; font-size: 0.8125rem; line-height: 1.125rem; }
 /* the parts of the line above a car name sit a little apart, the later ones quieter */
 .picker-eyebrow > span + span { margin-left: 0.7em; color: #a1a1aa; }
 /* the drive screen while the code downloads, with placeholders where the buttons will be */
 .stage-loading-dot { width: 2.25rem; height: 2.25rem; flex: none; border-radius: 9999px; border: 1px solid rgba(255, 255, 255, 0.08); background: rgba(255, 255, 255, 0.04); }
 .stage-loading-ignition {
-  width: 6rem; height: 6rem; border-radius: 9999px; border: 4px solid #3f3f46; background: linear-gradient(to bottom, #3f3f46, #18181b);
+  border-radius: 9999px; border: 4px solid #3f3f46; background: linear-gradient(to bottom, #3f3f46, #18181b);
   animation: stage-breathe 1.6s ease-in-out infinite;
 }
-@media (min-width: 640px) { .stage-loading-ignition { width: 7rem; height: 7rem; } }
 @keyframes stage-breathe { 50% { opacity: 0.55; } }
 @media (prefers-reduced-motion: reduce) { .stage-loading-ignition { animation: none; } }
 /* the loading screen: the car, one bar for the road, model and sounds, and what it is on now */
-.cruise-load { gap: 0.75rem; transition: opacity 220ms ease-out; }
-.cruise-load[data-out] { opacity: 0; pointer-events: none; }
-.cruise-load-car { font-family: var(--font-display); font-size: 1.6rem; font-weight: 600; color: #fafafa; }
+.cruise-load-content {
+  position: absolute; top: calc(var(--cruise-start-top) + var(--start-size) / 2 + 12px);
+  left: var(--edge); right: var(--edge-r);
+  display: grid; justify-items: center; gap: 8px;
+}
+.cruise-load[data-out] { animation: cruise-load-out 220ms ease-out both; }
+@keyframes cruise-load-out { to { opacity: 0; } }
+.cruise-load-car { font: 700 1.5rem / 2rem var(--font-display); color: #f5f5f6; }
 .cruise-load-bar { position: relative; width: min(18rem, 70vw); height: 4px; overflow: hidden; border-radius: 9999px; background: rgba(255, 255, 255, 0.1); }
 .cruise-load-bar span { position: absolute; inset: 0; transform-origin: left; background: var(--accent, #f97316); transition: transform 200ms linear; }
-@media (prefers-reduced-motion: reduce) { .cruise-load, .cruise-load-bar span { transition: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .cruise-load[data-out] { animation: none; opacity: 0; }
+  .cruise-load-bar span { transition: none; }
+}
 /* the HUD steps aside when nothing has moved for a while; H hides it all */
 .cruise-fade { transition: opacity 600ms ease; }
 .cruise[data-idle="1"] .cruise-fade { opacity: 0; pointer-events: none; }
@@ -1055,7 +1068,8 @@ button.menu-option:hover { background: #17171d; }
 .cruise .drive-header { background: linear-gradient(to bottom, rgba(5, 6, 10, 0.55), rgba(5, 6, 10, 0)); }
 .cruise .track-cluster::before { background: radial-gradient(ellipse at 70% 70%, rgba(5, 6, 10, 0.6), rgba(5, 6, 10, 0) 70%); }
 .cruise-trip { align-self: flex-end; display: flex; gap: 0.9em; margin-right: 0.4rem; font-family: var(--font-mono); font-size: 0.68rem; color: #a1a1aa; text-shadow: 0 1px 4px #000; }
-.cruise-start { top: 40%; }
+.cruise-start { top: var(--cruise-start-top); }
+.cruise:has(> .cruise-load) > .cruise-start { z-index: 44; }
 .cruise-start p { text-shadow: 0 1px 6px #000; }
 .cruise-key-hint { display: inline; }
 .cruise-touch-hint { display: none; }
