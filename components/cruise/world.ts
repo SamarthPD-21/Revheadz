@@ -540,8 +540,8 @@ export class World {
             .replace("#include <color_fragment>", "#include <color_fragment>\nif (uSeason > 2.5) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.7,0.79,0.83),0.85);");
         };
       }
-      if (tree) this.cameraFade.apply(mat);
-      if (kind in IMPOSTOR_SIZE) sceneryTransition(mat, this.groundQuality, false, this.sceneryCentre);
+      if (tree) this.cameraFade.apply(mat, true);
+      if (kind in IMPOSTOR_SIZE) sceneryTransition(mat, this.groundQuality, false);
       const m = new THREE.InstancedMesh(plantGeometry(kind), mat, CAP[kind]);
       m.name = kind;
       m.count = 0;
@@ -582,7 +582,7 @@ export class World {
         const cardKind = kind as keyof typeof IMPOSTOR_SIZE;
         const cardMat = impostorMaterial(cardKind, this.season);
         this.sway(cardMat, 0.8, kind === "rock" ? 0 : 0.035, false, true);
-        sceneryTransition(cardMat, this.groundQuality, true, this.sceneryCentre, this.sceneryReach, this.sceneryShare);
+        sceneryTransition(cardMat, this.groundQuality, true, this.sceneryReach, this.sceneryShare);
         const [width, height, bottom] = IMPOSTOR_SIZE[cardKind];
         const card = new THREE.PlaneGeometry(width, height).translate(0, bottom + height / 2, 0);
         card.setAttribute("sceneryRank", new THREE.InstancedBufferAttribute(new Float32Array(CAP[kind]), 1));

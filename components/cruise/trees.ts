@@ -14,6 +14,15 @@ export function treeGeometry(kind: Tree): THREE.BufferGeometry {
     g.setAttribute(key, new THREE.Float32BufferAttribute(first[key], size));
     if (key !== "foliage") g.setAttribute(`${key}Other`, new THREE.Float32BufferAttribute(second[key], size));
   }
+  // Leave four texels at either edge of each leaf tile so filtering can't pull in opaque bark.
+  const inset = 4 / 512;
+  for (const [variant, key] of ["uv", "uvOther"].entries()) {
+    const uv = g.getAttribute(key);
+    const start = 0.5 + variant * 0.25;
+    for (let i = 0; i < uv.count; i++) {
+      if (first.foliage[i]) uv.setX(i, THREE.MathUtils.clamp(uv.getX(i), start + inset, start + 0.25 - inset));
+    }
+  }
   g.setIndex(first.index);
   return g;
 }

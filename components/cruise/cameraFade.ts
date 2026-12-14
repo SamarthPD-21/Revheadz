@@ -3,10 +3,10 @@ import * as THREE from "three";
 export class CameraFade {
   readonly target = { value: new THREE.Vector3() };
 
-  apply(material: THREE.Material): void {
+  apply(material: THREE.Material, tree = false): void {
     const compile = material.onBeforeCompile;
     const key = material.customProgramCacheKey();
-    material.customProgramCacheKey = () => `${key}:camera-fade`;
+    material.customProgramCacheKey = () => `${key}:camera-fade:${tree}`;
     material.onBeforeCompile = (shader, renderer) => {
       compile.call(material, shader, renderer);
       shader.uniforms.uFadeTarget = this.target;
@@ -29,6 +29,12 @@ export class CameraFade {
           float corridor = length(fromEye - arm * clamp(along, 0.0, 1.0));
           float armVisibility = along > 0.0 && along < 0.95 && armLength2 > 1.0
             ? smoothstep(0.6, 1.5, corridor) : 1.0;
+          ${tree ? `if (vFoliage > 0.5) {
+            nearVisibility = min(nearVisibility, smoothstep(1.5, 4.0, vViewPosition.z));
+            if (along > 0.0 && along < 0.95 && armLength2 > 1.0) {
+              armVisibility = smoothstep(1.25, 2.35, corridor);
+            }
+          }` : ""}
           float fadeDoor = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
           if (min(nearVisibility, armVisibility) <= fadeDoor) discard;`);
     };

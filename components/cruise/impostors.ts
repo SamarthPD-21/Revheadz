@@ -41,20 +41,19 @@ export function impostorMaterial(kind: keyof typeof IMPOSTOR_SIZE, season = { va
   return mat;
 }
 
-export function sceneryTransition(mat: THREE.MeshStandardMaterial, quality: { value: number }, card: boolean, centre: { value: THREE.Vector2 }, reach = { value: 560 }, density = { value: 1 }): void {
+export function sceneryTransition(mat: THREE.MeshStandardMaterial, quality: { value: number }, card: boolean, reach = { value: 560 }, density = { value: 1 }): void {
   const compile = mat.onBeforeCompile;
   const key = mat.customProgramCacheKey();
   mat.customProgramCacheKey = () => `${key}:scenery:${card}`;
   mat.onBeforeCompile = (shader, renderer) => {
     compile.call(mat, shader, renderer);
     shader.uniforms.uSceneryQuality = quality;
-    shader.uniforms.uSceneryCentre = centre;
     shader.uniforms.uSceneryReach = reach;
     shader.uniforms.uSceneryDensity = density;
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nuniform vec2 uSceneryCentre; varying float vSceneryDistance;" + (card ? " attribute float sceneryRank; varying float vSceneryRank; varying float vSceneryHeight; varying vec2 vSceneryNextUv; varying float vSceneryBlend; varying float vScenerySeed;" : ""))
+      .replace("#include <common>", "#include <common>\nuniform float uSceneryQuality; varying float vSceneryDistance;" + (card ? " attribute float sceneryRank; varying float vSceneryRank; varying float vSceneryHeight; varying vec2 vSceneryNextUv; varying float vSceneryBlend; varying float vScenerySeed;" : ""))
       .replace("#include <begin_vertex>", `#include <begin_vertex>
-        vSceneryDistance = length(uSceneryCentre - instanceMatrix[3].xz);
+        vSceneryDistance = distance(cameraPosition.xz, instanceMatrix[3].xz);
         ${card ? `vec2 eye = cameraPosition.xz - instanceMatrix[3].xz;
         vec2 localEye = mat2(instanceMatrix[0].x, instanceMatrix[2].x, instanceMatrix[0].z, instanceMatrix[2].z) * eye;
         float angle = atan(localEye.x, localEye.y);
@@ -75,8 +74,7 @@ export function sceneryTransition(mat: THREE.MeshStandardMaterial, quality: { va
         vNormalMapUv = vMapUv;` : ""}`);
     shader.vertexShader = shader.vertexShader.replace("#include <project_vertex>", `#include <project_vertex>
       float sceneryEnd = mix(75.0, 95.0, step(0.5, uSceneryQuality));
-      if (${card ? "vSceneryDistance < sceneryEnd - 12.0" : "vSceneryDistance > sceneryEnd"}) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);`)
-      .replace("uniform vec2 uSceneryCentre;", "uniform vec2 uSceneryCentre; uniform float uSceneryQuality;");
+      if (${card ? "vSceneryDistance < sceneryEnd - 12.0" : "vSceneryDistance > sceneryEnd"}) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);`);
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", "#include <common>\nuniform float uSceneryQuality; varying float vSceneryDistance;" + (card ? " uniform float uSceneryReach; uniform float uSceneryDensity; varying float vSceneryRank; varying float vSceneryHeight; varying vec2 vSceneryNextUv; varying float vSceneryBlend; varying float vScenerySeed;" : ""))
       .replace("#include <color_fragment>", `#include <color_fragment>

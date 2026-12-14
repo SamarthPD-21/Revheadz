@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { InstancedMesh, Matrix4, MeshStandardMaterial, Texture, TextureLoader, Vector3 } from "three";
+import { InstancedMesh, Matrix4, MeshStandardMaterial, ShaderLib, Texture, TextureLoader, Vector3, type WebGLRenderer } from "three";
 import { RANGES, World } from "../components/cruise/world";
 import { Landscape } from "../lib/cruise/terrain";
 import { SCENERY_CELL, SCENERY_LOOKAHEAD } from "../lib/cruise/streaming";
@@ -62,6 +62,39 @@ describe("Cruise vegetation", () => {
       }
     }
     expect(mesh("grass").count).toBeLessThan(5000);
+  });
+
+  it("cuts out and fades close foliage while keeping the trunk fade and distant LOD", () => {
+    for (const kind of ["pine", "broad", "bush"]) {
+      const { geometry, material } = mesh(kind);
+      const tree = material as MeshStandardMaterial;
+      const shader = { ...ShaderLib.standard, uniforms: {} };
+      tree.onBeforeCompile(shader as Parameters<typeof tree.onBeforeCompile>[0], {} as WebGLRenderer);
+      expect(tree.alphaTest).toBeGreaterThan(0);
+      expect(tree.transparent).toBe(false);
+      expect(shader.fragmentShader).toMatch(/#include <alphatest_fragment>[\s\S]*if \(vFoliage > 0\.5\) \{\s*nearVisibility = min\(nearVisibility, smoothstep\(1\.5, 4\.0, vViewPosition\.z\)\);/);
+      expect(shader.fragmentShader).toContain("armVisibility = smoothstep(1.25, 2.35, corridor)");
+      expect(shader.fragmentShader).toContain("if (min(nearVisibility, armVisibility) <= fadeDoor) discard");
+
+      const foliage = geometry.getAttribute("foliage");
+      for (const [variant, name] of ["uv", "uvOther"].entries()) {
+        const uv = geometry.getAttribute(name);
+        const start = 0.5 + variant * 0.25;
+        for (let i = 0; i < foliage.count; i++) {
+          if (!foliage.getX(i)) continue;
+          expect(uv.getX(i)).toBeGreaterThanOrEqual(start + 4 / 512);
+          expect(uv.getX(i)).toBeLessThanOrEqual(start + 0.25 - 4 / 512);
+        }
+      }
+
+      const card = mesh(`${kind} distant`).material as MeshStandardMaterial;
+      const cardShader = { ...ShaderLib.standard, uniforms: {} };
+      card.onBeforeCompile(cardShader as Parameters<typeof card.onBeforeCompile>[0], {} as WebGLRenderer);
+      expect(cardShader.vertexShader).toContain("vSceneryDistance = distance(cameraPosition.xz, instanceMatrix[3].xz)");
+      expect(cardShader.vertexShader).toContain("if (vSceneryDistance < sceneryEnd - 12.0)");
+      expect(cardShader.fragmentShader).toContain("sceneryAlpha");
+      expect(cardShader.fragmentShader).toContain("#include <alphatest_fragment>");
+    }
   });
 
   it("keeps culling bounds around the planted instances, including wind", () => {
