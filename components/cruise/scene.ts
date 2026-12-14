@@ -4,8 +4,8 @@ import { RoadFeedback, speedBlurAmount, windBuffet } from "../../lib/cruise/road
 import { bridgeAt } from "../../lib/cruise/verge";
 import { speedBlurPass } from "./speedBlur";
 import type { AcousticSample } from "../../lib/cruise/acoustics";
-import { HeadlampRoadGlow } from "./carLighting";
-import { headlightsOn, type Headlights, type Beam } from "../../lib/cruise/headlights";
+import { headlampProjection } from "./carLighting";
+import { BEAM_ANGLE, BEAM_DECAY, BEAM_PENUMBRA, BEAM_PROFILES, headlightsOn, type Headlights, type Beam } from "../../lib/cruise/headlights";
 import { NightRoad } from "./nightRoad";
 import * as THREE from "three";
 import { drivingSeason, freshSnow, snowfallGrip, winterGrip, type Season } from "../../lib/cruise/seasons";
@@ -133,13 +133,12 @@ export class CruiseScene {
   private car: CarModel;
   private readonly reflections = new CarReflections();
   private readonly carRoot = new THREE.Group();
-  // (a dipped beam: a narrow cone with a soft edge, so the road a few metres ahead isn't floodlit)
   private headlights: Headlights = "auto";
   private beam: Beam = "low";
   private readonly nightRoad: NightRoad;
-  private readonly beamGlow = new HeadlampRoadGlow();
-  private readonly beams = Array.from({ length: 2 }, () => new THREE.SpotLight(0xfff1dc, 0, 140, 0.31, 0.75, 1.3));
-  private beamOrigins: THREE.Vector3[] = [];
+  private readonly beamMaps = { low: headlampProjection("low"), high: headlampProjection("high") };
+  private readonly beamLight = new THREE.SpotLight(0xfff1dc, 0, BEAM_PROFILES.low.reach, BEAM_ANGLE, BEAM_PENUMBRA, BEAM_DECAY);
+  private beamOrigin: THREE.Vector3 | null = null;
   private readonly rain: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>;
   private readonly snow: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
   private snowCover = 0;
@@ -292,7 +291,7 @@ export class CruiseScene {
     this.world.onRoadGrew = () => this.probe.reset();
     this.atmo = new Atmosphere(this.renderer, seed);
     this.nightRoad = new NightRoad(this.land, this.world.cameraFade);
-    this.scene.add(this.nightRoad.group, this.beamGlow.mesh);
+    this.scene.add(this.nightRoad.group);
     this.scene.add(this.world.group, this.atmo.group, this.atmo.sun, this.atmo.sun.target, this.atmo.moon, this.atmo.moon.target, this.atmo.hemi);
 
     this.s = 1500; // the road is laid from 0: start well along it, so it runs out of sight behind too
@@ -305,7 +304,8 @@ export class CruiseScene {
     this.progress = new Progress(this.land.road, this.s);
     this.world.progress = this.progress;
     this.scene.add(this.carRoot);
-    for (const beam of this.beams) this.scene.add(beam, beam.target);
+    this.beamLight.map = this.beamMaps.low;
+    this.beamLight.shadow.camera.near = 0.01;
 
     const n = 2400;
     this.rainSeeds = new Float32Array(n * 3);
@@ -372,16 +372,13 @@ export class CruiseScene {
     const samples = this.world.shaderSamples();
     samples.position.copy(this.carRoot.position);
     this.scene.add(samples);
-    // the headlight beams are only in the scene after dark (two spotlights cost every pixel by
-    // day), so build the shaders both with and without them: switching is then just a lookup
-    const shown = this.beams.map((b) => b.visible);
+    // Warm both shader variants so dusk can switch lights without compiling mid-drive.
+    const shown = this.beamLight.parent !== null;
     const blurShown = this.speedBlur.enabled;
     this.speedBlur.enabled = true;
-    const glowShown = this.beamGlow.mesh.visible;
-    this.beamGlow.mesh.visible = true;
     try {
       for (const on of [true, false]) {
-        for (const beam of this.beams) beam.visible = on;
+        this.setBeamActive(on);
         await this.renderer.compileAsync(this.scene, this.camera);
         if (!draw) continue;
         // without parallel compiling the programs only link when first drawn: draw once now, while
@@ -392,8 +389,7 @@ export class CruiseScene {
     } catch {
       /* the first frame compiles them instead */
     } finally {
-      this.beams.forEach((b, i) => (b.visible = shown[i]));
-      this.beamGlow.mesh.visible = glowShown;
+      this.setBeamActive(shown);
       this.speedBlur.enabled = blurShown;
       this.scene.remove(samples);
       for (const mesh of samples.children) if (mesh instanceof THREE.InstancedMesh) mesh.dispose();
@@ -520,10 +516,9 @@ export class CruiseScene {
     this.flames = new ExhaustFlames(this.car.exhausts);
     this.car.body.add(this.flames.group);
     const lamps = this.car.headlights;
-    const mean = (points: THREE.Vector3[]) => points.reduce((sum, p) => sum.add(p), new THREE.Vector3()).divideScalar(points.length);
-    const left = lamps.filter((p) => p.z < -0.19);
-    const right = lamps.filter((p) => p.z > 0.19);
-    this.beamOrigins = left.length && right.length ? [mean(left), mean(right)] : lamps.length ? [mean(lamps)] : [];
+    this.beamOrigin = lamps.length
+      ? lamps.reduce((sum, lamp) => sum.add(lamp), new THREE.Vector3()).divideScalar(lamps.length)
+      : null;
   }
 
   /** Fire from the exhaust: a backfire's bang, an overrun pop, a hard upshift's crack. */
@@ -1265,6 +1260,18 @@ export class CruiseScene {
 
   get sunElevation(): number { return this.atmo.light.elevation; }
 
+  private setBeamActive(active: boolean): void {
+    const beam = this.beamLight;
+    if (active === (beam.parent === this.scene)) return;
+    if (active) {
+      this.scene.add(beam);
+      this.scene.add(beam.target);
+    } else {
+      this.scene.remove(beam);
+      this.scene.remove(beam.target);
+    }
+  }
+
   private updateLights(drive: Drive) {
     const night = this.atmo.light.night;
     const dim = Math.max(night, this.atmo.light.wet * 0.6);
@@ -1272,27 +1279,24 @@ export class CruiseScene {
       ? (drive.ignition ? 0.05 + this.atmo.light.wet * 2.5 : 0.05)
       : (drive.ignition ? 0.35 + dim * 1.4 : 0.05) + drive.brake * 3.2;
     const enabled = headlightsOn(this.headlights, this.atmo.light.elevation, this.weather, drive.ignition);
-    const high = this.beam === "high";
     this.car.head.emissiveIntensity = enabled ? 0.6 + Math.max(0.4, dim) * 4 : 0.05;
     this.nightRoad.update(this.s, night);
-    this.car.body.localToWorld(tmpV.set(this.car.length - 0.3, 0, 0));
-    this.beamGlow.update(this.land.road, this.s, tmpV.x, tmpV.z, this.yaw, enabled && this.beamOrigins.length > 0, high);
-    // the headlights' beam on the road ahead
-    const on = enabled ? Math.max(0.45, dim) : 0;
-    // (dipped beams: enough to read the road well ahead without whiting out the tarmac at the bumper)
-    for (let i = 0; i < this.beams.length; i++) {
-      const beam = this.beams[i];
-      const lamp = this.beamOrigins[i];
-      beam.visible = Boolean(lamp) && on > 0.02;
-      if (!beam.visible) continue;
-      beam.intensity = on * (high ? 90 : 55) / this.beamOrigins.length;
-      beam.angle = high ? 0.8 : 0.9;
-      beam.penumbra = 1;
-      beam.distance = high ? 200 : 140;
-      beam.position.copy(this.car.body.localToWorld(tmpV.set(lamp.x + 0.03, lamp.y, lamp.z)));
-      beam.target.position.copy(this.car.body.localToWorld(tmpV.set(lamp.x + (high ? 90 : 45), lamp.y - (high ? 1.1 : 1.6), lamp.z)));
-      beam.target.updateMatrixWorld();
-    }
+    const lamp = this.beamOrigin;
+    const projects = enabled && this.atmo.light.elevation <= 0 && lamp !== null;
+    this.setBeamActive(projects);
+    if (!projects) return;
+
+    const beam = this.beamLight;
+    const profile = BEAM_PROFILES[this.beam];
+    beam.intensity = Math.max(0.45, dim) * profile.intensity;
+    beam.distance = profile.reach;
+    beam.map = this.beamMaps[this.beam];
+    beam.position.copy(this.car.body.localToWorld(tmpV.set(lamp.x + 0.03, lamp.y, lamp.z)));
+    // Follow chassis heading and grade while keeping the cutoff level across the road.
+    const level = Math.cos(this.tiltP);
+    beam.target.position.copy(beam.position).add(tmpV.set(
+      Math.cos(this.yaw) * level, Math.sin(this.tiltP), Math.sin(this.yaw) * level,
+    ));
   }
 
   private applyLook(look: Look, force: boolean) {
@@ -1678,7 +1682,8 @@ export class CruiseScene {
     this.world.dispose();
     this.atmo.dispose();
     this.nightRoad.dispose();
-    this.beamGlow.dispose();
+    this.beamMaps.low.dispose();
+    this.beamMaps.high.dispose();
     this.rain.geometry.dispose();
     this.rain.material.dispose();
     this.snow.geometry.dispose();

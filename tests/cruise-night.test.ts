@@ -1,11 +1,13 @@
 import * as THREE from "three";
-import { describe, expect, it } from "vitest";
-import { headlightsOn, moonPhase, toggleHeadlights } from "../lib/cruise/headlights";
+import { describe, expect, it, vi } from "vitest";
+import { BEAM_ANGLE, BEAM_DECAY, BEAM_PENUMBRA, BEAM_PROFILES, beamTransmission, headlightsOn, moonPhase, toggleHeadlights, type Beam } from "../lib/cruise/headlights";
 import { DEFAULTS } from "../components/cruise/settings";
 import { FIXED_WEATHER, weatherAt } from "../lib/cruise/forecast";
-import { HeadlampRoadGlow } from "../components/cruise/carLighting";
+import { headlampProjection } from "../components/cruise/carLighting";
 import { NightRoad } from "../components/cruise/nightRoad";
+import { CruiseScene } from "../components/cruise/scene";
 import { Landscape } from "../lib/cruise/terrain";
+import { smoothstep } from "../lib/cruise/noise";
 
 describe("night driving", () => {
   it("defaults old settings to automatic low beams", () => {
@@ -44,20 +46,103 @@ describe("night driving", () => {
     expect(moonPhase(42)).toBeLessThan(Math.PI * 2);
   });
 
-  it("reuses the road glow buffer across grade, bank and beam changes", () => {
-    const land = new Landscape(42);
-    const glow = new HeadlampRoadGlow();
-    const buffer = glow.mesh.geometry.attributes.position;
-    glow.update(land.road, 1500, 0, 0, 0, true, false);
-    const p = land.road.at(1500);
-    expect(buffer.getY(32 * 6 + 2)).toBeCloseTo(p.y + (p.bank ?? 0) * (p.halfWidth ?? 4.2) + 0.035);
-    glow.update(land.road, 1550, 0, 0, Math.PI, true, true);
-    expect(glow.mesh.geometry.attributes.position).toBe(buffer);
-    expect(glow.material.uniforms.reach.value).toBe(90);
-    expect(glow.material.uniforms.direction.value.x).toBeCloseTo(-1);
-    glow.update(land.road, 1550, 0, 0, 0, false, false);
-    expect(glow.mesh.visible).toBe(false);
-    glow.dispose();
+  it("concentrates low beam at 10–35 m and fades smoothly through 70–80 m", () => {
+    // Flat road below a 68 cm lamp, with Three's spotlight attenuation and surface incidence.
+    const illumination = (beam: Beam, along: number, side = 0) => {
+      const height = 0.68;
+      const distance = Math.hypot(along, side, height);
+      const { reach, intensity } = BEAM_PROFILES[beam];
+      const cone = smoothstep(Math.cos(BEAM_ANGLE), Math.cos(BEAM_ANGLE * (1 - BEAM_PENUMBRA)), along / distance);
+      const range = Math.max(0, 1 - (distance / reach) ** 4) ** 2 / distance ** BEAM_DECAY;
+      return intensity * beamTransmission(beam, side / along, -height / along) * cone * range * height / distance;
+    };
+    const hot = illumination("low", 20);
+    expect(hot).toBeGreaterThan(5);
+    expect(illumination("low", 5)).toBeGreaterThan(hot * 0.15);
+    for (const metres of [10, 15, 25, 35]) {
+      expect(illumination("low", metres, -1.8)).toBeGreaterThan(hot * 0.45);
+      expect(illumination("low", metres, 1.8)).toBeGreaterThan(hot * 0.45);
+    }
+    const tail = [35, 50, 65, 70, 75, 80, 82].map((metres) => illumination("low", metres));
+    for (let i = 1; i < tail.length; i++) expect(tail[i]).toBeLessThan(tail[i - 1]);
+    expect(tail[3]).toBeGreaterThan(hot * 0.02);
+    expect(tail[5]).toBeLessThan(hot * 0.01);
+    expect(tail[6]).toBe(0);
+    expect(illumination("low", 25, 6)).toBeGreaterThan(hot * 0.35);
+    expect(illumination("high", 25)).toBeGreaterThan(illumination("low", 25) * 1.5);
+    expect(illumination("high", 25, 9)).toBeGreaterThan(illumination("low", 25, 9) * 3);
+    expect(illumination("high", 80)).toBeGreaterThan(hot * 0.15);
+    expect(illumination("high", 140)).toBeGreaterThan(illumination("high", 150));
+    expect(illumination("high", 150)).toBeGreaterThan(0.002);
+    expect(illumination("high", 156)).toBe(0);
+  });
+
+  it("skips beam updates and removes the spotlight and target in daylight or with lamps off", () => {
+    const scene = new THREE.Scene();
+    const beamLight = new THREE.SpotLight();
+    const beamMaps = { low: headlampProjection("low"), high: headlampProjection("high") };
+    const body = new THREE.Group();
+    const transform = vi.spyOn(body, "localToWorld");
+    const light = { elevation: -15, night: 1, wet: 0 };
+    const cruise = Object.assign(Object.create(CruiseScene.prototype), {
+      scene, beamLight, beamMaps, beamOrigin: new THREE.Vector3(1, 0.68, 0),
+      car: { body, head: { emissiveIntensity: 0 }, tail: { emissiveIntensity: 0 } },
+      atmo: { light }, nightRoad: { update() {} }, weather: FIXED_WEATHER.clear,
+      headlights: "on", beam: "low", yaw: 0, tiltP: 0,
+    });
+    const drive = { ignition: true, brake: 0 };
+
+    cruise.updateLights(drive);
+    expect(transform).toHaveBeenCalledTimes(1);
+    expect(scene.children).toEqual([beamLight, beamLight.target]);
+    expect(beamLight.castShadow).toBe(false);
+
+    Object.assign(light, { elevation: 40, night: 0 });
+    cruise.beam = "high";
+    cruise.updateLights(drive);
+    expect(transform).toHaveBeenCalledTimes(1);
+    expect(scene.children).toHaveLength(0);
+    expect(cruise.car.head.emissiveIntensity).toBeGreaterThan(0.05);
+    expect(beamLight.map).toBe(beamMaps.low);
+
+    Object.assign(light, { elevation: -15, night: 1 });
+    cruise.updateLights(drive);
+    expect(transform).toHaveBeenCalledTimes(2);
+    expect(beamLight.map).toBe(beamMaps.high);
+    cruise.headlights = "off";
+    cruise.updateLights(drive);
+    expect(transform).toHaveBeenCalledTimes(2);
+    expect(scene.children).toHaveLength(0);
+    beamMaps.low.dispose();
+    beamMaps.high.dispose();
+  });
+
+  it("projects a soft dipped cutoff with a kerb-side step and wider high beam", () => {
+    const below = beamTransmission("low", 0, -0.025);
+    const cutoff = beamTransmission("low", 0, 0);
+    expect(cutoff).toBeGreaterThan(0);
+    expect(cutoff).toBeLessThan(below * 0.2);
+    expect(beamTransmission("low", 0.13, 0)).toBeGreaterThan(beamTransmission("low", -0.13, 0) * 3);
+    expect(beamTransmission("low", 0.13, 0.02)).toBe(0);
+    expect(beamTransmission("high", 0.13, 0.02)).toBeGreaterThan(0.2);
+
+    for (const beam of ["low", "high"] as const) {
+      const texture = headlampProjection(beam);
+      const { data, width, height } = texture.image;
+      const extent = Math.tan(BEAM_ANGLE);
+      const sample = (right: number, up: number) => {
+        const x = Math.floor((right / extent + 1) * width / 2);
+        const y = Math.floor((up / extent + 1) * height / 2);
+        return THREE.DataUtils.fromHalfFloat(data[(y * width + x) * 4]);
+      };
+      expect(sample(0, -0.035)).toBeCloseTo(beamTransmission(beam, 0, -0.035), 1);
+      expect(sample(-0.7, -0.035)).toBe(0);
+      expect(sample(0.7, -0.035)).toBe(0);
+      expect(sample(0, -0.7)).toBe(0);
+      expect(sample(0, 0.7)).toBe(0);
+      expect(texture.magFilter).toBe(THREE.LinearFilter);
+      texture.dispose();
+    }
   });
 
   it("instances bounded street lamps with no per-pole lights and extinguishes pools by day", () => {
@@ -76,29 +161,22 @@ describe("night driving", () => {
     expect(lamps.group.children[3].visible).toBe(false);
     lamps.dispose();
   });
-  it("bounds every glow triangle and clips fragments near the eye in every direction", () => {
-    const land = new Landscape(7), glow = new HeadlampRoadGlow(), lamps = new NightRoad(land);
+  it("bounds streetlight pool triangles and clips fragments near the eye", () => {
+    const lamps = new NightRoad(new Landscape(7));
     const a = new THREE.Vector3(), b = new THREE.Vector3();
+    const mesh = lamps.group.children[3] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+    const geometry = mesh.geometry, position = geometry.attributes.position, index = geometry.index!;
     for (const s of [0, 1500, 4600, 7200, 10500, 12500]) {
-      const p = land.road.at(s);
-      for (const yaw of [p.heading, p.heading + Math.PI, p.heading + Math.PI / 2]) {
-        glow.update(land.road, s, p.x, p.z, yaw, true, true);
-        lamps.update(s, 1);
-        for (const mesh of [glow.mesh, lamps.group.children[3] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>]) {
-          const geometry = mesh.geometry, position = geometry.attributes.position, index = geometry.index!;
-          const count = Math.min(index.count, geometry.drawRange.count);
-          for (let i = 0; i < count; i += 3) for (let edge = 0; edge < 3; edge++) {
-            a.fromBufferAttribute(position, index.getX(i + edge));
-            b.fromBufferAttribute(position, index.getX(i + (edge + 1) % 3));
-            expect(a.distanceTo(b)).toBeLessThan(18);
-          }
-          expect(mesh.material.depthWrite).toBe(false);
-          expect(mesh.material.blending).toBe(THREE.AdditiveBlending);
-          expect(mesh.material.fragmentShader).toContain("if(vDepth<0.5) discard");
-        }
+      lamps.update(s, 1);
+      for (let i = 0; i < geometry.drawRange.count; i += 3) for (let edge = 0; edge < 3; edge++) {
+        a.fromBufferAttribute(position, index.getX(i + edge));
+        b.fromBufferAttribute(position, index.getX(i + (edge + 1) % 3));
+        expect(a.distanceTo(b)).toBeLessThan(18);
       }
     }
-    glow.dispose(); lamps.dispose();
+    expect(mesh.material.depthWrite).toBe(false);
+    expect(mesh.material.blending).toBe(THREE.AdditiveBlending);
+    expect(mesh.material.fragmentShader).toContain("if(vDepth<0.5) discard");
+    lamps.dispose();
   }, 60_000);
-
 });
