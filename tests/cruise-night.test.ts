@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { describe, expect, it, vi } from "vitest";
-import { BEAM_ANGLE, BEAM_DECAY, BEAM_PENUMBRA, BEAM_PROFILES, beamTransmission, headlightsOn, moonPhase, toggleHeadlights, type Beam } from "../lib/cruise/headlights";
+import { BEAM_ANGLE, BEAM_DECAY, BEAM_PENUMBRA, BEAM_PROFILES, REFLECTOR_RANGE, beamTransmission, headlightsOn, moonlightAmbient, moonPhase, toggleHeadlights, type Beam } from "../lib/cruise/headlights";
 import { DEFAULTS } from "../components/cruise/settings";
 import { FIXED_WEATHER, weatherAt } from "../lib/cruise/forecast";
 import { headlampProjection } from "../components/cruise/carLighting";
@@ -8,6 +8,8 @@ import { NightRoad } from "../components/cruise/nightRoad";
 import { CruiseScene } from "../components/cruise/scene";
 import { Landscape } from "../lib/cruise/terrain";
 import { smoothstep } from "../lib/cruise/noise";
+import { bridgeAt } from "../lib/cruise/verge";
+import { RoadReflection } from "../components/cruise/roadReflection";
 
 describe("night driving", () => {
   it("defaults old settings to automatic low beams", () => {
@@ -44,6 +46,44 @@ describe("night driving", () => {
     expect(moonPhase(42)).not.toBe(moonPhase(43));
     expect(moonPhase(42)).toBeGreaterThanOrEqual(0);
     expect(moonPhase(42)).toBeLessThan(Math.PI * 2);
+  });
+
+  it("scales the extra ambient light with phase, night and cloud", () => {
+    const full = moonlightAmbient(0, 1, 0);
+    expect(full).toBeLessThan(0.15);
+    expect(moonlightAmbient(Math.PI, 1, 0)).toBeLessThan(full / 4);
+    expect(moonlightAmbient(Math.PI / 2, 1, 0)).toBeCloseTo((full + moonlightAmbient(Math.PI, 1, 0)) / 2);
+    expect(moonlightAmbient(0, 0, 0)).toBe(0);
+    expect(moonlightAmbient(0, 1, 1)).toBeCloseTo(full * 0.2);
+  });
+
+  it("projects the dipped beam onto reflectors beyond the diffuse beam range", () => {
+    const reflection = new RoadReflection();
+    const material = new THREE.MeshStandardMaterial();
+    const mask = new THREE.Texture();
+    const map = headlampProjection("low");
+    reflection.apply(material, 3, mask);
+    const shader = {
+      uniforms: {},
+      vertexShader: "#include <common>\n#include <project_vertex>",
+      fragmentShader: "#include <common>\n#include <emissivemap_fragment>",
+    } as Parameters<typeof material.onBeforeCompile>[0];
+    material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+    const origin = new THREE.Vector3(10, 0.68, 0);
+    reflection.update(map, "low", origin, new THREE.Vector3(11, 0.68, 0), 1);
+    expect(shader.uniforms.uRetroProjection.value).toBe(map);
+    expect(shader.uniforms.uRoadMarkings.value).toBe(mask);
+    expect(shader.uniforms.uRetroUp.value.distanceTo(new THREE.Vector3(0, 1, 0))).toBeCloseTo(0);
+    const { fade, reach } = REFLECTOR_RANGE.low;
+    expect(shader.uniforms.uRetroRange.value.y).toBe(reach);
+    const paintReturn = (1 - smoothstep(fade, reach, 110)) * beamTransmission("low", 2.2 / 110, -0.68 / 110);
+    expect(paintReturn).toBeGreaterThan(0.1);
+    expect(shader.fragmentShader).toContain("smoothstep(0.94, 0.997, alignment)");
+    reflection.turnOff();
+    expect(shader.uniforms.uRetroPower.value).toBe(0);
+    map.dispose();
+    mask.dispose();
+    material.dispose();
   });
 
   it("concentrates low beam at 10–35 m and fades smoothly through 70–80 m", () => {
@@ -88,6 +128,7 @@ describe("night driving", () => {
       scene, beamLight, beamMaps, beamOrigin: new THREE.Vector3(1, 0.68, 0),
       car: { body, head: { emissiveIntensity: 0 }, tail: { emissiveIntensity: 0 } },
       atmo: { light }, nightRoad: { update() {} }, weather: FIXED_WEATHER.clear,
+      world: { roadReflection: new RoadReflection() },
       headlights: "on", beam: "low", yaw: 0, tiltP: 0,
     });
     const drive = { ignition: true, brake: 0 };
@@ -148,7 +189,7 @@ describe("night driving", () => {
   it("instances bounded street lamps with no per-pole lights and extinguishes pools by day", () => {
     const lamps = new NightRoad(new Landscape(42));
     lamps.update(1500, 1);
-    expect(lamps.group.children).toHaveLength(4);
+    expect(lamps.group.children).toHaveLength(5);
     for (const child of lamps.group.children.slice(0, 3)) {
       expect(child).toBeInstanceOf(THREE.InstancedMesh);
       expect((child as THREE.InstancedMesh).count).toBeGreaterThan(0);
@@ -161,6 +202,47 @@ describe("night driving", () => {
     expect(lamps.group.children[3].visible).toBe(false);
     lamps.dispose();
   });
+
+  it("buffers studs in one instanced mesh on bends and bridges and reuses it within the cell", () => {
+    const land = new Landscape(42);
+    const lamps = new NightRoad(land);
+    const studs = lamps.group.getObjectByName("centre line studs") as THREE.InstancedMesh;
+    const hills = land.hills.bind(land);
+    const support = land.supportHeight.bind(land);
+    const position = new THREE.Vector3();
+    const matrix = new THREE.Matrix4();
+    let onBend = false;
+    let onBridge = false;
+    for (const s of [1500, 4600, 7200, 10500, 12500]) {
+      lamps.update(s, 1, true);
+      const expected = [];
+      const base = Math.floor(s / 32) * 32;
+      for (let distance = base - 32; distance < base + 256; distance += 8) {
+        const p = land.road.at(distance);
+        const bend = Math.abs(p.curvature) > 1 / 350;
+        const bridge = bridgeAt(p, hills, support);
+        if (bend || bridge) expected.push(p);
+        onBend ||= bend && !bridge;
+        onBridge ||= bridge && !bend;
+      }
+      expect(studs.count).toBe(expected.length);
+      expect(studs.visible).toBe(expected.length > 0);
+      for (let i = 0; i < studs.count; i++) {
+        studs.getMatrixAt(i, matrix);
+        position.setFromMatrixPosition(matrix).add(studs.position);
+        expect(position.x).toBeCloseTo(expected[i].x);
+        expect(position.y).toBeCloseTo(expected[i].y + 0.014);
+        expect(position.z).toBeCloseTo(expected[i].z);
+      }
+      const version = studs.instanceMatrix.version;
+      lamps.update(s + 1, 1, true);
+      expect(studs.instanceMatrix.version).toBe(version);
+      lamps.update(s + 1, 1);
+      expect(studs.visible).toBe(false);
+    }
+    expect(onBend && onBridge).toBe(true);
+    lamps.dispose();
+  }, 60_000);
   it("bounds streetlight pool triangles and clips fragments near the eye", () => {
     const lamps = new NightRoad(new Landscape(7));
     const a = new THREE.Vector3(), b = new THREE.Vector3();

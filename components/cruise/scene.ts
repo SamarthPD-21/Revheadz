@@ -290,7 +290,7 @@ export class CruiseScene {
     this.probe = new GroundProbe(this.land);
     this.world.onRoadGrew = () => this.probe.reset();
     this.atmo = new Atmosphere(this.renderer, seed);
-    this.nightRoad = new NightRoad(this.land, this.world.cameraFade);
+    this.nightRoad = new NightRoad(this.land, this.world.cameraFade, this.world.roadReflection);
     this.scene.add(this.nightRoad.group);
     this.scene.add(this.world.group, this.atmo.group, this.atmo.sun, this.atmo.sun.target, this.atmo.moon, this.atmo.moon.target, this.atmo.hemi);
 
@@ -1280,11 +1280,14 @@ export class CruiseScene {
       : (drive.ignition ? 0.35 + dim * 1.4 : 0.05) + drive.brake * 3.2;
     const enabled = headlightsOn(this.headlights, this.atmo.light.elevation, this.weather, drive.ignition);
     this.car.head.emissiveIntensity = enabled ? 0.6 + Math.max(0.4, dim) * 4 : 0.05;
-    this.nightRoad.update(this.s, night);
     const lamp = this.beamOrigin;
     const projects = enabled && this.atmo.light.elevation <= 0 && lamp !== null;
+    this.nightRoad.update(this.s, night, projects);
     this.setBeamActive(projects);
-    if (!projects) return;
+    if (!projects) {
+      this.world.roadReflection.turnOff();
+      return;
+    }
 
     const beam = this.beamLight;
     const profile = BEAM_PROFILES[this.beam];
@@ -1297,6 +1300,7 @@ export class CruiseScene {
     beam.target.position.copy(beam.position).add(tmpV.set(
       Math.cos(this.yaw) * level, Math.sin(this.tiltP), Math.sin(this.yaw) * level,
     ));
+    this.world.roadReflection.update(this.beamMaps[this.beam], this.beam, beam.position, beam.target.position, Math.max(0.45, dim));
   }
 
   private applyLook(look: Look, force: boolean) {
@@ -1337,7 +1341,7 @@ export class CruiseScene {
     this.atmo.set(this.shownHour, look.weather, this.scene, season, this.weather);
     const L = this.atmo.light;
     this.reflections.setLight(L.elevation, this.atmo.hemi.color);
-    this.world.setLight(L.wet, L.night);
+    this.world.setLight(L.wet);
     const glow = THREE.MathUtils.smoothstep(L.night, 0, 0.3);
     this.bloom.strength = (0.2 + L.night * 0.22) * Math.max(glow, L.wet);
     this.bloomOn = this.bloomAllowed && this.bloom.strength > 0.02;

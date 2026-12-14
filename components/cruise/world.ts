@@ -1,5 +1,6 @@
 import { CameraFade } from "./cameraFade";
 import { RoadDetails } from "./roadDetails";
+import { RoadReflection } from "./roadReflection";
 import { roadSurfaceAt } from "../../lib/cruise/roadFeel";
 import { AcousticChunk, type AcousticSample } from "../../lib/cruise/acoustics";
 import * as THREE from "three";
@@ -52,6 +53,30 @@ export const RANGES = {
 const CHUNK = 50;
 /** One dash and gap of the centre line, m (the road texture's length). */
 const DASH_PERIOD = 12;
+
+function paintRoadMarkings(ctx: CanvasRenderingContext2D, width: number, height: number, solid: boolean, highway: boolean): void {
+  const edge = 0.1 + 0.8 * (0.42 / (2 * ROAD_HALF));
+  const dash = height * (4.5 / DASH_PERIOD);
+  ctx.fillRect(width * edge - 5, 0, 10, height);
+  ctx.fillRect(width * (1 - edge) - 5, 0, 10, height);
+  ctx.fillRect(width * 0.5 - 5, 0, 10, solid || highway ? height : dash);
+  if (highway) {
+    for (const lane of [0.3, 0.7]) ctx.fillRect(width * lane - 2.5, 0, 5, dash);
+  }
+}
+
+function roadMarkingMask(anisotropy: number, solid: boolean, highway: boolean): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 128;
+  const ctx = canvas.getContext("2d", { alpha: false })!;
+  ctx.fillStyle = "#fff";
+  paintRoadMarkings(ctx, canvas.width, canvas.height, solid, highway);
+  const mask = new THREE.CanvasTexture(canvas);
+  mask.anisotropy = Math.min(4, anisotropy);
+  mask.wrapT = THREE.RepeatWrapping;
+  return mask;
+}
 
 const SECTION = ROAD_SECTION;
 
@@ -168,15 +193,7 @@ function roadTexture(solid = false, highway = false): THREE.CanvasTexture {
   }
   // white edge lines, a dashed white centre line (4.5 m of each 12 m)
   x.fillStyle = "rgba(235,235,228,0.92)";
-  const edge = 0.1 + 0.8 * (0.42 / (2 * ROAD_HALF));
-  x.fillRect(W * edge - 5, 0, 10, H);
-  x.fillRect(W * (1 - edge) - 5, 0, 10, H);
-  if (solid) x.fillRect(W * 0.5 - 5, 0, 10, H);
-  else x.fillRect(W * 0.5 - 5, 0, 10, H * (4.5 / DASH_PERIOD));
-  if (highway) {
-    x.fillRect(W * 0.5 - 5, 0, 10, H);
-    for (const lane of [0.3, 0.7]) x.fillRect(W * lane - 2.5, 0, 5, H * (4.5 / DASH_PERIOD));
-  }
+  paintRoadMarkings(x, W, H, solid, highway);
   // wear: a few cracks and tar patches
   x.strokeStyle = "rgba(8,8,10,0.32)";
   x.lineWidth = 1.5;
@@ -397,6 +414,7 @@ export class World {
   private readonly snowCover = { value: 0 };
   private readonly terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0, envMapIntensity: 0.35 });
   readonly cameraFade = new CameraFade();
+  readonly roadReflection = new RoadReflection();
   private readonly roadDetails: RoadDetails;
   private readonly highwayMat: THREE.MeshStandardMaterial;
   private readonly roadMat: THREE.MeshStandardMaterial;
@@ -412,7 +430,7 @@ export class World {
   private readonly poleMat = new THREE.MeshStandardMaterial({ color: 0x5b4632, roughness: 0.95 });
   private readonly wireMat = new THREE.LineBasicMaterial({ color: 0x1b1b1f, transparent: true, opacity: 0.8 });
   private readonly postMat = new THREE.MeshStandardMaterial({ color: 0xe8e8e2, roughness: 0.6 });
-  private readonly reflectorMat = new THREE.MeshStandardMaterial({ color: 0x6a3a08, emissive: 0xff8a1a, emissiveIntensity: 0.2, roughness: 0.3 });
+  private readonly reflectorMat = new THREE.MeshStandardMaterial({ color: 0xe58c37, roughness: 0.3 });
   private readonly postGeo = new THREE.BoxGeometry(0.1, 1.05, 0.1).translate(0, 0.52, 0);
   /** Galvanised steel for the guardrails. */
   private readonly railMat = new THREE.MeshStandardMaterial({ color: 0xb8bdc4, metalness: 0.7, roughness: 0.42, envMapIntensity: 0.8, side: THREE.DoubleSide });
@@ -464,6 +482,7 @@ export class World {
   private readonly farSlot = new Map<number, number>();
   private readonly farData = new Float32Array(FAR_SLOTS * 4);
   private readonly roadWet = { value: 0 };
+  private readonly roadMarkings: THREE.CanvasTexture[];
   private farNext = 0;
   private farCentre = "";
   private readonly water: THREE.Mesh;
@@ -487,26 +506,27 @@ export class World {
     for (const material of [this.poleMat, this.signPostMat, this.postMat, this.reflectorMat, ...this.chevronMats]) this.cameraFade.apply(material);
     tex.anisotropy = maxAnisotropy;
     this.roadMat = new THREE.MeshStandardMaterial({ map: tex, vertexColors: true, roughness: 0.88, metalness: 0, envMapIntensity: 0.25 });
+    this.roadMarkings = [
+      roadMarkingMask(maxAnisotropy, false, false),
+      roadMarkingMask(maxAnisotropy, true, false),
+      roadMarkingMask(maxAnisotropy, false, true),
+    ];
+    this.roadReflection.apply(this.reflectorMat, 6);
     for (const mat of [this.roadMat, this.roadMatSolid, this.highwayMat]) {
       mat.onBeforeCompile = (shader) => {
         shader.uniforms.uSeason = this.season;
         shader.uniforms.uFreshSnow = this.snowCover;
-        shader.vertexShader = shader.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vRoad;")
-          .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvRoad = (modelMatrix * vec4(transformed, 1.0)).xyz;");
-        shader.fragmentShader = shader.fragmentShader.replace("#include <common>", "#include <common>\nuniform float uSeason; uniform float uFreshSnow; varying vec3 vRoad;")
+        shader.fragmentShader = shader.fragmentShader.replace("#include <common>", "#include <common>\nuniform float uSeason; uniform float uFreshSnow;")
           .replace("#include <color_fragment>", `#include <color_fragment>
             if (uSeason > 2.5) {
-              float snowPatch = smoothstep(-0.4, 0.8, sin(vRoad.x * 0.11) * sin(vRoad.z * 0.037));
+              float snowPatch = smoothstep(-0.4, 0.8, sin(vRetroWorld.x * 0.11) * sin(vRetroWorld.z * 0.037));
               diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.70, 0.76), 0.28 + 0.48 * snowPatch + uFreshSnow);
             }`);
         shader.uniforms.uRoadWet = this.roadWet;
-        shader.vertexShader = shader.vertexShader
-          .replace("#include <common>", "#include <common>\nvarying vec3 vRoadWorld;")
-          .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvRoadWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;");
         shader.fragmentShader = shader.fragmentShader
-          .replace("#include <common>", "#include <common>\nuniform float uRoadWet; varying vec3 vRoadWorld;")
+          .replace("#include <common>", "#include <common>\nuniform float uRoadWet;")
           .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-            float pool = sin(vRoadWorld.x * 0.21 + sin(vRoadWorld.z * 0.17)) * sin(vRoadWorld.z * 0.31);
+            float pool = sin(vRetroWorld.x * 0.21 + sin(vRetroWorld.z * 0.17)) * sin(vRetroWorld.z * 0.31);
             float puddle = smoothstep(0.35, 0.8, pool) * smoothstep(0.35, 1.0, uRoadWet);
             roughnessFactor = mix(roughnessFactor, 0.09, puddle);
           `);
@@ -515,6 +535,9 @@ export class World {
       mat.polygonOffsetFactor = -1;
       mat.polygonOffsetUnits = -1;
     }
+    this.roadReflection.apply(this.roadMat, 3, this.roadMarkings[0]);
+    this.roadReflection.apply(this.roadMatSolid, 3, this.roadMarkings[1]);
+    this.roadReflection.apply(this.highwayMat, 3, this.roadMarkings[2]);
 
     const idx: number[] = [];
     const N = RES + 1;
@@ -813,7 +836,6 @@ export class World {
     this.waterTime.value = time;
   }
 
-  /** A wet road shines; dry asphalt doesn't. The reflectors light up after dark. */
   setSeason(season: Season): void {
     this.season.value = SEASONS.indexOf(season);
     const water = this.water.material as THREE.MeshStandardMaterial;
@@ -827,13 +849,12 @@ export class World {
     this.snowCover.value = cover;
   }
 
-  setLight(wet: number, night: number): void {
+  setLight(wet: number): void {
     this.roadWet.value = wet;
     for (const m of [this.roadMat, this.roadMatSolid, this.highwayMat]) {
       m.roughness = 0.88 - 0.55 * wet;
       m.color.setScalar(1 - 0.35 * wet);
     }
-    this.reflectorMat.emissiveIntensity = 0.15 + 2.2 * night;
   }
 
   /** Builds everything around the camera at once (behind a loading screen). */
@@ -1770,7 +1791,8 @@ export class World {
           if (kind === "timber") timberPosts.setMatrixAt(nt++, m4r);
           else railPosts.setMatrixAt(np++, m4r);
           if ((i0 + i) % 10 === 0 && nr < railRefl.instanceMatrix.count) {
-            m4r.setPosition(p.x + rx * (d - side * 0.02) - ox, base - 0.22, p.z + rz * (d - side * 0.02) - oz);
+            const lens = d - side * (kind === "timber" ? 0.1 : 0.025);
+            m4r.setPosition(p.x + rx * lens - ox, base - 0.22, p.z + rz * lens - oz);
             railRefl.setMatrixAt(nr++, m4r);
           }
         }
@@ -1888,6 +1910,7 @@ export class World {
         m4.makeRotationY(-p.heading);
         m4.setPosition(p.x + rx * d - ox, groundAt(p, d) - oy, p.z + rz * d - oz);
         posts.setMatrixAt(n, m4);
+        m4.elements[13] -= 0.17;
         refl.setMatrixAt(n, m4);
         n++;
       }
@@ -1920,6 +1943,7 @@ export class World {
       if (o instanceof THREE.Mesh) o.geometry.dispose();
     });
     this.roadDetails.dispose();
+    this.roadMarkings.forEach((mask) => mask.dispose());
     this.postGeo.dispose();
     this.reflectorGeo.dispose();
     this.railPostGeo.dispose();

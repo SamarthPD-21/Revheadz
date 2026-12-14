@@ -12,6 +12,16 @@ export const BEAM_PROFILES = {
   high: { reach: 156, intensity: 610, core: 0.27, spread: 0.62 },
 } as const;
 
+export const REFLECTOR_RANGE = {
+  low: { fade: 64, reach: 138 },
+  high: { fade: 115, reach: 200 },
+} as const;
+
+export function moonlightAmbient(phase: number, night: number, cloud: number): number {
+  const illuminated = 0.5 + 0.5 * Math.cos(phase);
+  return (0.015 + 0.13 * illuminated) * night * (1 - cloud * 0.8);
+}
+
 /** Beam projection in tangent space, with positive right pointing toward the kerb. */
 export function beamTransmission(beam: Beam, right: number, up: number): number {
   const { core, spread } = BEAM_PROFILES[beam];

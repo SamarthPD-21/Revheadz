@@ -3,6 +3,8 @@ import * as THREE from "three";
 import type { Landscape } from "../../lib/cruise/terrain";
 import { roadHalfAt, surfaceY, type RoadPoint } from "../../lib/cruise/road";
 import { bridgeAt } from "../../lib/cruise/verge";
+import { REFLECTOR_RANGE } from "../../lib/cruise/headlights";
+import { RoadReflection } from "./roadReflection";
 
 export function roadGlow(color: THREE.ColorRepresentation): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
@@ -24,6 +26,10 @@ export function roadGlow(color: THREE.ColorRepresentation): THREE.ShaderMaterial
 }
 
 const CAPACITY = 28;
+const STUD_CELL = 32;
+const STUD_SPACING = 8;
+const STUDS_AHEAD = Math.ceil(REFLECTOR_RANGE.high.reach / STUD_CELL) + 1;
+const STUD_CAPACITY = (STUDS_AHEAD + 1) * STUD_CELL / STUD_SPACING;
 
 export class NightRoad {
   readonly group = new THREE.Group();
@@ -35,13 +41,16 @@ export class NightRoad {
   private readonly heads = new THREE.InstancedMesh(new THREE.BoxGeometry(0.8, 0.12, 0.4), this.headMaterial, CAPACITY);
   private readonly poolPositions = new Float32Array(CAPACITY * 13 * 2 * 3);
   private readonly pools = new THREE.Mesh(new THREE.BufferGeometry(), this.poolMaterial);
+  private readonly studMaterial = new THREE.MeshStandardMaterial({ color: 0xe5e5d8, roughness: 0.55 });
+  private readonly studs = new THREE.InstancedMesh(new THREE.BoxGeometry(0.22, 0.035, 0.14), this.studMaterial, STUD_CAPACITY);
   private readonly transform = new THREE.Object3D();
   private readonly point: RoadPoint = { x: 0, y: 0, z: 0, heading: 0, grade: 0, curvature: 0 };
   private cell = NaN;
+  private studCell = NaN;
   private readonly support = (x: number, z: number) => this.land.supportHeight(x, z);
   private readonly hills = (x: number, z: number) => this.land.hills(x, z);
 
-  constructor(private readonly land: Landscape, fade?: CameraFade) {
+  constructor(private readonly land: Landscape, fade?: CameraFade, reflection = new RoadReflection()) {
     fade?.apply(this.poleMaterial);
     fade?.apply(this.headMaterial);
     const uv = new Float32Array(CAPACITY * 13 * 2 * 2);
@@ -56,11 +65,18 @@ export class NightRoad {
     this.pools.geometry.setIndex(indices);
     this.pools.frustumCulled = false;
     this.poolMaterial.side = THREE.DoubleSide;
+    reflection.apply(this.studMaterial, 5);
+    this.studs.name = "centre line studs";
+    this.studs.count = 0;
+    this.studs.visible = false;
+    this.studs.frustumCulled = false;
+    this.studs.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.group.name = "road lamps";
-    this.group.add(this.poles, this.arms, this.heads, this.pools);
+    this.group.add(this.poles, this.arms, this.heads, this.pools, this.studs);
   }
 
-  update(s: number, night: number): void {
+  update(s: number, night: number, projects = false): void {
+    this.updateStuds(s, projects);
     this.headMaterial.emissiveIntensity = night * 3;
     this.poolMaterial.uniforms.power.value = night * 0.38;
     this.pools.visible = night > 0.01;
@@ -103,11 +119,37 @@ export class NightRoad {
     }
     this.pools.geometry.setDrawRange(0, count * 12 * 6);
     this.pools.geometry.attributes.position.needsUpdate = true;
-    for (const instances of [this.poles, this.arms, this.heads]) {
-      instances.count = count;
-      instances.instanceMatrix.needsUpdate = true;
-      instances.computeBoundingSphere();
+    this.poles.count = this.arms.count = this.heads.count = count;
+    this.poles.instanceMatrix.needsUpdate = this.arms.instanceMatrix.needsUpdate = this.heads.instanceMatrix.needsUpdate = true;
+    this.poles.computeBoundingSphere();
+    this.arms.computeBoundingSphere();
+    this.heads.computeBoundingSphere();
+  }
+
+  private updateStuds(s: number, projects: boolean): void {
+    this.studs.visible = projects;
+    if (!projects) return;
+    const cell = Math.floor(s / STUD_CELL);
+    if (cell !== this.studCell) {
+      this.studCell = cell;
+      const first = Math.max(0, (cell - 1) * STUD_CELL);
+      const end = (cell + STUDS_AHEAD) * STUD_CELL;
+      const origin = this.land.road.at(first, this.point);
+      this.studs.position.set(origin.x, origin.y, origin.z);
+      const t = this.transform;
+      let count = 0;
+      for (let distance = first; distance < end; distance += STUD_SPACING) {
+        const p = this.land.road.at(distance, this.point);
+        if (Math.abs(p.curvature) <= 1 / 350 && !bridgeAt(p, this.hills, this.support)) continue;
+        t.position.set(p.x, surfaceY(p, 0) + 0.014, p.z).sub(this.studs.position);
+        t.rotation.set(0, -p.heading, Math.atan(p.grade), "YXZ");
+        t.updateMatrix();
+        this.studs.setMatrixAt(count++, t.matrix);
+      }
+      this.studs.count = count;
+      this.studs.instanceMatrix.needsUpdate = true;
     }
+    this.studs.visible = this.studs.count > 0;
   }
 
   dispose(): void {
@@ -116,6 +158,6 @@ export class NightRoad {
       instances.geometry.dispose();
       if (instances instanceof THREE.InstancedMesh) instances.dispose();
     }
-    this.poleMaterial.dispose(); this.headMaterial.dispose(); this.poolMaterial.dispose();
+    this.poleMaterial.dispose(); this.headMaterial.dispose(); this.poolMaterial.dispose(); this.studMaterial.dispose();
   }
 }

@@ -1,4 +1,4 @@
-import { moonPhase } from "../../lib/cruise/headlights";
+import { moonlightAmbient, moonPhase } from "../../lib/cruise/headlights";
 import * as THREE from "three";
 import { SEASONS, type Season } from "../../lib/cruise/seasons";
 import { Lensflare, LensflareElement } from "three/examples/jsm/objects/Lensflare.js";
@@ -24,6 +24,7 @@ const GREY = srgb(0.52, 0.55, 0.6);
 
 const SKY_DAY = srgb(0.62, 0.76, 1);
 const SKY_NIGHT = srgb(0.13, 0.18, 0.36);
+const SKY_MOONLIT = srgb(0.25, 0.34, 0.53);
 const SKY_GOLD = srgb(1, 0.7, 0.5);
 const CLOUD_NIGHT = srgb(0.05, 0.06, 0.1);
 const HORIZON = new THREE.Color(0.05, 0.07, 0.14);
@@ -333,6 +334,9 @@ export class Atmosphere {
     // the sky stays bright a while after sunset (and before sunrise) and lights the land from above
     const twilight = smoothstep(-7, 0, elevation) * (1 - smoothstep(0, 8, elevation));
     this.hemi.intensity = (0.22 + 0.5 * day + golden * 0.6 + twilight * 0.5) * (1 + cloudy * 0.6);
+    const lunarAmbient = moonlightAmbient(this.moonDisc.material.uniforms.phase.value, night, cloudy);
+    this.hemi.intensity += lunarAmbient;
+    this.hemi.color.lerp(SKY_MOONLIT, lunarAmbient * 3);
 
     // fog follows the horizon: blue by day, amber at sunset, near black at night, grey in bad weather
     const fog = this.light.fog.copy(DUSK_FOG).lerp(DAY_FOG, smoothstep(2, 22, elevation));
