@@ -1,4 +1,5 @@
 import { CameraFade } from "./cameraFade";
+import { uploadUsed } from "../../lib/cruise/uploadRange";
 import { RoadDetails } from "./roadDetails";
 import { RoadReflection } from "./roadReflection";
 import { roadSurfaceAt } from "../../lib/cruise/roadFeel";
@@ -1382,13 +1383,9 @@ export class World {
         mesh.boundingSphere ??= new THREE.Sphere();
         mesh.boundingSphere.center.set(this.plantCentre.x, 100, this.plantCentre.y);
         mesh.boundingSphere.radius = distant ? (this.range.ring + 2) * TILE + 300 : 400;
-        mesh.instanceMatrix.clearUpdateRanges();
-        if (n) mesh.instanceMatrix.addUpdateRange(0, n * 16);
-        mesh.instanceMatrix.needsUpdate = n > 0;
-        if (distant) mesh.geometry.getAttribute("sceneryRank").needsUpdate = n > 0;
-        mesh.instanceColor!.clearUpdateRanges();
-        if (n) mesh.instanceColor!.addUpdateRange(0, n * 3);
-        mesh.instanceColor!.needsUpdate = n > 0;
+        uploadUsed(mesh.instanceMatrix, n);
+        if (distant) uploadUsed(mesh.geometry.getAttribute("sceneryRank") as THREE.BufferAttribute, n);
+        uploadUsed(mesh.instanceColor!, n);
       }
     }
   }
