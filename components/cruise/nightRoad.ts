@@ -21,7 +21,7 @@ export function roadGlow(color: THREE.ColorRepresentation): THREE.ShaderMaterial
       #include <colorspace_fragment>
       }`,
     transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
-    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+    forceSinglePass: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   });
 }
 
@@ -38,7 +38,7 @@ export function lampHaze(color: THREE.ColorRepresentation): THREE.ShaderMaterial
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
       }`,
-    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
   });
 }
 

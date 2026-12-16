@@ -5,7 +5,7 @@ import { DEFAULTS } from "../components/cruise/settings";
 import { FIXED_WEATHER, weatherAt } from "../lib/cruise/forecast";
 import { headlampProjection } from "../components/cruise/carLighting";
 import { DistantLights } from "../components/cruise/distantLights";
-import { NightRoad } from "../components/cruise/nightRoad";
+import { NightRoad, lampHaze, roadGlow } from "../components/cruise/nightRoad";
 import { CruiseScene } from "../components/cruise/scene";
 import { Landscape } from "../lib/cruise/terrain";
 import { smoothstep } from "../lib/cruise/noise";
@@ -380,5 +380,18 @@ describe("night driving", () => {
     expect(count).toBeGreaterThan(1);
     expect(count).toBeLessThanOrEqual(64);
     lights.dispose();
+  });
+});
+
+describe("transparent pass count", () => {
+  it("draws additive glow and the cloud layer in a single pass", () => {
+    const lamps = new NightRoad(new Landscape(42));
+    const meshes: THREE.Mesh[] = [];
+    lamps.group.traverse((o) => { if ((o as THREE.Mesh).isMesh) meshes.push(o as THREE.Mesh); });
+    const glow = meshes.filter((m) => (m.material as THREE.Material).transparent);
+    expect(glow.length).toBe(2);
+    for (const m of glow) expect((m.material as THREE.Material).forceSinglePass).toBe(true);
+    expect(roadGlow(0xffffff).forceSinglePass).toBe(true);
+    expect(lampHaze(0xffffff).forceSinglePass).toBe(true);
   });
 });

@@ -202,6 +202,7 @@ export class Atmosphere {
         transparent: true,
         depthWrite: false,
         side: THREE.DoubleSide,
+        forceSinglePass: true,
         fog: false,
         uniforms: {
           uTime: { value: 0 },
