@@ -1,5 +1,4 @@
 import { CameraFade } from "./cameraFade";
-import { uploadUsed } from "../../lib/cruise/uploadRange";
 import { RoadDetails } from "./roadDetails";
 import { RoadReflection } from "./roadReflection";
 import { roadSurfaceAt } from "../../lib/cruise/roadFeel";
@@ -9,6 +8,7 @@ import { SEASONS, type Season } from "../../lib/cruise/seasons";
 import { treeGeometry, treeMaterial, treeShape, type Tree } from "./trees";
 import { barrierMaterial } from "./barrierMaterials";
 import { IMPOSTOR_SIZE, impostorMaterial, sceneryLod, sceneryTexture, sceneryTransition } from "./impostors";
+import { PlantSlab } from "../../lib/cruise/plantSlab";
 import { selectPlantBatches, packPlantBatches } from "../../lib/cruise/plantBatches";
 import { runSlice, SCENERY_CELL, SCENERY_LOOKAHEAD } from "../../lib/cruise/streaming";
 import { mergeVertices, mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
@@ -454,6 +454,7 @@ export class World {
   private readonly reflectorGeo = new THREE.BoxGeometry(0.11, 0.16, 0.06).translate(0, 0.86, 0);
   /** Every tile's triangles index the same way (each gets its own copy: buffers are freed per tile). */
   private readonly tileIndex: Uint16Array;
+  private readonly slabs = new Map<THREE.InstancedMesh, PlantSlab>();
   private readonly plants = {} as Record<TreeKind, THREE.InstancedMesh>;
   private readonly distantPlants: Partial<Record<TreeKind, THREE.InstancedMesh>> = {};
   private plantsDirty = false;
@@ -570,9 +571,10 @@ export class World {
       }
       if (tree) this.cameraFade.apply(mat, true);
       if (kind in IMPOSTOR_SIZE) sceneryTransition(mat, this.groundQuality, false);
-      const m = new THREE.InstancedMesh(plantGeometry(kind), mat, CAP[kind]);
+      const slab = new PlantSlab(plantGeometry(kind), mat, CAP[kind], false);
+      const m = slab.mesh;
+      this.slabs.set(m, slab);
       m.name = kind;
-      m.count = 0;
       m.castShadow = kind === "pine" || kind === "broad";
       if (m.castShadow) {
         const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: mat.map, alphaTest: 0.4, side: THREE.DoubleSide });
@@ -603,7 +605,6 @@ export class World {
         m.onAfterShadow = () => { m.count = count; };
       }
       m.frustumCulled = true;
-      m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(CAP[kind] * 3), 3);
       this.plants[kind] = m;
       this.group.add(m);
       if (kind in IMPOSTOR_SIZE) {
@@ -613,12 +614,11 @@ export class World {
         sceneryTransition(cardMat, this.groundQuality, true, this.sceneryReach, this.sceneryShare);
         const [width, height, bottom] = IMPOSTOR_SIZE[cardKind];
         const card = new THREE.PlaneGeometry(width, height).translate(0, bottom + height / 2, 0);
-        card.setAttribute("sceneryRank", new THREE.InstancedBufferAttribute(new Float32Array(CAP[kind]), 1));
-        const far = new THREE.InstancedMesh(card, cardMat, CAP[kind]);
+        const farSlab = new PlantSlab(card, cardMat, CAP[kind], true);
+        const far = farSlab.mesh;
+        this.slabs.set(far, farSlab);
         far.name = `${kind} distant`;
-        far.count = 0;
         far.frustumCulled = true;
-        far.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(CAP[kind] * 3), 3);
         this.distantPlants[kind] = far;
         this.group.add(far);
       }
@@ -1360,8 +1360,6 @@ export class World {
         const distant = mesh === this.distantPlants[kind];
         if (distant && !refreshDistant) continue;
         const meadow = kind === "grass" || kind === "flower";
-        const mats = mesh.instanceMatrix.array as Float32Array;
-        const cols = mesh.instanceColor!.array as Float32Array;
         const bands = selectPlantBatches({
           tiles: this.tilePlants(kind),
           camTile: this.camTile,
@@ -1377,27 +1375,12 @@ export class World {
           grassReach: 60,
         });
         const { takes, shadowCount } = packPlantBatches(bands, mesh.instanceMatrix.count, mesh.castShadow);
-        let n = 0;
-        for (let b = 0; b < takes.length; b++) {
-          const src = bands[b].src;
-          const take = takes[b];
-          mats.set(src.mats.subarray(0, take * 16), n * 16);
-          cols.set(src.cols.subarray(0, take * 3), n * 3);
-          if (distant) {
-            const ranks = mesh.geometry.getAttribute("sceneryRank") as THREE.InstancedBufferAttribute;
-            for (let i = 0; i < take; i++) ranks.setX(n + i, (i + src.fraction) / (src.cols.length / 3));
-          }
-          n += take;
-        }
+        this.slabs.get(mesh)!.write(bands, takes);
         mesh.userData.shadowCount = shadowCount;
-        mesh.count = n;
         // Conservative bounds avoid walking every instance after a refill.
         mesh.boundingSphere ??= new THREE.Sphere();
         mesh.boundingSphere.center.set(this.plantCentre.x, 100, this.plantCentre.y);
         mesh.boundingSphere.radius = distant ? (this.range.ring + 2) * TILE + 300 : 400;
-        uploadUsed(mesh.instanceMatrix, n);
-        if (distant) uploadUsed(mesh.geometry.getAttribute("sceneryRank") as THREE.BufferAttribute, n);
-        uploadUsed(mesh.instanceColor!, n);
       }
     }
   }

@@ -1,0 +1,39 @@
+import * as THREE from "three";
+import { describe, expect, it } from "vitest";
+import { PlantSlab } from "../lib/cruise/plantSlab";
+
+const cell = (n: number, seed: number, fraction = 0) => ({
+  x: 0,
+  z: 0,
+  fraction,
+  mats: Float32Array.from({ length: n * 16 }, (_, i) => seed + i),
+  cols: Float32Array.from({ length: n * 3 }, (_, i) => seed + i / 100),
+});
+
+describe("plant slab", () => {
+  it("writes cells back to back, caps each take, and sets ranks only for card slabs", () => {
+    const a = cell(3, 1);
+    const b = cell(4, 500, 0.5);
+    const batches = [{ src: a, distance: 0, count: 3 }, { src: b, distance: 1, count: 4 }];
+    const slab = new PlantSlab(new THREE.PlaneGeometry(), new THREE.MeshBasicMaterial(), 10, true);
+    expect(slab.write(batches, [3, 2])).toBe(5);
+    expect(slab.mesh.count).toBe(5);
+    const m = slab.mesh.instanceMatrix.array as Float32Array;
+    expect(Array.from(m.subarray(0, 48))).toEqual(Array.from(a.mats));
+    expect(Array.from(m.subarray(48, 80))).toEqual(Array.from(b.mats.subarray(0, 32)));
+    const ranks = slab.mesh.geometry.getAttribute("sceneryRank").array as Float32Array;
+    expect(ranks[3]).toBeCloseTo(0.5 / 4);
+    expect(ranks[4]).toBeCloseTo(1.5 / 4);
+    expect(slab.write(batches, [1])).toBe(1);
+    expect(slab.mesh.count).toBe(1);
+    expect(new PlantSlab(new THREE.PlaneGeometry(), new THREE.MeshBasicMaterial(), 4, false).mesh.geometry.getAttribute("sceneryRank")).toBeUndefined();
+  });
+
+  it("releases its mesh and geometry once", () => {
+    const slab = new PlantSlab(new THREE.PlaneGeometry(), new THREE.MeshBasicMaterial(), 2, false);
+    let disposed = 0;
+    slab.mesh.geometry.addEventListener("dispose", () => disposed++);
+    slab.dispose();
+    expect(disposed).toBe(1);
+  });
+});
