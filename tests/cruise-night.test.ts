@@ -151,6 +151,8 @@ describe("night driving", () => {
     };
     const road = compile(asphalt);
     expect(compile(stud).uniforms.uTailPool).toBeUndefined();
+    expect(compile(stud).fragmentShader).toContain("retroGain = min(retroGain, 1.6)");
+    expect(road.fragmentShader).not.toContain("min(retroGain");
     expect(road.fragmentShader).toContain("1.0 - texture2D(uRoadMarkings");
     expect(road.fragmentShader).toContain("vec2(0.42, 0.34)");
     expect(road.fragmentShader).toContain("smoothstep(0.6, 1.0, radius)");

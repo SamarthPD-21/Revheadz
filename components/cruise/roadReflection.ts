@@ -107,8 +107,9 @@ export class RoadReflection {
           }` : ""}
           if (uRetroPower > 0.0) {
             float mask = ${markings ? "texture2D(uRoadMarkings, vMapUv).r" : "1.0"};
-            if (mask > 0.0) totalEmissiveRadiance += ${markings ? "vec3(0.95, 0.95, 0.89)" : "diffuseColor.rgb"}
-              * (${strength.toFixed(2)} * uRetroPower * mask * roadRetroreflection());
+            float retroGain = ${strength.toFixed(2)} * uRetroPower * mask * roadRetroreflection();
+            ${markings ? "" : "retroGain = min(retroGain, 1.6);"}
+            if (mask > 0.0) totalEmissiveRadiance += ${markings ? "vec3(0.95, 0.95, 0.89)" : "diffuseColor.rgb"} * retroGain;
           }`);
     };
   }
