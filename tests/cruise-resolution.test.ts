@@ -47,6 +47,41 @@ describe("cruise resolution", () => {
     expect(run(g, 10, 1200)).toBe(0.6);
   });
 
+  it("keeps native resolution through load hitches while the GPU has headroom", () => {
+    const g = new ResolutionGovernor();
+    const t = 1000 / 60;
+    for (let i = 0; i < 60; i++) g.sample(t, t, 7);
+    // a burst of CPU-side stalls (tile builds, shader compiles) with short GPU frames
+    for (let i = 0; i < 20; i++) g.sample(150, t, 8);
+    // a one-off PMREM/compile spike on the GPU
+    g.sample(90, t, 80);
+    for (let i = 0; i < 600; i++) g.sample(t, t, 7.5);
+    expect(g.scale).toBe(1);
+  });
+
+  it("returns to full resolution within seconds once the GPU is under budget", () => {
+    const g = new ResolutionGovernor();
+    const t = 1000 / 60;
+    run(g, 60, 150); // dropped before any GPU timing arrived
+    expect(g.scale).toBeLessThan(1);
+    // 7 ms at native, cheaper while fewer pixels are drawn
+    for (let i = 0; i < 240; i++) g.sample(t, t, 7 * g.scale ** 2);
+    expect(g.scale).toBe(1);
+    for (let i = 0; i < 600; i++) g.sample(t, t, 7);
+    expect(g.scale).toBe(1);
+  });
+
+  it("still lowers resolution under sustained GPU overload and stays down", () => {
+    const g = new ResolutionGovernor();
+    const t = 1000 / 60;
+    for (let i = 0; i < 180; i++) g.sample(25, t, 22);
+    const low = g.scale;
+    expect(low).toBeLessThan(1);
+    // GPU cost that would not fit at full resolution does not bounce back
+    for (let i = 0; i < 600; i++) g.sample(t, t, 13 * (g.scale / low) ** 2);
+    expect(g.scale).toBeLessThan(1);
+  });
+
   it("ignores hidden-tab gaps and invalid samples", () => {
     const g = new ResolutionGovernor();
     for (const ms of [0, -1, NaN, Infinity, 30000]) expect(g.sample(ms, 16)).toBe(1);

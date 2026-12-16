@@ -145,7 +145,7 @@ export class CruiseScene {
   enableGpuProfiling(): void {
     this.programWatch = new ProgramWatch();
     this.envWatch = this.atmo.envWatch = new EnvWatch();
-    this.gpuTimer = GpuTimer.create(this.renderer.getContext() as WebGL2RenderingContext);
+    this.gpuTimer ??= GpuTimer.create(this.renderer.getContext() as WebGL2RenderingContext);
     this.renderer.info.autoReset = false;
   }
   /** Buffer size, samples, shadow map and a scenery fingerprint, for comparing runs. */
@@ -304,6 +304,8 @@ export class CruiseScene {
 
   constructor(canvas: HTMLCanvasElement, cfg: VehicleConfig, private readonly seed: number) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+    // the resolution governor needs real GPU timings in normal play, not only in ?debug
+    this.gpuTimer = GpuTimer.create(this.renderer.getContext() as WebGL2RenderingContext);
     // Shader diagnostics can stall the driver on first use.
     this.renderer.debug.checkShaderErrors = process.env.NODE_ENV !== "production";
     this.renderer.toneMapping = THREE.NeutralToneMapping; // keeps the colours (AgX greyed the whole day out)
@@ -601,7 +603,7 @@ export class CruiseScene {
 
   /** Uses the actual drawn-frame interval, before the simulation clamps a long step. */
   pace(frameMs: number, targetMs: number): void {
-    const next = this.resolution.sample(frameMs, targetMs);
+    const next = this.resolution.sample(frameMs, targetMs, this.gpuTimer?.latest ?? NaN);
     if (next === this.quality) return;
     this.quality = next;
     this.applySize();

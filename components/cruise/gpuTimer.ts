@@ -6,6 +6,8 @@ export class GpuTimer {
   readonly ms = new Float32Array(512);
   count = 0;
   disjoint = 0;
+  /** Most recent GPU frame time (ms); NaN until the first result arrives. */
+  latest = NaN;
   private readonly ext: { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number };
   private readonly queries: (WebGLQuery | null)[] = new Array(SLOTS).fill(null);
   private head = 0;
@@ -45,7 +47,7 @@ export class GpuTimer {
       const q = this.queries[this.tail % SLOTS]!;
       if (!gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)) return;
       if (gl.getParameter(this.ext.GPU_DISJOINT_EXT)) this.disjoint++;
-      else this.ms[this.count++ % this.ms.length] = Number(gl.getQueryParameter(q, gl.QUERY_RESULT)) / 1e6;
+      else this.ms[this.count++ % this.ms.length] = this.latest = Number(gl.getQueryParameter(q, gl.QUERY_RESULT)) / 1e6;
       gl.deleteQuery(q);
       this.queries[this.tail % SLOTS] = null;
       this.tail++;
