@@ -1,0 +1,96 @@
+import * as THREE from "three";
+import { mulberry32 } from "../../lib/cruise/noise";
+import { villageLots, type Landmark } from "../../lib/cruise/landmarks";
+import type { Landscape } from "../../lib/cruise/terrain";
+
+const CAPACITY = 64;
+const CELL = 400;
+const REACH = 2800;
+const WARM = new THREE.Color(1, 0.62, 0.28);
+
+/** Faint warm village glow, a few far windows and the odd farm light, all in one additive point cloud. */
+export class DistantLights {
+  readonly points: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  private readonly position = new Float32Array(CAPACITY * 3);
+  private readonly color = new Float32Array(CAPACITY * 3);
+  private readonly size = new Float32Array(CAPACITY);
+  private readonly near = new Float32Array(CAPACITY);
+  private cell = NaN;
+  private villages = "";
+  private count = 0;
+
+  constructor(private readonly land: Landscape) {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.BufferAttribute(this.position, 3).setUsage(THREE.DynamicDrawUsage));
+    geometry.setAttribute("color", new THREE.BufferAttribute(this.color, 3).setUsage(THREE.DynamicDrawUsage));
+    geometry.setAttribute("aSize", new THREE.BufferAttribute(this.size, 1).setUsage(THREE.DynamicDrawUsage));
+    geometry.setAttribute("aNear", new THREE.BufferAttribute(this.near, 1).setUsage(THREE.DynamicDrawUsage));
+    geometry.setDrawRange(0, 0);
+    const material = new THREE.ShaderMaterial({
+      uniforms: { power: { value: 0 }, scale: { value: 900 } },
+      vertexShader: `attribute float aSize; attribute float aNear; uniform float scale; varying vec3 vColor; varying float vFade;
+        void main(){ vec4 eye=modelViewMatrix*vec4(position,1.0); float d=max(-eye.z,1.0);
+        vFade=smoothstep(aNear,aNear*2.5,d); vColor=color;
+        gl_PointSize=clamp(aSize*scale/d,1.5,110.0); gl_Position=projectionMatrix*eye; }`,
+      fragmentShader: `uniform float power; varying vec3 vColor; varying float vFade;
+        void main(){ vec2 p=gl_PointCoord*2.0-1.0; float a=pow(max(0.0,1.0-dot(p,p)),2.0);
+        gl_FragColor=vec4(vColor*a*vFade*power,1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        }`,
+      vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
+    });
+    this.points = new THREE.Points(geometry, material);
+    this.points.name = "distant lights";
+    this.points.frustumCulled = false;
+    this.points.visible = false;
+  }
+
+  update(s: number, night: number, landmarks: readonly Landmark[], viewportHeight: number, fovDegrees: number): void {
+    const material = this.points.material;
+    material.uniforms.power.value = night;
+    this.points.visible = night > 0.01;
+    if (!this.points.visible) return;
+    material.uniforms.scale.value = viewportHeight * 0.5 / Math.tan(THREE.MathUtils.degToRad(fovDegrees) * 0.5);
+    const cell = Math.floor(s / CELL);
+    const ahead = landmarks.filter((p) => p.kind === "Village" && p.s > s - 300 && p.s < s + REACH);
+    const key = ahead.map((p) => p.id).join();
+    if (cell === this.cell && key === this.villages) return;
+    this.cell = cell;
+    this.villages = key;
+    this.count = 0;
+    for (const village of ahead) {
+      this.add(village.x, village.elevation + 14, village.z, 0.22, 420, 90);
+      villageLots(this.land, village.s).forEach((lot, i) => {
+        if (i % 3 === 2) return;
+        this.add(lot.x, lot.y + 3, lot.z, 0.5 + (i % 4) * 0.15, 90, 0.7);
+      });
+    }
+    const road = { x: 0, y: 0, z: 0, heading: 0, grade: 0, curvature: 0 };
+    for (let c = Math.max(0, cell - 1); c <= cell + Math.ceil(REACH / CELL); c++) {
+      const random = mulberry32((this.land.seed ^ Math.imul(c + 7, 0x9e3779b1)) >>> 0);
+      if (random() > 0.3) continue;
+      const at = this.land.road.at(c * CELL + random() * CELL, road);
+      const d = (random() < 0.5 ? -1 : 1) * (140 + random() * 320);
+      const x = at.x - Math.sin(at.heading) * d, z = at.z + Math.cos(at.heading) * d;
+      this.add(x, this.land.hills(x, z) + this.land.supportHeight(x, z) + 3, z, 0.8, 160, 1.1);
+    }
+    const g = this.points.geometry;
+    g.setDrawRange(0, this.count);
+    for (const name of ["position", "color", "aSize", "aNear"]) g.getAttribute(name).needsUpdate = true;
+  }
+
+  private add(x: number, y: number, z: number, intensity: number, near: number, radius: number): void {
+    if (this.count >= CAPACITY) return;
+    const i = this.count++;
+    this.position[i * 3] = x; this.position[i * 3 + 1] = y; this.position[i * 3 + 2] = z;
+    this.color[i * 3] = WARM.r * intensity; this.color[i * 3 + 1] = WARM.g * intensity; this.color[i * 3 + 2] = WARM.b * intensity;
+    this.size[i] = radius;
+    this.near[i] = near;
+  }
+
+  dispose(): void {
+    this.points.geometry.dispose();
+    this.points.material.dispose();
+  }
+}

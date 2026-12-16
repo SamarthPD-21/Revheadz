@@ -30,7 +30,7 @@ function fixture() {
     updateRoadFeedback: vi.fn(),
     composer: { render: vi.fn() }, size: { w: 844, h: 390 },
     prevV: 20, accelSm: 0, pitch: 0, pitchVel: 0,
-    drive: vi.fn(), place: vi.fn(), updateLights: vi.fn(), placeCamera: vi.fn(), updateRain: vi.fn(),
+    drive: vi.fn(), place: vi.fn(), updateLights: vi.fn(), updateNightAtmosphere: vi.fn(), placeCamera: vi.fn(), updateRain: vi.fn(),
     kickUp: vi.fn(), layRubber: vi.fn(), followProgress: vi.fn(), flames: { update: vi.fn() }, puffs: { update: vi.fn() },
   };
   Object.assign(scene, state);

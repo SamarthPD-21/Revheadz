@@ -25,6 +25,23 @@ export function roadGlow(color: THREE.ColorRepresentation): THREE.ShaderMaterial
   });
 }
 
+export function lampHaze(color: THREE.ColorRepresentation): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: { power: { value: 0 }, tint: { value: new THREE.Color(color) } },
+    vertexShader: `varying float vHeight; varying float vRim; void main(){ vHeight=uv.y;
+      vec4 eye=modelViewMatrix*instanceMatrix*vec4(position,1.0);
+      vec3 n=normalize(mat3(modelViewMatrix)*mat3(instanceMatrix)*normal);
+      vRim=abs(dot(n,normalize(-eye.xyz))); gl_Position=projectionMatrix*eye; }`,
+    fragmentShader: `uniform float power; uniform vec3 tint; varying float vHeight; varying float vRim;
+      void main(){ float a=pow(vHeight,2.2)*pow(vRim,2.0);
+      gl_FragColor=vec4(tint*power*a,1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+      }`,
+    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+  });
+}
+
 const CAPACITY = 28;
 const STUD_CELL = 32;
 const STUD_SPACING = 8;
@@ -39,6 +56,8 @@ export class NightRoad {
   private readonly poles = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.09, 0.15, 7, 6), this.poleMaterial, CAPACITY);
   private readonly arms = new THREE.InstancedMesh(new THREE.BoxGeometry(2.4, 0.12, 0.12), this.poleMaterial, CAPACITY);
   private readonly heads = new THREE.InstancedMesh(new THREE.BoxGeometry(0.8, 0.12, 0.4), this.headMaterial, CAPACITY);
+  private readonly hazeMaterial = lampHaze(0xffc98a);
+  private readonly haze = new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1, 12, 1, true), this.hazeMaterial, CAPACITY);
   private readonly poolPositions = new Float32Array(CAPACITY * 13 * 2 * 3);
   private readonly pools = new THREE.Mesh(new THREE.BufferGeometry(), this.poolMaterial);
   private readonly studMaterial = new THREE.MeshStandardMaterial({ color: 0xe5e5d8, roughness: 0.55 });
@@ -72,14 +91,16 @@ export class NightRoad {
     this.studs.frustumCulled = false;
     this.studs.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.group.name = "road lamps";
-    this.group.add(this.poles, this.arms, this.heads, this.pools, this.studs);
+    this.group.add(this.poles, this.arms, this.heads, this.pools, this.studs, this.haze);
+    this.haze.frustumCulled = false;
   }
 
   update(s: number, night: number, projects = false): void {
     this.updateStuds(s, projects);
     this.headMaterial.emissiveIntensity = night * 3;
     this.poolMaterial.uniforms.power.value = night * 0.38;
-    this.pools.visible = night > 0.01;
+    this.pools.visible = this.haze.visible = night > 0.01;
+    this.hazeMaterial.uniforms.power.value = night * 0.16;
     const cell = Math.floor(s / 64);
     if (cell === this.cell) return;
     this.cell = cell;
@@ -105,6 +126,11 @@ export class NightRoad {
       t.updateMatrix(); this.arms.setMatrixAt(count, t.matrix);
       t.position.set(x - rx * side * 2.1, y + 6.9, z - rz * side * 2.1);
       t.updateMatrix(); this.heads.setMatrixAt(count, t.matrix);
+      t.rotation.set(0, 0, 0);
+      t.position.set(x - rx * side * 2.1, y + 3.45, z - rz * side * 2.1);
+      t.scale.set(4.2, 6.9, 4.2);
+      t.updateMatrix(); this.haze.setMatrixAt(count, t.matrix);
+      t.scale.set(1, 1, 1);
       for (let row = 0; row <= 12; row++) {
         const surface = this.land.road.at(Math.max(0, distance - 12 + row * 2), this.point);
         for (let side = 0; side < 2; side++) {
@@ -119,7 +145,8 @@ export class NightRoad {
     }
     this.pools.geometry.setDrawRange(0, count * 12 * 6);
     this.pools.geometry.attributes.position.needsUpdate = true;
-    this.poles.count = this.arms.count = this.heads.count = count;
+    this.poles.count = this.arms.count = this.heads.count = this.haze.count = count;
+    this.haze.instanceMatrix.needsUpdate = true;
     this.poles.instanceMatrix.needsUpdate = this.arms.instanceMatrix.needsUpdate = this.heads.instanceMatrix.needsUpdate = true;
     this.poles.computeBoundingSphere();
     this.arms.computeBoundingSphere();
@@ -177,6 +204,6 @@ export class NightRoad {
       instances.geometry.dispose();
       if (instances instanceof THREE.InstancedMesh) instances.dispose();
     }
-    this.poleMaterial.dispose(); this.headMaterial.dispose(); this.poolMaterial.dispose(); this.studMaterial.dispose();
+    this.poleMaterial.dispose(); this.headMaterial.dispose(); this.poolMaterial.dispose(); this.studMaterial.dispose(); this.hazeMaterial.dispose();
   }
 }

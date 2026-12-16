@@ -5,8 +5,9 @@ import { bridgeAt } from "../../lib/cruise/verge";
 import { speedBlurPass } from "./speedBlur";
 import type { AcousticSample } from "../../lib/cruise/acoustics";
 import { headlampProjection } from "./carLighting";
-import { BEAM_ANGLE, BEAM_DECAY, BEAM_PENUMBRA, BEAM_PROFILES, headlightsOn, type Headlights, type Beam } from "../../lib/cruise/headlights";
+import { BEAM_ANGLE, BEAM_DECAY, BEAM_PENUMBRA, BEAM_PROFILES, adaptGlare, headlightsOn, type Headlights, type Beam } from "../../lib/cruise/headlights";
 import { NightRoad } from "./nightRoad";
+import { DistantLights } from "./distantLights";
 import * as THREE from "three";
 import { drivingSeason, freshSnow, snowfallGrip, winterGrip, type Season } from "../../lib/cruise/seasons";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
@@ -136,6 +137,8 @@ export class CruiseScene {
   private headlights: Headlights = "auto";
   private beam: Beam = "low";
   private readonly nightRoad: NightRoad;
+  private readonly distantLights: DistantLights;
+  private glare = 0;
   private readonly beamMaps = { low: headlampProjection("low"), high: headlampProjection("high") };
   private readonly beamLight = new THREE.SpotLight(0xfff1dc, 0, BEAM_PROFILES.low.reach, BEAM_ANGLE, BEAM_PENUMBRA, BEAM_DECAY);
   private beamOrigin: THREE.Vector3 | null = null;
@@ -292,6 +295,8 @@ export class CruiseScene {
     this.atmo = new Atmosphere(this.renderer, seed);
     this.nightRoad = new NightRoad(this.land, this.world.cameraFade, this.world.roadReflection);
     this.scene.add(this.nightRoad.group);
+    this.distantLights = new DistantLights(this.land);
+    this.scene.add(this.distantLights.points);
     this.scene.add(this.world.group, this.atmo.group, this.atmo.sun, this.atmo.sun.target, this.atmo.moon, this.atmo.moon.target, this.atmo.hemi);
 
     this.s = 1500; // the road is laid from 0: start well along it, so it runs out of sight behind too
@@ -758,6 +763,7 @@ export class CruiseScene {
     this.world.update(this.camera.position.x, this.camera.position.z, this.s);
     this.timings.end("world", worldAt);
     this.updateLights(drive);
+    this.updateNightAtmosphere(dt);
     this.placeCamera(dt, look.camera, v, false);
     this.world.cameraFade.target.value.copy(this.carRoot.position);
     this.world.cameraFade.target.value.y += 0.8;
@@ -1273,6 +1279,14 @@ export class CruiseScene {
     }
   }
 
+  private updateNightAtmosphere(dt: number): void {
+    const night = this.night;
+    this.distantLights.update(this.s, night, this.journeyScenery.landmarks, this.size.h * this.renderer.getPixelRatio(), this.camera.fov);
+    const glare = adaptGlare(this.glare, this.reflections.streetStrength.value, dt);
+    if (glare !== this.glare) this.atmo.setGlare(glare);
+    this.glare = glare;
+  }
+
   private updateLights(drive: Drive) {
     const night = this.night;
     const dim = Math.max(night, this.atmo.light.wet * 0.6);
@@ -1705,6 +1719,7 @@ export class CruiseScene {
     this.world.dispose();
     this.atmo.dispose();
     this.nightRoad.dispose();
+    this.distantLights.dispose();
     this.beamMaps.low.dispose();
     this.beamMaps.high.dispose();
     this.rain.geometry.dispose();

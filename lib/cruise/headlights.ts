@@ -52,3 +52,9 @@ export function moonPhase(seed: number): number {
   n = Math.imul(n ^ (n >>> 16), 0x45d9f3b);
   return ((n ^ (n >>> 16)) >>> 0) / 4294967296 * Math.PI * 2;
 }
+
+/** Eyes close down quickly under a lamp and open slowly after it: no flicker between poles. */
+export function adaptGlare(current: number, target: number, dt: number): number {
+  const rate = target > current ? 2.5 : 0.45;
+  return current + (target - current) * (1 - Math.exp(-rate * Math.max(0, dt)));
+}

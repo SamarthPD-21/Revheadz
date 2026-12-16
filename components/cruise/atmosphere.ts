@@ -293,6 +293,15 @@ export class Atmosphere {
     this.envScene.add(this.environmentMoon);
   }
 
+  private exposureBase = 1;
+  private glare = 0;
+
+  /** Street-lamp light in the eyes (0..1): trims exposure a little, so leaving a lit stretch opens it back up. */
+  setGlare(glare: number): void {
+    this.glare = glare;
+    this.renderer.toneMappingExposure = this.exposureBase * (1 - 0.14 * glare);
+  }
+
   /** Sets the hour, weather and reflections. */
   set(hour: number, weather: Weather, scene: THREE.Scene, season: Season = "summer", current: Forecast = weatherAt(weather, 1, 0)): void {
     // the sun: up at 6:00, highest at 12:45, down at 19:30; under the horizon all night
@@ -394,7 +403,8 @@ export class Atmosphere {
     // up to keep the road readable, until it's properly night, which is left dark
     const lit = this.sun.intensity * Math.max(0, this.sunDir.y) + this.hemi.intensity;
     const adapted = Math.min(1.35, 0.62 * Math.sqrt(3.5 / Math.max(lit, 0.1)));
-    this.renderer.toneMappingExposure = THREE.MathUtils.lerp(Math.max(0.62, adapted), 0.97, night);
+    this.exposureBase = THREE.MathUtils.lerp(Math.max(0.62, adapted), 0.97, night);
+    this.setGlare(this.glare);
     this.light.elevation = elevation;
     this.light.night = night;
     this.light.wet = current.wet;

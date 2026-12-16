@@ -1,9 +1,10 @@
 import * as THREE from "three";
 import { describe, expect, it, vi } from "vitest";
-import { BEAM_ANGLE, BEAM_DECAY, BEAM_PENUMBRA, BEAM_PROFILES, REFLECTOR_RANGE, beamTransmission, headlightsOn, moonlightAmbient, moonPhase, toggleHeadlights, type Beam } from "../lib/cruise/headlights";
+import { BEAM_ANGLE, BEAM_DECAY, BEAM_PENUMBRA, BEAM_PROFILES, REFLECTOR_RANGE, adaptGlare, beamTransmission, headlightsOn, moonlightAmbient, moonPhase, toggleHeadlights, type Beam } from "../lib/cruise/headlights";
 import { DEFAULTS } from "../components/cruise/settings";
 import { FIXED_WEATHER, weatherAt } from "../lib/cruise/forecast";
 import { headlampProjection } from "../components/cruise/carLighting";
+import { DistantLights } from "../components/cruise/distantLights";
 import { NightRoad } from "../components/cruise/nightRoad";
 import { CruiseScene } from "../components/cruise/scene";
 import { Landscape } from "../lib/cruise/terrain";
@@ -277,7 +278,7 @@ describe("night driving", () => {
   it("instances bounded street lamps with no per-pole lights and extinguishes pools by day", () => {
     const lamps = new NightRoad(new Landscape(42));
     lamps.update(1500, 1);
-    expect(lamps.group.children).toHaveLength(5);
+    expect(lamps.group.children).toHaveLength(6);
     for (const child of lamps.group.children.slice(0, 3)) {
       expect(child).toBeInstanceOf(THREE.InstancedMesh);
       expect((child as THREE.InstancedMesh).count).toBeGreaterThan(0);
@@ -354,4 +355,30 @@ describe("night driving", () => {
     expect(mesh.material.fragmentShader).toContain("if(vDepth<0.5) discard");
     lamps.dispose();
   }, 60_000);
+
+  it("eases the eyes open slowly after a lit stretch and closes quickly under a lamp", () => {
+    let g = 1;
+    for (let i = 0; i < 60; i++) g = adaptGlare(g, 0, 1 / 60);
+    expect(g).toBeGreaterThan(0.5);
+    expect(g).toBeLessThan(1);
+    let h = 0;
+    for (let i = 0; i < 60; i++) h = adaptGlare(h, 1, 1 / 60);
+    expect(h).toBeGreaterThan(0.85);
+    expect(adaptGlare(0.3, 0.3, 0.1)).toBe(0.3);
+  });
+
+  it("places village glow, windows and farm lights only at night and within capacity", () => {
+    const land = new Landscape(42);
+    land.road.ensure(5000);
+    const village = { id: "v", name: "x", kind: "Village" as const, s: 1200, elevation: 10, x: 0, z: 0, heading: 0 };
+    const lights = new DistantLights(land);
+    lights.update(900, 0, [village], 720, 60);
+    expect(lights.points.visible).toBe(false);
+    lights.update(900, 1, [village], 720, 60);
+    expect(lights.points.visible).toBe(true);
+    const count = lights.points.geometry.drawRange.count;
+    expect(count).toBeGreaterThan(1);
+    expect(count).toBeLessThanOrEqual(64);
+    lights.dispose();
+  });
 });
