@@ -162,3 +162,19 @@ it("releases loading after the timeout if the graphics context is lost", async (
     expect(ready).toHaveBeenCalledOnce();
   } finally { vi.useRealTimers(); }
 });
+
+it("keeps frame interval percentiles in a fixed ring and is inert when disabled", () => {
+  const off = new FrameTimings();
+  off.tick(10);
+  off.tick(26);
+  expect(off.intervalCount).toBe(0);
+  const t = new FrameTimings();
+  t.enabled = true;
+  const ring = t.intervals;
+  let now = 1;
+  for (let i = 0; i < 1000; i++) t.tick((now += i % 100 === 99 ? 50 : 10));
+  expect(t.intervals).toBe(ring);
+  expect(t.percentile(0.5)).toBeCloseTo(10);
+  expect(t.percentile(0.995)).toBeCloseTo(50);
+  expect(t.percentile(0)).toBeCloseTo(10);
+});

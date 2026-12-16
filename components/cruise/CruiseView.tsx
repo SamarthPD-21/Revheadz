@@ -733,6 +733,8 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       const dt = scene.simulationDelta(frameDt);
       last = now;
       frames++;
+      scene.timings.tick(now);
+      const simAt = scene.timings.start();
       if (!scene.paused) {
         driveTime += dt;
         input.apply(sim.input, now);
@@ -791,6 +793,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         const targetSteer = clampUnit((STEER_RIGHT.some((k) => keys.has(k)) ? 1 : 0) - (STEER_LEFT.some((k) => keys.has(k)) ? 1 : 0) + (controllerUsedRef.current ? padState.current.steer : touchSteer.current + tiltSteerRef.current));
         filteredSteer = filterSteering(filteredSteer, targetSteer, sim.state.speedKmh / 3.6, dt);
       }
+      scene.timings.end("sim", simAt);
       const runningNow = sim.state.ignition === "running";
       if (controllerUsedRef.current && !scene.paused) {
         const pad = padState.current;

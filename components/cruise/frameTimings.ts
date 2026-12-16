@@ -1,4 +1,4 @@
-export type TimingName = "audioGraph" | "ambienceGraph" | "shaders" | "world" | "render" | "landmarks" | "journey" | "save";
+export type TimingName = "audioGraph" | "ambienceGraph" | "shaders" | "world" | "render" | "sim" | "landmarks" | "journey" | "save";
 export class FrameTimings {
   enabled = false;
   readonly samples: Record<TimingName, { count: number; totalMs: number; maxMs: number }> = {
@@ -7,6 +7,7 @@ export class FrameTimings {
     shaders: { count: 0, totalMs: 0, maxMs: 0 },
     world: { count: 0, totalMs: 0, maxMs: 0 },
     render: { count: 0, totalMs: 0, maxMs: 0 },
+    sim: { count: 0, totalMs: 0, maxMs: 0 },
     landmarks: { count: 0, totalMs: 0, maxMs: 0 },
     journey: { count: 0, totalMs: 0, maxMs: 0 },
     save: { count: 0, totalMs: 0, maxMs: 0 },
@@ -19,5 +20,21 @@ export class FrameTimings {
     sample.count++;
     sample.totalMs += ms;
     sample.maxMs = Math.max(sample.maxMs, ms);
+  }
+  /** Ring of the last 512 rAF intervals (ms), allocated once; untouched unless enabled. */
+  readonly intervals = new Float32Array(512);
+  intervalCount = 0;
+  private lastTick = 0;
+  tick(now: number): void {
+    if (!this.enabled) return;
+    if (this.lastTick) this.intervals[this.intervalCount++ % this.intervals.length] = now - this.lastTick;
+    this.lastTick = now;
+  }
+  /** Frame interval at percentile p (0..1) over the retained window; allocates, call only when reporting. */
+  percentile(p: number): number {
+    const n = Math.min(this.intervalCount, this.intervals.length);
+    if (!n) return 0;
+    const sorted = this.intervals.slice(0, n).sort();
+    return sorted[Math.min(n - 1, Math.floor(p * n))];
   }
 }
