@@ -4,7 +4,7 @@ import { JourneyScenery } from "./journeyScenery";
 import { ShadowDirty } from "../../lib/cruise/shadowDirty";
 import { RoadFeedback, speedBlurAmount, windBuffet } from "../../lib/cruise/roadFeel";
 import { bridgeAt } from "../../lib/cruise/verge";
-import { speedBlurPass } from "./speedBlur";
+import { speedBlurOutputPass } from "./speedBlur";
 import type { AcousticSample } from "../../lib/cruise/acoustics";
 import { headlampProjection } from "./carLighting";
 import { BEAM_ANGLE, BEAM_DECAY, BEAM_PENUMBRA, BEAM_PROFILES, adaptGlare, headlightsOn, type Headlights, type Beam } from "../../lib/cruise/headlights";
@@ -14,7 +14,6 @@ import * as THREE from "three";
 import { drivingSeason, freshSnow, snowfallGrip, winterGrip, type Season } from "../../lib/cruise/seasons";
 import { dropPostDepth, pinSceneTarget, setSceneSamples } from "./composerTargets";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
-import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { bumpContact, roughHeight, stepSpring } from "../../lib/cruise/suspension";
@@ -124,7 +123,7 @@ export class CruiseScene {
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(60, 1, 0.1, 9000);
   private readonly composer: EffectComposer;
-  private readonly speedBlur = speedBlurPass();
+  private readonly speedBlur = speedBlurOutputPass();
   private blurAllowed = false;
   readonly roadFeedback = new RoadFeedback();
   private readonly feelHills = (x: number, z: number) => this.land.hills(x, z);
@@ -363,7 +362,6 @@ export class CruiseScene {
     dropPostDepth(this.composer, this.bloom);
     this.composer.addPass(this.bloom);
     this.composer.addPass(this.speedBlur);
-    this.composer.addPass(new OutputPass());
   }
 
   /** Builds the world around the start (slow: do it behind a loading screen). */
@@ -401,8 +399,6 @@ export class CruiseScene {
     this.scene.add(samples);
     // Warm both shader variants so dusk can switch lights without compiling mid-drive.
     const shown = this.beamLight.parent !== null;
-    const blurShown = this.speedBlur.enabled;
-    this.speedBlur.enabled = true;
     try {
       for (const on of [true, false]) {
         this.setBeamActive(on);
@@ -418,7 +414,6 @@ export class CruiseScene {
       /* the first frame compiles them instead */
     } finally {
       this.setBeamActive(shown);
-      this.speedBlur.enabled = blurShown;
       this.scene.remove(samples);
       for (const mesh of samples.children) if (mesh instanceof THREE.InstancedMesh) mesh.dispose();
       (samples.children[0] as THREE.Mesh).geometry.dispose();
@@ -758,7 +753,7 @@ export class CruiseScene {
     this.timings.end("world", worldAt);
     this.atmo.follow(this.camera.position, car, this.time);
     if (this.shadowStale()) this.renderer.shadowMap.needsUpdate = true;
-    this.speedBlur.enabled = false;
+    this.speedBlur.uniforms.amount.value = 0;
     this.bloom.enabled = this.bloomOn;
     if (this.bloomOn) {
       pinSceneTarget(this.composer);
@@ -815,11 +810,10 @@ export class CruiseScene {
     this.shadowDirty.reset();
     this.renderer.shadowMap.needsUpdate = true;
     this.speedBlur.uniforms.amount.value = speedBlurAmount(drive.speedKmh, this.blurAllowed && (look.camera === "chase" || look.camera === "far" || look.camera === "hood"));
-    this.speedBlur.enabled = this.speedBlur.uniforms.amount.value > 0;
     this.bloom.enabled = this.bloomOn;
     const renderAt = this.timings.start();
     if (this.gpuTimer) { this.renderer.info.reset(); this.gpuTimer.begin(); }
-    if (this.bloomOn || this.speedBlur.enabled) {
+    if (this.bloomOn || this.speedBlur.uniforms.amount.value > 0) {
       pinSceneTarget(this.composer);
       this.composer.render(dt);
     }
