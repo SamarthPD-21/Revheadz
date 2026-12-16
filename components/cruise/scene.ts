@@ -1,6 +1,7 @@
 import { FrameTimings } from "./frameTimings";
 import { GpuTimer } from "./gpuTimer";
 import { JourneyScenery } from "./journeyScenery";
+import { ShadowDirty } from "../../lib/cruise/shadowDirty";
 import { RoadFeedback, speedBlurAmount, windBuffet } from "../../lib/cruise/roadFeel";
 import { bridgeAt } from "../../lib/cruise/verge";
 import { speedBlurPass } from "./speedBlur";
@@ -132,6 +133,8 @@ export class CruiseScene {
   private readonly world: World;
   readonly journeyScenery: JourneyScenery;
   readonly timings = new FrameTimings();
+  private readonly shadowDirty = new ShadowDirty(24);
+  private readonly shadowInputs = new Float64Array(24);
   /** Set only with ?debug: asynchronous GPU frame timing, and renderer counters that survive composer passes. */
   gpuTimer: GpuTimer | null = null;
   enableGpuProfiling(): void {
@@ -722,6 +725,21 @@ export class CruiseScene {
     return Math.min(Math.max(dt, 0), limit);
   }
 
+  /** Paused frames redraw the sun's shadow only when something that feeds it has changed. */
+  private shadowStale(): boolean {
+    const v = this.shadowInputs;
+    const n = this.atmo.shadowInputs(v);
+    const cam = this.camera.position;
+    const car = this.carRoot;
+    v[n] = cam.x; v[n + 1] = cam.y; v[n + 2] = cam.z;
+    v[n + 3] = car.position.x; v[n + 4] = car.position.y; v[n + 5] = car.position.z;
+    v[n + 6] = car.quaternion.x; v[n + 7] = car.quaternion.y; v[n + 8] = car.quaternion.z; v[n + 9] = car.quaternion.w;
+    v[n + 10] = car.children[0]?.id ?? 0;
+    v[n + 11] = this.world.shadowEpoch;
+    v[n + 12] = this.time;
+    return this.shadowDirty.changed(v);
+  }
+
   private framePaused(dt: number, drive: Drive, look: Look): void {
     if (look.hour !== this.requestedHour) this.previewHour = true;
     if (this.previewHour) this.lookTime += Math.min(Math.max(dt, 0), 0.1);
@@ -741,7 +759,7 @@ export class CruiseScene {
     this.world.update(this.camera.position.x, this.camera.position.z, this.s);
     this.timings.end("world", worldAt);
     this.atmo.follow(this.camera.position, car, this.time);
-    this.renderer.shadowMap.needsUpdate = true;
+    if (this.shadowStale()) this.renderer.shadowMap.needsUpdate = true;
     this.speedBlur.enabled = false;
     this.bloom.enabled = this.bloomOn;
     if (this.bloomOn) this.composer.render(0);
@@ -793,6 +811,7 @@ export class CruiseScene {
     this.followProgress(dt, v, (drive.reverse ? -1 : 1) * (signedV < 0 ? -1 : 1));
     this.puffs.update(dt, 0.3 + 0.7 * (1 - this.atmo.light.night), this.size.h * this.renderer.getPixelRatio(), this.camera.fov);
     this.atmo.follow(this.camera.position, this.carRoot.position, this.time);
+    this.shadowDirty.reset();
     this.renderer.shadowMap.needsUpdate = true;
     this.speedBlur.uniforms.amount.value = speedBlurAmount(drive.speedKmh, this.blurAllowed && (look.camera === "chase" || look.camera === "far" || look.camera === "hood"));
     this.speedBlur.enabled = this.speedBlur.uniforms.amount.value > 0;

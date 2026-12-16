@@ -459,6 +459,8 @@ export class World {
   private plantsDirty = false;
   private distantDirty = true;
   private tilesPending = true;
+  /** Bumped whenever the scenery that can cast shadows may have changed. */
+  shadowEpoch = 0;
   private chunkWork: { index: number; work: Generator } | null = null;
   private tileWork: { key: string; work: Generator } | null = null;
   private farWork: { centre: string; work: Generator } | null = null;
@@ -796,6 +798,7 @@ export class World {
     const old = this.range;
     if (old.ring === range.ring && old.trees === range.trees && old.grass === range.grass && old.far === range.far && old.density === range.density) return;
     this.range = range;
+    this.shadowEpoch++;
     this.farWork = null;
     if (old.far !== range.far) {
       this.group.remove(this.far);
@@ -848,6 +851,7 @@ export class World {
 
   setSeason(season: Season): void {
     this.season.value = SEASONS.indexOf(season);
+    this.shadowEpoch++;
     const water = this.water.material as THREE.MeshStandardMaterial;
     const winter = season === "winter";
     water.color.set(winter ? 0x20333e : 0x0e3a44);
@@ -946,6 +950,7 @@ export class World {
       this.plantsDirty = true;
     }
     if (tx === this.camTile.x && tz === this.camTile.z && !this.plantsDirty && !this.tilesPending) return 0;
+    this.shadowEpoch++;
     if (tx !== this.camTile.x || tz !== this.camTile.z) this.distantDirty = true;
     this.camTile.x = tx;
     this.camTile.z = tz;

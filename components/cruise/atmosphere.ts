@@ -527,6 +527,19 @@ export class Atmosphere {
     this.clouds.visible = clouds;
   }
 
+  /** Writes everything that decides the sun's shadow map into `out`; returns the count. */
+  shadowInputs(out: Float64Array): number {
+    const { sun } = this;
+    const map = sun.shadow.map;
+    out[0] = sun.position.x; out[1] = sun.position.y; out[2] = sun.position.z;
+    out[3] = sun.target.position.x; out[4] = sun.target.position.y; out[5] = sun.target.position.z;
+    out[6] = sun.shadow.mapSize.x;
+    out[7] = sun.castShadow ? 1 : 0;
+    out[8] = sun.shadow.autoUpdate ? 1 : 0;
+    out[9] = map ? map.texture.id : 0;
+    return 10;
+  }
+
   /** Keeps the sky and its lights centred on the camera (and the sun's shadow on the car). */
   follow(camera: THREE.Vector3, focus: THREE.Vector3, time = 0): void {
     this.clouds.material.uniforms.uTime.value = time;
