@@ -1,6 +1,7 @@
 import { FrameTimings } from "./frameTimings";
 import { GpuTimer } from "./gpuTimer";
 import { ProgramWatch } from "./programWatch";
+import { EnvWatch } from "./envWatch";
 import { JourneyScenery } from "./journeyScenery";
 import { ShadowDirty } from "../../lib/cruise/shadowDirty";
 import { RoadFeedback, speedBlurAmount, windBuffet } from "../../lib/cruise/roadFeel";
@@ -139,9 +140,11 @@ export class CruiseScene {
   /** Set only with ?debug: asynchronous GPU frame timing, and renderer counters that survive composer passes. */
   gpuTimer: GpuTimer | null = null;
   programWatch: ProgramWatch | null = null;
+  envWatch: EnvWatch | null = null;
   private watchFrame = 0;
   enableGpuProfiling(): void {
     this.programWatch = new ProgramWatch();
+    this.envWatch = this.atmo.envWatch = new EnvWatch();
     this.gpuTimer = GpuTimer.create(this.renderer.getContext() as WebGL2RenderingContext);
     this.renderer.info.autoReset = false;
   }

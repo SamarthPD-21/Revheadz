@@ -5,6 +5,7 @@ import { Lensflare, LensflareElement } from "three/examples/jsm/objects/Lensflar
 import { Sky } from "three/examples/jsm/objects/Sky.js";
 import { mulberry32, smoothstep } from "../../lib/cruise/noise";
 import { snapShadowFocus } from "../../lib/cruise/shadows";
+import { EnvWatch } from "./envWatch";
 
 const WINTER_SUN = new THREE.Color(0xc4d8ed);
 const WINTER_GROUND = new THREE.Color(0x9caebd);
@@ -75,6 +76,8 @@ export class Atmosphere {
   );
   private readonly environments = new Map<number, THREE.WebGLRenderTarget>();
   private envKey = NaN;
+  /** Set only with ?debug. */
+  envWatch: EnvWatch | null = null;
   private disposed = false;
   private readonly flarePosition = new THREE.Vector3();
   private readonly flareAim = new THREE.Vector3();
@@ -417,6 +420,7 @@ export class Atmosphere {
       this.envKey = key;
       let next = this.environments.get(key);
       if (next) {
+        this.envWatch?.hit(key);
         this.environments.delete(key);
         this.environments.set(key, next);
         scene.environment = next.texture;
@@ -433,7 +437,9 @@ export class Atmosphere {
       }
       this.envGround.material.color.copy(GROUND_NIGHT).lerp(GROUND_DAY, day).lerp(fog, 0.25);
       this.envScene.background = night > 0.5 ? ENV_NIGHT : null;
+      const at = this.envWatch ? performance.now() : 0;
       next = this.pmrem.fromScene(this.envScene, 0, 1, 2000, { size: 128 });
+      this.envWatch?.miss(key, performance.now() - at);
       this.environments.set(key, next);
       // two full days of sky fit (so a change of weather keeps the last one); the oldest leave first
       if (this.environments.size > 36) {

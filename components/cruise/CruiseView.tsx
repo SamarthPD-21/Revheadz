@@ -615,7 +615,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       if (debug) scene.enableGpuProfiling();
       (window as unknown as { __bench?: object }).__bench = {
         reset: () => scene.timings.reset(),
-        report: () => ({ ...benchReport(scene.timings), gpuMs: scene.gpuTimer?.mean() ?? null, latePrograms: scene.programWatch?.late ?? null, ...scene.counters(), graphics: scene.graphics() }),
+        report: () => ({ ...benchReport(scene.timings), gpuMs: scene.gpuTimer?.mean() ?? null, latePrograms: scene.programWatch?.late ?? null, environments: scene.envWatch?.report() ?? null, ...scene.counters(), graphics: scene.graphics() }),
       };
     }
     const { sim, audio, ambience, input } = rig;
