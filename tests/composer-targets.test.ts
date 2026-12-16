@@ -1,0 +1,26 @@
+import * as THREE from "three";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { describe, expect, it } from "vitest";
+import { pinSceneTarget, setSceneSamples } from "../components/cruise/composerTargets";
+
+const renderer = {
+  getPixelRatio: () => 1,
+  getSize: (v: THREE.Vector2) => v.set(64, 64),
+} as unknown as THREE.WebGLRenderer;
+
+describe("composer targets", () => {
+  it("multisamples only the scene target", () => {
+    const c = new EffectComposer(renderer);
+    setSceneSamples(c, 4);
+    expect([c.renderTarget1.samples, c.renderTarget2.samples]).toEqual([0, 4]);
+    setSceneSamples(c, 0);
+    expect(c.renderTarget2.samples).toBe(0);
+  });
+  it("starts every render in the scene target whichever way the buffers were swapped", () => {
+    const c = new EffectComposer(renderer);
+    c.swapBuffers();
+    pinSceneTarget(c);
+    expect(c.readBuffer).toBe(c.renderTarget2);
+    expect(c.writeBuffer).toBe(c.renderTarget1);
+  });
+});

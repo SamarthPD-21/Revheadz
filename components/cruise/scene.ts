@@ -12,6 +12,7 @@ import { NightRoad } from "./nightRoad";
 import { DistantLights } from "./distantLights";
 import * as THREE from "three";
 import { drivingSeason, freshSnow, snowfallGrip, winterGrip, type Season } from "../../lib/cruise/seasons";
+import { pinSceneTarget, setSceneSamples } from "./composerTargets";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
@@ -409,6 +410,7 @@ export class CruiseScene {
         // without parallel compiling the programs only link when first drawn: draw once now, while
         // the loading screen still covers it, rather than on the first frame you can drive
         this.atmo.warmFlare(this.scene, this.camera);
+        pinSceneTarget(this.composer);
         this.composer.render(0);
       }
     } catch {
@@ -583,12 +585,7 @@ export class CruiseScene {
     this.shakeAllowed = g.shake ?? true;
     this.blurAllowed = (g.motionBlur ?? false) && this.shakeAllowed;
     const samples = this.blurAllowed ? Math.min(4, this.renderer.capabilities.maxSamples) : 0;
-    for (const target of [this.composer.renderTarget1, this.composer.renderTarget2]) {
-      if (target.samples !== samples) {
-        target.dispose();
-        target.samples = samples;
-      }
-    }
+    setSceneSamples(this.composer, samples);
     // the light is worked out again next frame (shadows and glow go with it)
     this.lastHour = NaN;
   }
@@ -762,7 +759,10 @@ export class CruiseScene {
     if (this.shadowStale()) this.renderer.shadowMap.needsUpdate = true;
     this.speedBlur.enabled = false;
     this.bloom.enabled = this.bloomOn;
-    if (this.bloomOn) this.composer.render(0);
+    if (this.bloomOn) {
+      pinSceneTarget(this.composer);
+      this.composer.render(0);
+    }
     else this.renderer.render(this.scene, this.camera);
   }
 
@@ -818,7 +818,10 @@ export class CruiseScene {
     this.bloom.enabled = this.bloomOn;
     const renderAt = this.timings.start();
     if (this.gpuTimer) { this.renderer.info.reset(); this.gpuTimer.begin(); }
-    if (this.bloomOn || this.speedBlur.enabled) this.composer.render(dt);
+    if (this.bloomOn || this.speedBlur.enabled) {
+      pinSceneTarget(this.composer);
+      this.composer.render(dt);
+    }
     else this.renderer.render(this.scene, this.camera);
     this.gpuTimer?.end();
     this.timings.end("render", renderAt);

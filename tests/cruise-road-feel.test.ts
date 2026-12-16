@@ -104,7 +104,7 @@ it("retains multisampling for the High blur path and the existing Medium render 
   });
   const graphics = graphicsOf({ ...DEFAULTS, distance: "far" });
   scene.setGraphics(graphics);
-  expect(targets.map(t => t.samples)).toEqual([4, 4]);
+  expect(targets.map(t => t.samples)).toEqual([0, 4]);
   scene.setGraphics(graphicsOf(DEFAULTS));
   expect(targets.map(t => t.samples)).toEqual([0, 0]);
   scene.setGraphics({ ...graphics, motionBlur: undefined });
