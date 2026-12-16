@@ -8,6 +8,9 @@
 import { tileJobCurrent, tileJobKey, type TileJob } from "./tileJob";
 import type { TileRequest } from "./tileWorker";
 
+/** A job's build identity apart from how much road it saw. */
+const tileKey = (j: TileJob) => tileJobKey({ ...j, roadSamples: 0 });
+
 export class TileQueue {
   private queued = new Map<string, TileJob>();
   private flying = new Map<number, TileJob>();
@@ -17,11 +20,14 @@ export class TileQueue {
 
   get pending() { return this.queued.size + this.flying.size; }
 
-  /** Adds a job unless the same build is already queued or in flight. */
+  /**
+   * Adds a job unless the same tile is already queued or in flight (built against less road is
+   * fine: the caller drops jobs whose tile new road came near, so growth elsewhere costs no rebuild).
+   */
   add(job: TileJob) {
-    const key = tileJobKey(job);
+    const key = tileKey(job);
     if (this.queued.has(key)) return;
-    for (const f of this.flying.values()) if (tileJobKey(f) === key) return;
+    for (const f of this.flying.values()) if (tileKey(f) === key) return;
     this.queued.set(key, job);
   }
 

@@ -19,7 +19,9 @@ import { HIGHWAY_HALF, ROAD_HALF, ROAD_SECTION, STEP, WATER_Y, rightOf, roadHalf
 import { abutmentBlend, bridgeAt, bridgeClearance, vergeSection, vergeHeight } from "../../lib/cruise/verge";
 import { GroundProbe, GRID_M } from "../../lib/cruise/ground";
 import { Landscape, RoadDistance, WILD_M, TERRAIN_VERSION, roadsideClearance } from "../../lib/cruise/terrain";
-import type { TileData } from "../../lib/cruise/tileJob";
+import { tileJob, type TileData, type TileJob } from "../../lib/cruise/tileJob";
+import { TileQueue } from "../../lib/cruise/tileQueue";
+import type { TileResponse } from "../../lib/cruise/tileWorker";
 import { lin, sampleTileRow } from "../../lib/cruise/tileSample";
 import { readyPlants, type PlantBand } from "../../lib/cruise/plantPrep";
 
@@ -410,6 +412,11 @@ export class World {
   private chunkWork: { index: number; work: Generator } | null = null;
   private tileWork: { key: string; work: Generator } | null = null;
   private farWork: { centre: string; work: Generator } | null = null;
+  /** Samples the ground of tiles beyond the car's own; null builds everything on the main thread. */
+  private tileWorker: Worker | null = null;
+  private readonly tileQueue = new TileQueue();
+  /** Worker-sampled ground waiting to be built ("ix,iz" → the job and its buffers). */
+  private readonly tileGround = new Map<string, { job: TileJob; data: TileResponse }>();
   private readonly plantBands: PlantBatch<SlabCell>[] = [];
   private readonly plantPool: PlantBatch<SlabCell>[] = [];
   private readonly plantTakes: number[] = [];
@@ -947,11 +954,25 @@ export class World {
       }
     };
     advanceFar();
-    for (const [ix, iz] of want) {
+    // The worker only takes tiles past the car's own ring, so the ground underfoot never waits on it.
+    const offload = this.tileWorker !== null && !warming;
+    const spread = !warming && Number.isFinite(budgetMs);
+    if (this.tileWorker) {
+      const open = (j: TileJob) => want.some(([x, z]) => x === j.ix && z === j.iz) && !this.roadNear(j.ix, j.iz, j.roadSamples);
+      this.tileQueue.retain(open);
+      for (const [key, { job }] of this.tileGround) if (!open(job)) this.tileGround.delete(key);
+    }
+    for (const [ix, iz, distance] of want) {
       const key = `${ix},${iz}`;
       if (this.tiles.has(key) && !this.staleTiles.has(key)) continue;
       if (!this.tileWork || !want.some(([x, z]) => `${x},${z}` === this.tileWork!.key)) {
-        this.tileWork = { key, work: this.buildTileSteps(ix, iz) };
+        const ground = this.tileGround.get(key);
+        if (!ground && offload && distance > 1.5 && !this.saved.has(key)) {
+          this.tileQueue.add(tileJob(this.land.seed, road.samples, ix, iz));
+          continue;
+        }
+        this.tileGround.delete(key);
+        this.tileWork = { key, work: this.buildTileSteps(ix, iz, ground) };
       }
       if (!runSlice(this.tileWork.work, budgetMs - (performance.now() - t0))) break;
       this.tileWork = null;
@@ -960,11 +981,17 @@ export class World {
       built++;
       this.plantsDirty = true;
       this.distantDirty = true;
-      if (performance.now() - t0 >= budgetMs) break;
+      // Each new tile uploads its buffers on its first draw, so a budgeted frame publishes at most one
+      // beyond the car's own ring; the rest follow a frame apart, long before the car gets near them.
+      if (performance.now() - t0 >= budgetMs || (spread && distance > 1.5)) break;
     }
     if (!warming || built === want.length) {
       // The loading pass waits for complete coverage before lowering the far ground.
       advanceFar();
+    }
+    if (this.tileWorker) {
+      const cost = (j: TileJob) => Math.hypot(j.ix - tx, j.iz - tz);
+      for (let r = this.tileQueue.next(cost); r; r = this.tileQueue.next(cost)) this.tileWorker.postMessage(r);
     }
     const left = want.length - built + (farPending ? 1 : 0);
     if (this.plantsDirty && !(warming && left > 0)) this.fillPlants();
@@ -1075,7 +1102,8 @@ export class World {
     for (const _ of this.buildTileSteps(ix, iz)) void _;
   }
 
-  private *buildTileSteps(ix: number, iz: number): Generator<void> {
+  /** `ground` is the tile's sampling already done by the worker (the same numbers as done here). */
+  private *buildTileSteps(ix: number, iz: number, ground?: { job: TileJob; data: TileResponse }): Generator<void> {
     const dist = new RoadDistance(this.land.road);
     const x0 = ix * TILE;
     const z0 = iz * TILE;
@@ -1088,11 +1116,12 @@ export class World {
     let saved = this.saved.get(key);
     if (saved && (saved.version !== TERRAIN_VERSION || saved.roadSamples > this.land.road.samples || saved.hs.length !== B * B || this.roadNear(ix, iz, saved.roadSamples))) saved = undefined;
     this.saved.delete(key);
-    const hs = saved ? saved.hs : new Float32Array(B * B);
-    const cols = saved ? saved.cols : new Float32Array(N * N * 3);
+    const sampled = saved ? undefined : ground;
+    const hs = saved ? saved.hs : sampled ? sampled.data.hs : new Float32Array(B * B);
+    const cols = saved ? saved.cols : sampled ? sampled.data.cols : new Float32Array(N * N * 3);
     const q: [number, number] = [0, 0];
-    const vergeSamples = new Float32Array(N * N);
-    for (let j = 0; j < (saved ? 0 : B); j++) {
+    const vergeSamples = sampled ? sampled.data.verge : new Float32Array(N * N);
+    for (let j = 0; j < (saved || sampled ? 0 : B); j++) {
       sampleTileRow(this.land, dist, x0, z0, step, N, j, hs, cols, vergeSamples, q);
       yield;
     }
@@ -1273,10 +1302,27 @@ export class World {
           hs,
           cols,
           plants: { pine: new Float32Array(plants.pine), broad: new Float32Array(plants.broad), bush: new Float32Array(plants.bush), rock: new Float32Array(plants.rock) },
-          roadSamples: this.land.road.samples,
+          roadSamples: sampled ? sampled.job.roadSamples : this.land.road.samples,
         },
       });
     }
+  }
+
+  /** Hands the ground sampling of farther tiles to `worker`; if it ever fails, the main thread builds them all again. */
+  useTileWorker(worker: Worker): void {
+    this.tileWorker = worker;
+    worker.onmessage = (e: MessageEvent<TileResponse | { id: number; stale: true }>) => {
+      const job = this.tileQueue.accept(e.data.id, this.land.seed, this.land.road.samples);
+      if (job && "hs" in e.data) this.tileGround.set(`${job.ix},${job.iz}`, { job, data: e.data });
+    };
+    worker.onerror = () => this.dropTileWorker();
+  }
+
+  private dropTileWorker(): void {
+    this.tileWorker?.terminate();
+    this.tileWorker = null;
+    this.tileQueue.clear();
+    this.tileGround.clear();
   }
 
   /**
@@ -1869,6 +1915,7 @@ export class World {
   }
 
   dispose(): void {
+    this.dropTileWorker();
     this.tileWork = null;
     this.farWork = null;
     this.chunkWork = null;

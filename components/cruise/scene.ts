@@ -319,6 +319,11 @@ export class CruiseScene {
     this.world = new World(this.land, this.renderer.capabilities.getMaxAnisotropy());
     this.probe = new GroundProbe(this.land);
     this.world.onRoadGrew = () => this.probe.reset();
+    try {
+      if (typeof Worker !== "undefined") this.world.useTileWorker(new Worker(new URL("../../lib/cruise/tile.worker.ts", import.meta.url)));
+    } catch {
+      // without a worker the main thread builds every tile, as it always has
+    }
     this.atmo = new Atmosphere(this.renderer, seed);
     this.nightRoad = new NightRoad(this.land, this.world.cameraFade, this.world.roadReflection);
     this.scene.add(this.nightRoad.group);
