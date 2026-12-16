@@ -20,6 +20,7 @@ import { abutmentBlend, bridgeAt, bridgeClearance, vergeSection, vergeHeight } f
 import { GroundProbe, GRID_M } from "../../lib/cruise/ground";
 import { Landscape, RoadDistance, WILD_M, TERRAIN_VERSION, roadsideClearance } from "../../lib/cruise/terrain";
 import type { TileData } from "../../lib/cruise/tileJob";
+import { lin, sampleTileRow } from "../../lib/cruise/tileSample";
 
 /** Near ground comes in square tiles this wide, m, with this many quads a side (4 m apart). */
 const TILE = 160;
@@ -86,8 +87,6 @@ const SECTION = ROAD_SECTION;
 
 type TreeKind = "pine" | "broad" | "bush" | "rock" | "grass" | "flower";
 
-/** Colours here are picked as sRGB; vertex and instance colours are linear. */
-const lin = (c: number) => Math.pow(c, 2.2);
 export const PLANT_RADIUS: Record<TreeKind, number> = { pine: 4, broad: 5, bush: 2.25, rock: 1.8, grass: 0.6, flower: 0.4 };
 const KINDS: TreeKind[] = ["pine", "broad", "bush", "rock", "grass", "flower"];
 /** How close new road has to come to built ground to make it rebuild (the road's verge and banks), m. */
@@ -1137,18 +1136,7 @@ export class World {
     const q: [number, number] = [0, 0];
     const vergeSamples = new Float32Array(N * N);
     for (let j = 0; j < (saved ? 0 : B); j++) {
-      for (let i = 0; i < B; i++) {
-        const x = x0 + (i - 1) * step;
-        const z = z0 + (j - 1) * step;
-        dist.terrainQuery(x, z, q);
-        if (i >= 1 && j >= 1 && i <= N && j <= N) {
-          const g = this.land.ground(x, z, q[0], q[1], 4, dist.lastS, dist.lastD);
-          hs[j * B + i] = g.y;
-          vergeSamples[(j - 1) * N + i - 1] = q[0] - (dist.lastIndex >= 0 ? roadHalfAt(dist.lastIndex * STEP) : ROAD_HALF);
-          const k = ((j - 1) * N + (i - 1)) * 3;
-          cols[k] = lin(g.color[0]); cols[k + 1] = lin(g.color[1]); cols[k + 2] = lin(g.color[2]);
-        } else hs[j * B + i] = this.land.height(x, z, q[0], q[1], 4, dist.lastS);
-      }
+      sampleTileRow(this.land, dist, x0, z0, step, N, j, hs, cols, vergeSamples, q);
       yield;
     }
     const border: number[] = [];
