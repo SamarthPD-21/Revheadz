@@ -21,8 +21,8 @@ import { GroundProbe, GRID_M } from "../../lib/cruise/ground";
 import { Landscape, RoadDistance, WILD_M, TERRAIN_VERSION, roadsideClearance } from "../../lib/cruise/terrain";
 import { tileJob, type TileData, type TileJob } from "../../lib/cruise/tileJob";
 import { TileQueue } from "../../lib/cruise/tileQueue";
-import type { TileResponse } from "../../lib/cruise/tileWorker";
-import { lin, sampleTileRow } from "../../lib/cruise/tileSample";
+import type { FarRequest, TileResponse, WorkerResponse } from "../../lib/cruise/tileWorker";
+import { lin, sampleFarPoint, sampleTileRow } from "../../lib/cruise/tileSample";
 import { readyPlants, type PlantBand } from "../../lib/cruise/plantPrep";
 
 /** Near ground comes in square tiles this wide, m, with this many quads a side (4 m apart). */
@@ -34,6 +34,7 @@ const FAR_STEP = 50;
 const FAR_MAX = 110;
 /** Far lattice points kept (a few screens' worth); past that the cache starts again. */
 const FAR_SLOTS = (FAR_MAX * 2 + 1) ** 2 * 2;
+const farKey = (gx: number, gz: number) => (gx + 100000) * 200003 + (gz + 100000);
 
 /** How far the world is built out, and how thickly it's planted (the graphics settings). */
 export interface Range {
@@ -417,6 +418,9 @@ export class World {
   private readonly tileQueue = new TileQueue();
   /** Worker-sampled ground waiting to be built ("ix,iz" → the job and its buffers). */
   private readonly tileGround = new Map<string, { job: TileJob; data: TileResponse }>();
+  /** Far lattice points out at the worker (one request at a time); null when none are. */
+  private farAsk: { id: number; job: TileJob; points: Int32Array } | null = null;
+  private farAsks = 0;
   private readonly plantBands: PlantBatch<SlabCell>[] = [];
   private readonly plantPool: PlantBatch<SlabCell>[] = [];
   private readonly plantTakes: number[] = [];
@@ -921,6 +925,7 @@ export class World {
         tile.mesh.geometry.dispose();
         this.tiles.delete(key);
         this.staleTiles.delete(key);
+        this.farWork = null;
         this.farCentre = "";
         this.plantsDirty = true;
         this.distantDirty = true;
@@ -945,6 +950,8 @@ export class World {
     const advanceFar = () => {
       if (!farPending || (warming && want.length > built)) return;
       if (!warming && want.some(([ix, iz, distance]) => distance <= 2.5 && !this.tiles.has(`${ix},${iz}`))) return;
+      // the old far ground stays up while the worker samples the new points; laying it from them is cheap
+      if (!this.farWork && !warming && this.tileWorker && this.askFar(tx, tz)) return;
       this.farWork ??= { centre, work: this.buildFarSteps(tx, tz) };
       const budget = Math.min(warming ? budgetMs : 0.4, budgetMs - (performance.now() - t0));
       if (runSlice(this.farWork.work, budget)) {
@@ -976,6 +983,8 @@ export class World {
       }
       if (!runSlice(this.tileWork.work, budgetMs - (performance.now() - t0))) break;
       this.tileWork = null;
+      // a far ground half laid would miss ducking under this tile; the points it sampled stay cached
+      this.farWork = null;
       this.farCentre = "";
       farPending = true;
       built++;
@@ -1041,7 +1050,7 @@ export class World {
     const reach = WILD_M + 10 * STEP + FAR_STEP;
     let farStale = false;
     for (const key of this.farSlot.keys()) {
-      const x = (Math.floor(key / 200003) - 100000) * FAR_STEP;
+      const x = (Math.floor(key / 200003) - 100000) * FAR_STEP; // farKey reversed
       const z = (key % 200003 - 100000) * FAR_STEP;
       if (x < x0 - reach || x > x1 + reach || z < z0 - reach || z > z1 + reach) continue;
       this.farSlot.delete(key);
@@ -1311,7 +1320,8 @@ export class World {
   /** Hands the ground sampling of farther tiles to `worker`; if it ever fails, the main thread builds them all again. */
   useTileWorker(worker: Worker): void {
     this.tileWorker = worker;
-    worker.onmessage = (e: MessageEvent<TileResponse | { id: number; stale: true }>) => {
+    worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
+      if ("far" in e.data) return this.takeFar(e.data);
       const job = this.tileQueue.accept(e.data.id, this.land.seed, this.land.road.samples);
       if (job && "hs" in e.data) this.tileGround.set(`${job.ix},${job.iz}`, { job, data: e.data });
     };
@@ -1323,6 +1333,7 @@ export class World {
     this.tileWorker = null;
     this.tileQueue.clear();
     this.tileGround.clear();
+    this.farAsk = null;
   }
 
   /**
@@ -1371,6 +1382,51 @@ export class World {
     }
   }
 
+  /** A slot in `farData` for lattice point `key`. */
+  private farStore(key: number): number {
+    if (this.farNext === FAR_SLOTS) {
+      // full: start again (only points still in view get worked out again)
+      this.farSlot.clear();
+      this.farNext = 0;
+    }
+    this.farSlot.set(key, this.farNext);
+    return this.farNext++;
+  }
+
+  /**
+   * Sends the far window's unsampled lattice points round (tx, tz) to the worker. True while some
+   * are out there, false when every point is already known and the far ground can be laid at once.
+   */
+  private askFar(tx: number, tz: number): boolean {
+    if (this.farAsk) return true;
+    const H = this.range.far, F = H * 2 + 1;
+    const gx0 = Math.round(((tx + 0.5) * TILE) / FAR_STEP) - H;
+    const gz0 = Math.round(((tz + 0.5) * TILE) / FAR_STEP) - H;
+    const missing: number[] = [];
+    for (let j = 0; j < F; j++) for (let i = 0; i < F; i++) if (!this.farSlot.has(farKey(gx0 + i, gz0 + j))) missing.push(gx0 + i, gz0 + j);
+    if (!missing.length) return false;
+    const job = tileJob(this.land.seed, this.land.road.samples, gx0, gz0);
+    const ask: FarRequest = { far: true, id: ++this.farAsks, job, size: F, step: FAR_STEP, points: Int32Array.from(missing) };
+    this.farAsk = { id: ask.id, job, points: ask.points };
+    this.tileWorker!.postMessage(ask);
+    return true;
+  }
+
+  /** Keeps the worker's far points unless the road grew since they were asked for (it may have reshaped them). */
+  private takeFar(r: WorkerResponse): void {
+    const ask = this.farAsk;
+    if (!ask || ask.id !== r.id) return;
+    this.farAsk = null;
+    if (!("data" in r) || ask.job.roadSamples !== this.land.road.samples) return;
+    const { points } = ask, d = this.farData;
+    for (let k = 0; k < points.length; k += 2) {
+      const key = farKey(points[k], points[k + 1]);
+      if (this.farSlot.has(key)) continue;
+      const o = this.farStore(key) * 4;
+      d[o] = r.data[k * 2]; d[o + 1] = r.data[k * 2 + 1]; d[o + 2] = r.data[k * 2 + 2]; d[o + 3] = r.data[k * 2 + 3];
+    }
+  }
+
   private buildFar(tx: number, tz: number) {
     for (const _ of this.buildFarSteps(tx, tz)) void _;
   }
@@ -1394,7 +1450,7 @@ export class World {
       for (let i = 0; i < F; i++) {
         const gx = cx - FAR_HALF + i;
         const gz = cz - FAR_HALF + j;
-        const key = (gx + 100000) * 200003 + (gz + 100000);
+        const key = farKey(gx, gz);
         let slot = this.farSlot.get(key);
         const x = gx * FAR_STEP;
         const z = gz * FAR_STEP;
@@ -1403,16 +1459,8 @@ export class World {
             this.farDist.prepare(ox, oz, ox + F * FAR_STEP, oz + F * FAR_STEP, WILD_M);
             prepared = true;
           }
-          this.farDist.terrainQuery(x, z, q);
-          const g = this.land.ground(x, z, q[0], q[1], FAR_STEP, this.farDist.lastS, this.farDist.lastD);
-          if (this.farNext === FAR_SLOTS) {
-            // full: start again (only points still in view get worked out again)
-            this.farSlot.clear();
-            this.farNext = 0;
-          }
-          slot = this.farNext++;
-          this.farData.set([g.y, lin(g.color[0]), lin(g.color[1]), lin(g.color[2])], slot * 4);
-          this.farSlot.set(key, slot);
+          slot = this.farStore(key);
+          sampleFarPoint(this.land, this.farDist, x, z, FAR_STEP, this.farData, slot * 4, q);
         }
         const d = this.farData;
         const y = d[slot * 4];

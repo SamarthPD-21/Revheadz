@@ -10,6 +10,19 @@ import type { Landscape, RoadDistance } from "./terrain";
 export const lin = (c: number) => Math.pow(c, 2.2);
 
 /**
+ * One far-ground lattice point at (x, z), `step` apart from its neighbours: height then linear
+ * colour, written to `out` from `o`. `dist` must be prepared round it.
+ */
+export function sampleFarPoint(
+  land: Landscape, dist: RoadDistance, x: number, z: number, step: number, out: Float32Array, o: number, q: [number, number],
+): void {
+  dist.terrainQuery(x, z, q);
+  const g = land.ground(x, z, q[0], q[1], step, dist.lastS, dist.lastD);
+  out[o] = g.y;
+  out[o + 1] = lin(g.color[0]); out[o + 2] = lin(g.color[1]); out[o + 3] = lin(g.color[2]);
+}
+
+/**
  * Samples row `j` (0 .. N+1) of a tile whose corner is (x0, z0): `hs` is (N+2)² with its border,
  * `cols` and `verge` are N² (colours three per vertex). `dist` must be prepared for the tile.
  */
