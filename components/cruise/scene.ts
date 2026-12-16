@@ -1009,12 +1009,17 @@ export class CruiseScene {
    * (x, z, curvature, and which sides have a rail: bit 1 left, bit 2 right), and where the car
    * is and which way it's pointing.
    */
-  route(behind = 200, ahead = 1600): { x: number; z: number; yaw: number; pts: Float32Array; from: number; s: number } {
+  private routeOut = { x: 0, z: 0, yaw: 0, pts: new Float32Array(0), count: 0, from: 0, s: 0 };
+
+  /** The returned record and its `pts` are reused: only the first `count` points are valid, until the next call. */
+  route(behind = 200, ahead = 1600): { x: number; z: number; yaw: number; pts: Float32Array; count: number; from: number; s: number } {
     const road = this.land.road;
     // (none of the closed road behind)
     const from = Math.max(0, this.s - behind, this.progress.boundary);
     const n = Math.floor((ahead + (this.s - from)) / 10) + 1;
-    const pts = new Float32Array(n * 4);
+    const out = this.routeOut;
+    if (out.pts.length < n * 4) out.pts = new Float32Array(n * 4);
+    const pts = out.pts;
     for (let i = 0; i < n; i++) {
       const sAt = from + i * 10;
       const p = road.at(sAt, this.pt);
@@ -1023,7 +1028,13 @@ export class CruiseScene {
       pts[i * 4 + 2] = p.curvature;
       pts[i * 4 + 3] = this.world.barriers.cell(Math.floor(sAt / 10));
     }
-    return { x: this.fx, z: this.fz, yaw: this.yaw, pts, from, s: this.s };
+    out.x = this.fx;
+    out.z = this.fz;
+    out.yaw = this.yaw;
+    out.count = n;
+    out.from = from;
+    out.s = this.s;
+    return out;
   }
 
   /** The last knock against a rail since asked: the share of speed left, and how hard it was (m/s). */

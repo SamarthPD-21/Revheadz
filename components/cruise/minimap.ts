@@ -10,7 +10,7 @@ export function minimapScratch() {
  * tight they are (white for sweepers, amber, then red for the hairpins), the guardrails run as
  * thin lines along their edges, and a tick marks every 500 m ahead.
  */
-export function drawMinimap(canvas: HTMLCanvasElement, route: { x: number; z: number; yaw: number; pts: Float32Array; from: number; s: number }, accent: string, landmarks: readonly Landmark[], forward: boolean, scratch: ReturnType<typeof minimapScratch>): void {
+export function drawMinimap(canvas: HTMLCanvasElement, route: { x: number; z: number; yaw: number; pts: Float32Array; count: number; from: number; s: number }, accent: string, landmarks: readonly Landmark[], forward: boolean, scratch: ReturnType<typeof minimapScratch>): void {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const size = canvas.clientWidth;
   if (!size) return;
@@ -38,7 +38,7 @@ export function drawMinimap(canvas: HTMLCanvasElement, route: { x: number; z: nu
   const c = Math.cos(route.yaw);
   const s = Math.sin(route.yaw);
   const pts = route.pts;
-  const n = pts.length / 4;
+  const n = route.count;
   if (scratch.x.length < n) {
     scratch.x = new Float32Array(n);
     scratch.y = new Float32Array(n);
