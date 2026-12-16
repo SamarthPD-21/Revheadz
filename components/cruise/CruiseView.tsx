@@ -10,6 +10,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useEngineState } from "../../hooks/useEngineState";
 import { trackEvent } from "../../lib/analytics";
 import { AudioEngine } from "../../lib/audio/AudioEngine";
+import { BENCH_DT, benchReport, benchRoute } from "../../lib/cruise/benchmark";
 import { SpeedHold, autoShift, safeSpeedKmh } from "../../lib/cruise/autopilot";
 import { chassisOf } from "../../lib/cruise/handling";
 import { roadModel } from "../../lib/cruise/specs";
@@ -121,7 +122,12 @@ const duration = (s: number) => {
   return h ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
 };
 
+/** ?debug&bench=<name>: a fixed route for repeatable measurements (nothing here runs without ?debug). */
+const benchOf = () => (typeof window !== "undefined" && new URLSearchParams(location.search).has("debug") ? benchRoute(location.search) : null);
+
 function loadSettings(): Settings {
+  const bench = benchOf();
+  if (bench) return { ...DEFAULTS, hour: bench.hour, cycle: false, weather: bench.weather, season: bench.season, seasonCycle: false, camera: bench.camera, autopilot: bench.kmh > 0, gears: "auto" };
   try {
     const raw = localStorage.getItem(STORE_KEY);
     if (raw) {
@@ -138,6 +144,7 @@ function loadSettings(): Settings {
 }
 
 function saveSettings(s: Settings) {
+  if (benchOf()) return;
   try {
     localStorage.setItem(STORE_KEY, JSON.stringify(s));
   } catch {
@@ -205,7 +212,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   const [weatherShown, setWeatherShown] = useState("clear");
   const hourRef = useRef(settings.hour);
   // the road you were on last time, or a new one
-  const [seed, setSeed] = useState(() => loadWorld()?.seed ?? 1 + Math.floor(Math.random() * 9999));
+  const [seed, setSeed] = useState(() => benchOf()?.seed ?? loadWorld()?.seed ?? 1 + Math.floor(Math.random() * 9999));
   const [loading, setLoading] = useState(true);
   const [load, setLoad] = useState<LoadView>(() => loadView({ road: 0, model: 0, sound: 0 }));
   /** The loading screen stays a moment after loading, fading out over the first frame. */
@@ -601,7 +608,10 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     void rig.audio.download((done, total) => (parts.sound = total ? done / total : 1)).then(() => (parts.sound = 1));
     scene.setGraphics(graphicsOf(settingsRef.current));
     // in development, or with ?debug in the address: lets a test drive measure the renderer
-    if (process.env.NODE_ENV !== "production" || new URLSearchParams(location.search).has("debug")) (window as unknown as { __cruise?: CruiseScene }).__cruise = scene;
+    if (process.env.NODE_ENV !== "production" || new URLSearchParams(location.search).has("debug")) {
+      (window as unknown as { __cruise?: CruiseScene }).__cruise = scene;
+      (window as unknown as { __bench?: object }).__bench = { reset: () => scene.timings.reset(), report: () => benchReport(scene.timings) };
+    }
     const { sim, audio, ambience, input } = rig;
     const tyreSound: TyreSound = { slide: 0, surface: "road" };
     const resize = () => scene.resize(canvas.clientWidth || 1, canvas.clientHeight || 1, Math.min(window.devicePixelRatio || 1, maxPixelRatio()));
@@ -615,8 +625,10 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     let lastUi = 0;
     const hold = new SpeedHold();
     // back where you left off, on the same road
-    const was = loadWorld();
+    const bench = benchOf();
+    const was = bench ? null : loadWorld();
     let tripS = 0;
+    if (bench) setKmhRef.current = bench.kmh;
     if (was && was.seed === seed) {
       scene.restore(was.place);
       scene.trip = was.tripM;
@@ -651,7 +663,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       setJourney({ ...journey, cars: { ...journey.cars }, places: { ...journey.places } });
       try { saveJourney(localStorage, journey); } catch {}
       saveOdometer(vehicle.id, odoRef.current);
-      saveWorld({ seed, place: scene.placeNow, tripM: scene.trip, tripS });
+      if (!bench) saveWorld({ seed, place: scene.placeNow, tripM: scene.trip, tripS });
       void saveTiles(seed, scene.takeFreshTiles());
       scene.timings.end("save", saveAt);
     };
@@ -680,6 +692,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       await finishWarmup(scene.precompile(), unavailable, PRECOMPILE_WAIT_MS);
       if (cancelled) return;
       ready = true;
+      if (bench && bench.kmh > 0) rig.press();
       setLoading(false);
       last = performance.now();
       presentationAt = last + OVERLAY_SETTLE_MS;
@@ -730,7 +743,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       scene.pace(now - last, gate.targetMs(cap));
       // clamped at 0: a frame's timestamp can be a little before the performance.now() it started from
       const frameDt = Math.max(0, (now - last) / 1000);
-      const dt = scene.simulationDelta(frameDt);
+      const dt = bench ? (scene.paused ? 0 : BENCH_DT) : scene.simulationDelta(frameDt);
       last = now;
       frames++;
       scene.timings.tick(now);
