@@ -87,7 +87,8 @@ export class RoadReflection {
             float alignment = dot(normalize(fromLamp), normalize(vRetroWorld - cameraPosition));
             float returnLobe = smoothstep(0.94, 0.997, alignment);
             float distanceFade = 1.0 - smoothstep(uRetroRange.x, uRetroRange.y, length(fromLamp));
-            return textureLod(uRetroProjection, beamUv, 0.0).r * returnLobe * distanceFade;
+            float retro = textureLod(uRetroProjection, beamUv, 0.0).r * returnLobe * distanceFade;
+            ${markings ? "return min(retro, 0.72);" : "return retro;"}
           }`)
         .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
           ${markings ? `

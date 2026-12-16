@@ -28,7 +28,8 @@ export function beamTransmission(beam: Beam, right: number, up: number): number 
   const sides = 1 - smoothstep(core, spread, Math.abs(right));
   const hotspot = smoothstep(-0.115, -0.03, up) ** 2;
   const foreground = 0.065 * smoothstep(-0.29, -0.09, up);
-  const lower = foreground + (1 - foreground) * hotspot;
+  const near = 0.22 * smoothstep(-0.3, -0.11, up) * (1 - smoothstep(-0.075, -0.03, up));
+  const lower = Math.max(foreground + (1 - foreground) * hotspot, near);
   if (beam === "high") {
     const upper = (1 - smoothstep(0.035, 0.21, up)) * smoothstep(-0.04, 0.01, up);
     return sides * (lower * (1 - smoothstep(-0.017, 0.015, up)) + 0.23 * upper);

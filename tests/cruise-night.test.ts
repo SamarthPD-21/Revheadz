@@ -113,6 +113,12 @@ describe("night driving", () => {
       expect(illumination("low", metres, -1.8)).toBeGreaterThan(hot * 0.45);
       expect(illumination("low", metres, 1.8)).toBeGreaterThan(hot * 0.45);
     }
+    const near = [5, 8, 10, 15, 20].map((metres) => illumination("low", metres));
+    for (const value of near) expect(value).toBeGreaterThan(hot * 0.5);
+    for (let i = 1; i < near.length; i++) expect(Math.abs(near[i] - near[i - 1])).toBeLessThan(hot * 0.8);
+    expect(illumination("low", 8, -1.8)).toBeGreaterThan(hot * 0.35);
+    expect(illumination("low", 8, 1.8)).toBeGreaterThan(hot * 0.35);
+    expect(illumination("high", 8)).toBeGreaterThan(hot * 0.5);
     const tail = [35, 50, 65, 70, 75, 80, 82].map((metres) => illumination("low", metres));
     for (let i = 1; i < tail.length; i++) expect(tail[i]).toBeLessThan(tail[i - 1]);
     expect(tail[3]).toBeGreaterThan(hot * 0.02);
