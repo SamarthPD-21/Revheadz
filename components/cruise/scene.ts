@@ -1,5 +1,6 @@
 import { FrameTimings } from "./frameTimings";
 import { GpuTimer } from "./gpuTimer";
+import { ProgramWatch } from "./programWatch";
 import { JourneyScenery } from "./journeyScenery";
 import { ShadowDirty } from "../../lib/cruise/shadowDirty";
 import { RoadFeedback, speedBlurAmount, windBuffet } from "../../lib/cruise/roadFeel";
@@ -137,7 +138,10 @@ export class CruiseScene {
   private readonly shadowInputs = new Float64Array(24);
   /** Set only with ?debug: asynchronous GPU frame timing, and renderer counters that survive composer passes. */
   gpuTimer: GpuTimer | null = null;
+  programWatch: ProgramWatch | null = null;
+  private watchFrame = 0;
   enableGpuProfiling(): void {
+    this.programWatch = new ProgramWatch();
     this.gpuTimer = GpuTimer.create(this.renderer.getContext() as WebGL2RenderingContext);
     this.renderer.info.autoReset = false;
   }
@@ -414,6 +418,7 @@ export class CruiseScene {
       /* the first frame compiles them instead */
     } finally {
       this.setBeamActive(shown);
+      if (draw) this.programWatch?.baseline(this.renderer.info.programs);
       this.scene.remove(samples);
       for (const mesh of samples.children) if (mesh instanceof THREE.InstancedMesh) mesh.dispose();
       (samples.children[0] as THREE.Mesh).geometry.dispose();
@@ -819,6 +824,7 @@ export class CruiseScene {
     }
     else this.renderer.render(this.scene, this.camera);
     this.gpuTimer?.end();
+    this.programWatch?.poll(this.renderer.info.programs, ++this.watchFrame);
     this.timings.end("render", renderAt);
   }
 
