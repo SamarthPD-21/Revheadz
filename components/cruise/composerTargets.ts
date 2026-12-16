@@ -1,4 +1,5 @@
 import type { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import type { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 
 /**
  * Only the scene render needs multisampling. It always lands in renderTarget2; the fullscreen
@@ -16,4 +17,15 @@ export function setSceneSamples(composer: EffectComposer, samples: number): void
 export function pinSceneTarget(composer: EffectComposer): void {
   composer.readBuffer = composer.renderTarget2;
   composer.writeBuffer = composer.renderTarget1;
+}
+
+/** Fullscreen passes never depth-test, so the ping-pong target and the bloom chain need no depth buffer. Call before the first render. */
+export function dropPostDepth(composer: EffectComposer, bloom: UnrealBloomPass): void {
+  const targets = [
+    composer.renderTarget1,
+    bloom.renderTargetBright,
+    ...bloom.renderTargetsHorizontal,
+    ...bloom.renderTargetsVertical,
+  ];
+  for (const t of targets) t.depthBuffer = false;
 }

@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { describe, expect, it } from "vitest";
-import { pinSceneTarget, setSceneSamples } from "../components/cruise/composerTargets";
+import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+import { dropPostDepth, pinSceneTarget, setSceneSamples } from "../components/cruise/composerTargets";
 
 const renderer = {
   getPixelRatio: () => 1,
@@ -22,5 +23,13 @@ describe("composer targets", () => {
     pinSceneTarget(c);
     expect(c.readBuffer).toBe(c.renderTarget2);
     expect(c.writeBuffer).toBe(c.renderTarget1);
+  });
+  it("keeps depth only on the scene target", () => {
+    const c = new EffectComposer(renderer);
+    const bloom = new UnrealBloomPass(new THREE.Vector2(64, 64), 0.3, 0.5, 0.9);
+    dropPostDepth(c, bloom);
+    const post = [c.renderTarget1, bloom.renderTargetBright, ...bloom.renderTargetsHorizontal, ...bloom.renderTargetsVertical];
+    expect(post.every((t) => !t.depthBuffer)).toBe(true);
+    expect(c.renderTarget2.depthBuffer).toBe(true);
   });
 });

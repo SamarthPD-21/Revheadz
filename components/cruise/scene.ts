@@ -12,7 +12,7 @@ import { NightRoad } from "./nightRoad";
 import { DistantLights } from "./distantLights";
 import * as THREE from "three";
 import { drivingSeason, freshSnow, snowfallGrip, winterGrip, type Season } from "../../lib/cruise/seasons";
-import { pinSceneTarget, setSceneSamples } from "./composerTargets";
+import { dropPostDepth, pinSceneTarget, setSceneSamples } from "./composerTargets";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
@@ -360,6 +360,7 @@ export class CruiseScene {
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.35, 0.55, 0.92);
+    dropPostDepth(this.composer, this.bloom);
     this.composer.addPass(this.bloom);
     this.composer.addPass(this.speedBlur);
     this.composer.addPass(new OutputPass());
