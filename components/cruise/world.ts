@@ -19,6 +19,7 @@ import { HIGHWAY_HALF, ROAD_HALF, ROAD_SECTION, STEP, WATER_Y, rightOf, roadHalf
 import { abutmentBlend, bridgeAt, bridgeClearance, vergeSection, vergeHeight } from "../../lib/cruise/verge";
 import { GroundProbe, GRID_M } from "../../lib/cruise/ground";
 import { Landscape, RoadDistance, WILD_M, TERRAIN_VERSION, roadsideClearance } from "../../lib/cruise/terrain";
+import type { TileData } from "../../lib/cruise/tileJob";
 
 /** Near ground comes in square tiles this wide, m, with this many quads a side (4 m apart). */
 const TILE = 160;
@@ -94,19 +95,7 @@ const REACH = 180;
 /** Instances per kind, at most. */
 const CAP: Record<TreeKind, number> = { pine: 18000, broad: 18000, bush: 12000, rock: 12000, grass: 16000, flower: 1600 };
 
-/**
- * A built tile's ground, kept so it never has to be worked out again: heights (with their
- * border), colours, and every tree, bush and rock (grass is cheap to redo from these). Saved
- * in the browser between visits by the cruise screen.
- */
-export interface TileData {
-  version: number;
-  hs: Float32Array;
-  cols: Float32Array;
-  plants: Record<"pine" | "broad" | "bush" | "rock", Float32Array>;
-  /** How much road had been laid when it was built (road laid near it since makes it stale). */
-  roadSamples: number;
-}
+export type { TileData };
 
 interface PlantBand {
   x: number;
