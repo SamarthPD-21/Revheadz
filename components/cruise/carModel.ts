@@ -1,5 +1,4 @@
 import * as THREE from "three";
-import { rearRoadLight } from "./carLighting";
 import { fitHeadlamps, headlampMaterial } from "./carHeadlamps";
 import type { ExhaustOutlet } from "./effects";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
@@ -84,6 +83,7 @@ export interface CarModel {
   /** Each turns about its own z axis; radius for working out its spin from the distance. */
   wheels: CarWheel[];
   tail: THREE.MeshStandardMaterial;
+  reverseLenses?: readonly THREE.MeshStandardMaterial[];
   head: THREE.MeshStandardMaterial;
   /** Where the headlights sit, for the beams (car space). */
   headlights: THREE.Vector3[];
@@ -736,7 +736,6 @@ export function buildCar(cfg: VehicleConfig): CarModel {
     const projectors = fitHeadlamps(body, head, headlights, length);
     if (projectors) own.push(projectors);
   }
-  if (kind !== "formula") rearRoadLight(body, tail, new THREE.Vector3(-0.03, 0.5, 0));
 
   return {
     root,

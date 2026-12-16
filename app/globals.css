@@ -1097,6 +1097,7 @@ a.mode-card:hover, a.mode-card:focus-visible { border-color: #52525b; }
 }
 /* the HUD steps aside when nothing has moved for a while; H hides it all */
 .cruise-fade { transition: opacity 600ms ease; }
+.cruise[data-night="1"] :is(.cruise-fade, .cruise-cluster) { opacity: 0.88; }
 .cruise[data-idle="1"] .cruise-fade { opacity: 0; pointer-events: none; }
 .cruise[data-idle="1"] .cruise-cluster { opacity: 0.55; }
 /* on a touch screen a faded header still takes the tap: with no hover to bring it back first,

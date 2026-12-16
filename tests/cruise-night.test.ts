@@ -10,12 +10,22 @@ import { Landscape } from "../lib/cruise/terrain";
 import { smoothstep } from "../lib/cruise/noise";
 import { bridgeAt } from "../lib/cruise/verge";
 import { RoadReflection } from "../components/cruise/roadReflection";
+import { CarReflections } from "../components/cruise/carEnvironment";
+import { isReverseLightMaterial } from "../components/cruise/carGltf";
+import { roadMarkingMask } from "../components/cruise/world";
 
 describe("night driving", () => {
   it("defaults old settings to automatic low beams", () => {
     const restored = { ...DEFAULTS, ...{ hour: 12, weather: "clear" } };
     expect(restored.headlights).toBe("auto");
     expect(restored.beam).toBe("low");
+  });
+
+  it("recognizes named and model-specific white reverse lamps", () => {
+    expect(isReverseLightMaterial("reverse_light", "amg_c63")).toBe(true);
+    expect(isReverseLightMaterial("White_Lights", "porsche_gt3rs")).toBe(true);
+    expect(isReverseLightMaterial("white_lights", "skyline_r34")).toBe(true);
+    expect(isReverseLightMaterial("White", "supra_mk4")).toBe(false);
   });
 
   it("switches automatic lamps on from dusk through dawn using sun altitude", () => {
@@ -117,6 +127,68 @@ describe("night driving", () => {
     expect(illumination("high", 156)).toBe(0);
   });
 
+  it("keeps the tail pool on asphalt, behind the car, and separate from headlight projection", () => {
+    const reflection = new RoadReflection();
+    const asphalt = new THREE.MeshStandardMaterial();
+    const stud = new THREE.MeshStandardMaterial();
+    const markings = new THREE.Texture();
+    reflection.apply(asphalt, 3, markings);
+    reflection.apply(stud, 5);
+    const compile = (material: THREE.Material) => {
+      const shader = {
+        uniforms: {}, vertexShader: "#include <common>",
+        fragmentShader: "#include <common>\n#include <emissivemap_fragment>",
+      } as Parameters<typeof material.onBeforeCompile>[0];
+      material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+      return shader;
+    };
+    const road = compile(asphalt);
+    expect(compile(stud).uniforms.uTailPool).toBeUndefined();
+    expect(road.fragmentShader).toContain("1.0 - texture2D(uRoadMarkings");
+    expect(road.fragmentShader).toContain("vec2(0.42, 0.34)");
+    expect(road.fragmentShader).toContain("smoothstep(0.6, 1.0, radius)");
+    expect(road.fragmentShader).toContain("falloff * falloff * heightFade * asphalt");
+    const position = new THREE.Vector3(10, 5, 20);
+    reflection.updateTail(position, Math.PI / 2, 4, 1, 0);
+    const pool = road.uniforms.uTailPool.value;
+    expect(pool.x).toBeCloseTo(10);
+    expect(pool.y).toBe(5);
+    expect(pool.z).toBeCloseTo(17.1);
+    const running = pool.w;
+    expect(running).toBeGreaterThan(0);
+    expect(running).toBeLessThan(0.01);
+    reflection.turnOff();
+    expect(pool.w).toBe(running);
+    reflection.updateTail(position, Math.PI / 2, 4, 1, 1);
+    expect(pool.w).toBeGreaterThan(running * 5);
+    expect(pool.w).toBeLessThan(0.07);
+    reflection.updateTail(position, Math.PI / 2, 4, 0, 0);
+    expect(pool.w).toBe(0);
+  });
+
+  it("builds a marking-only mask so tail glow cannot run along the road edges", () => {
+    const fillColors: string[] = [];
+    const context = {
+      fillStyle: "",
+      fillRect(this: { fillStyle: string }) { fillColors.push(this.fillStyle); },
+    } as unknown as CanvasRenderingContext2D;
+    const canvas = {
+      width: 0,
+      height: 0,
+      getContext: () => context,
+    } as unknown as HTMLCanvasElement;
+    vi.stubGlobal("document", { createElement: () => canvas });
+    try {
+      const mask = roadMarkingMask(4, false, false);
+      expect(fillColors[0]).toBe("#000");
+      expect(fillColors.slice(1)).toEqual(["#fff", "#fff", "#fff"]);
+      expect(mask.image).toBe(canvas);
+      mask.dispose();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("skips beam updates and removes the spotlight and target in daylight or with lamps off", () => {
     const scene = new THREE.Scene();
     const beamLight = new THREE.SpotLight();
@@ -124,27 +196,34 @@ describe("night driving", () => {
     const body = new THREE.Group();
     const transform = vi.spyOn(body, "localToWorld");
     const light = { elevation: -15, night: 1, wet: 0 };
+    const reverseLens = new THREE.MeshStandardMaterial({ emissive: 0xffffff, emissiveIntensity: 0 });
     const cruise = Object.assign(Object.create(CruiseScene.prototype), {
       scene, beamLight, beamMaps, beamOrigin: new THREE.Vector3(1, 0.68, 0),
-      car: { body, head: { emissiveIntensity: 0 }, tail: { emissiveIntensity: 0 } },
-      atmo: { light }, nightRoad: { update() {} }, weather: FIXED_WEATHER.clear,
+      car: { body, length: 4, head: { emissiveIntensity: 0 }, tail: { emissiveIntensity: 0 }, reverseLenses: [reverseLens] },
+      carRoot: new THREE.Group(), reflections: new CarReflections(),
+      atmo: { light }, nightRoad: { update() {}, lampStrength() { return 0.5; } }, weather: FIXED_WEATHER.clear,
       world: { roadReflection: new RoadReflection() },
       headlights: "on", beam: "low", yaw: 0, tiltP: 0,
     });
-    const drive = { ignition: true, brake: 0 };
+    const drive = { ignition: true, brake: 0, reverse: false };
 
     cruise.updateLights(drive);
     expect(transform).toHaveBeenCalledTimes(1);
     expect(scene.children).toEqual([beamLight, beamLight.target]);
     expect(beamLight.castShadow).toBe(false);
+    expect(reverseLens.emissiveIntensity).toBe(0);
+    expect(cruise.reflections.streetStrength.value).toBe(0.5);
 
     Object.assign(light, { elevation: 40, night: 0 });
     cruise.beam = "high";
+    drive.reverse = true;
     cruise.updateLights(drive);
     expect(transform).toHaveBeenCalledTimes(1);
     expect(scene.children).toHaveLength(0);
     expect(cruise.car.head.emissiveIntensity).toBeGreaterThan(0.05);
     expect(beamLight.map).toBe(beamMaps.low);
+    expect(reverseLens.emissiveIntensity).toBeGreaterThan(0);
+    expect(cruise.reflections.streetStrength.value).toBe(0);
 
     Object.assign(light, { elevation: -15, night: 1 });
     cruise.updateLights(drive);
@@ -154,6 +233,9 @@ describe("night driving", () => {
     cruise.updateLights(drive);
     expect(transform).toHaveBeenCalledTimes(2);
     expect(scene.children).toHaveLength(0);
+    drive.ignition = false;
+    cruise.updateLights(drive);
+    expect(reverseLens.emissiveIntensity).toBe(0);
     beamMaps.low.dispose();
     beamMaps.high.dispose();
   });
@@ -197,6 +279,11 @@ describe("night driving", () => {
     }
     const heads = lamps.group.children[2] as THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
     expect(heads.material.emissiveIntensity).toBe(3);
+    const anchor = new THREE.Vector3().fromArray(heads.instanceMatrix.array, 12);
+    const direction = new THREE.Vector3();
+    expect(lamps.lampStrength(anchor.clone().add(new THREE.Vector3(0, -6, 0)), direction)).toBeGreaterThan(0.7);
+    expect(direction.toArray()).toEqual([0, 1, 0]);
+    expect(lamps.lampStrength(anchor.clone().addScalar(50_000), direction)).toBe(0);
     lamps.update(1500, 0);
     expect(heads.material.emissiveIntensity).toBe(0);
     expect(lamps.group.children[3].visible).toBe(false);

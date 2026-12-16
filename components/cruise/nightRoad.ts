@@ -126,6 +126,25 @@ export class NightRoad {
     this.heads.computeBoundingSphere();
   }
 
+  lampStrength(position: THREE.Vector3, direction: THREE.Vector3): number {
+    const matrices = this.heads.instanceMatrix.array;
+    let closest = 18 ** 2;
+    let strength = 0;
+    for (let i = 0; i < this.heads.count; i++) {
+      const offset = i * 16 + 12;
+      const x = matrices[offset] - position.x;
+      const y = matrices[offset + 1] - position.y;
+      const z = matrices[offset + 2] - position.z;
+      const distance = x * x + y * y + z * z;
+      if (distance >= closest) continue;
+      closest = distance;
+      const fade = 1 - distance / (18 ** 2);
+      strength = fade * fade;
+      direction.set(x, y, z).normalize();
+    }
+    return strength;
+  }
+
   private updateStuds(s: number, projects: boolean): void {
     this.studs.visible = projects;
     if (!projects) return;

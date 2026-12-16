@@ -1,6 +1,5 @@
 import * as THREE from "three";
 import { describe, expect, it, vi } from "vitest";
-import { rearRoadLight } from "../components/cruise/carLighting";
 import { Atmosphere } from "../components/cruise/atmosphere";
 import { carLightLevels, CarReflections } from "../components/cruise/carEnvironment";
 
@@ -10,6 +9,7 @@ vi.mock("three", async (original) => {
     ...three,
     PMREMGenerator: class {
       fromScene() { return { texture: new three.Texture(), dispose() {} }; }
+      dispose() {}
     },
   };
 });
@@ -73,6 +73,12 @@ describe("car lighting in the world", () => {
       const shader = { uniforms: {}, fragmentShader: "#include <lights_fragment_end>" } as Parameters<typeof material.onBeforeCompile>[0];
       material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
       expect(shader.fragmentShader.match(/irradiance \+= carBounce/g)).toHaveLength(1);
+      expect(shader.fragmentShader).toContain("BRDF_GGX_Clearcoat(lampDir");
+      expect(shader.uniforms.carStreetDirection).toBe(reflections.streetDirection);
+      expect(shader.uniforms.carStreetStrength).toBe(reflections.streetStrength);
+      expect(shader.fragmentShader).toContain("BRDF_GGX_Clearcoat(moonDir");
+      expect(shader.uniforms.carMoonDirection).toBe(reflections.moonDirection);
+      expect(shader.uniforms.carMoonStrength).toBe(reflections.moonStrength);
       reflections.setLight(-15, new THREE.Color(0.02, 0.03, 0.1));
       expect(shader.uniforms.carSky.value.r).toBeGreaterThan(0.2);
       reflections.setLight(55, new THREE.Color(0.6, 0.7, 1));
@@ -89,23 +95,25 @@ describe("car lighting in the world", () => {
     await ready;
   });
 
-  it("casts a soft red rear beam that follows the brake lens without a shadow pass", () => {
-    const body = new THREE.Group();
-    const tail = new THREE.MeshStandardMaterial({ emissiveIntensity: 0.05 });
-    const light = rearRoadLight(body, tail, new THREE.Vector3(0, 0.5, 0));
-    expect(light.intensity).toBe(0);
-    tail.emissiveIntensity = 1.75;
-    const running = light.intensity;
-    tail.emissiveIntensity += 3.2;
-    expect(light.intensity).toBeGreaterThan(running * 2);
-    expect(light.penumbra).toBe(1);
-    expect(light.castShadow).toBe(false);
-    body.position.set(10, 2, 5);
-    body.rotation.y = Math.PI / 2;
-    body.updateMatrixWorld(true);
-    const origin = light.getWorldPosition(new THREE.Vector3());
-    const target = light.target.getWorldPosition(new THREE.Vector3());
-    expect(target.y).toBeLessThan(origin.y);
-    expect(target.z).toBeGreaterThan(origin.z);
+  it("keeps the moonlight aligned with the visible moon as the car moves", () => {
+    const atmosphere = new Atmosphere({ toneMappingExposure: 1 } as THREE.WebGLRenderer);
+    Object.assign(atmosphere, { flare: Object.assign(new THREE.Group(), { dispose() {} }) });
+    atmosphere.set(22.5, "clear", new THREE.Scene());
+    const environmentMoon = (atmosphere as unknown as { environmentMoon: THREE.Mesh<THREE.CircleGeometry, THREE.ShaderMaterial> }).environmentMoon;
+    expect(environmentMoon.parent).toBe((atmosphere as unknown as { envScene: THREE.Scene }).envScene);
+    expect(environmentMoon.material.uniforms.opacity.value).toBeGreaterThan(0);
+    const offset = new THREE.Vector3();
+    for (const focus of [new THREE.Vector3(20, 5, 10), new THREE.Vector3(-800, 50, 900)]) {
+      atmosphere.follow(focus, focus);
+      const light = new THREE.Vector3().subVectors(atmosphere.moon.position, atmosphere.moon.target.position);
+      expect(light.y).toBeGreaterThan(0);
+      if (offset.lengthSq()) expect(light.distanceTo(offset)).toBeCloseTo(0);
+      offset.copy(light);
+    }
+    expect(atmosphere.moon.intensity).toBeGreaterThan(0);
+    expect(atmosphere.moon.castShadow).toBe(false);
+    atmosphere.set(12.5, "clear", new THREE.Scene());
+    expect(environmentMoon.material.uniforms.opacity.value).toBe(0);
+    atmosphere.dispose();
   });
 });

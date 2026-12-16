@@ -65,11 +65,13 @@ function paintRoadMarkings(ctx: CanvasRenderingContext2D, width: number, height:
   }
 }
 
-function roadMarkingMask(anisotropy: number, solid: boolean, highway: boolean): THREE.CanvasTexture {
+export function roadMarkingMask(anisotropy: number, solid: boolean, highway: boolean): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
   canvas.width = 512;
   canvas.height = 128;
   const ctx = canvas.getContext("2d", { alpha: false })!;
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.fillStyle = "#fff";
   paintRoadMarkings(ctx, canvas.width, canvas.height, solid, highway);
   const mask = new THREE.CanvasTexture(canvas);

@@ -62,6 +62,7 @@ export class Atmosphere {
   private readonly night: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
   private readonly stars: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
   private readonly moonDisc: THREE.Mesh<THREE.CircleGeometry, THREE.ShaderMaterial>;
+  private readonly environmentMoon: THREE.Mesh<THREE.CircleGeometry, THREE.ShaderMaterial>;
   private readonly clouds: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
   /** A band of haze along the horizon, the fog's colour, so distant land melts into the sky. */
   private readonly haze: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
@@ -82,6 +83,7 @@ export class Atmosphere {
   shadows: "off" | "on" | "high" = "on";
   readonly light: Light = { elevation: 30, night: 0, fog: DAY_FOG.clone(), wet: 0 };
   private readonly sunDir = new THREE.Vector3();
+  private readonly moonOffset = new THREE.Vector3();
   private readonly shadowFocus = new THREE.Vector3();
   private readonly cloudNoise: THREE.DataTexture;
 
@@ -188,6 +190,9 @@ export class Atmosphere {
       transparent: true, depthWrite: false,
     }));
     this.group.add(this.moonDisc);
+    this.environmentMoon = new THREE.Mesh(this.moonDisc.geometry, this.moonDisc.material.clone());
+    this.environmentMoon.name = "moon reflection";
+    this.environmentMoon.scale.setScalar(0.25);
 
     // clouds: one wide layer high overhead, its shapes drawn per pixel from noise in world space
     // (so they stay put as you drive under them, drifting on the wind), lit by the sun
@@ -285,6 +290,7 @@ export class Atmosphere {
     this.pmrem = new THREE.PMREMGenerator(renderer);
     this.envScene.add(new Sky());
     this.envScene.add(this.envGround);
+    this.envScene.add(this.environmentMoon);
   }
 
   /** Sets the hour, weather and reflections. */
@@ -325,7 +331,7 @@ export class Atmosphere {
     this.flare.visible = elevation > 1 && cloudy < 0.5;
     const flareScale = weather === "changing" ? 1 - smoothstep(0, 0.5, cloudy) : 1;
     this.flareElements.forEach(({ element, size }) => { element.size = size * flareScale; });
-    this.moon.position.copy(this.sunDir).multiplyScalar(-60).setY(Math.abs(this.sunDir.y) * 60 + 20);
+    this.moonOffset.copy(this.sunDir).multiplyScalar(-60).setY(Math.abs(this.sunDir.y) * 60 + 20);
     // (a moonlit night: enough cool light to read the hills and the road edge by)
     this.moon.intensity = (0.06 + 0.3 * (0.5 + 0.5 * Math.cos(this.moonDisc.material.uniforms.phase.value))) * night * (1 - cloudy * 0.8);
 
@@ -377,8 +383,12 @@ export class Atmosphere {
     (this.night.material.uniforms.horizon.value as THREE.Color).copy(fog).lerp(HORIZON, 0.5);
     this.stars.material.opacity = night * (1 - cloudy);
     this.moonDisc.material.uniforms.opacity.value = night * (1 - cloudy * 0.8);
-    this.moonDisc.position.copy(this.moon.position).normalize().multiplyScalar(3900);
+    this.moonDisc.position.copy(this.moonOffset).normalize().multiplyScalar(3900);
     this.moonDisc.lookAt(0, 0, 0);
+    this.environmentMoon.material.uniforms.phase.value = this.moonDisc.material.uniforms.phase.value;
+    this.environmentMoon.material.uniforms.opacity.value = this.moonDisc.material.uniforms.opacity.value;
+    this.environmentMoon.position.copy(this.moonOffset).normalize().multiplyScalar(975);
+    this.environmentMoon.lookAt(0, 0, 0);
 
     // the eye adjusts: as the light on the ground falls (low sun, twilight, cloud) the exposure opens
     // up to keep the road readable, until it's properly night, which is left dark
@@ -514,6 +524,7 @@ export class Atmosphere {
     this.sun.target.position.copy(this.shadowFocus);
     this.sun.position.copy(this.sunDir).multiplyScalar(120).add(this.shadowFocus);
     this.sun.target.updateMatrixWorld();
+    this.moon.position.copy(this.moonOffset).add(focus);
     this.moon.target.position.copy(focus);
     this.moon.target.updateMatrixWorld();
   }
@@ -540,5 +551,6 @@ export class Atmosphere {
     this.clouds.material.dispose();
     this.cloudNoise.dispose();
     this.moonDisc.material.dispose();
+    this.environmentMoon.material.dispose();
   }
 }

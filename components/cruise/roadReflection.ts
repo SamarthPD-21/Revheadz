@@ -11,6 +11,18 @@ export class RoadReflection {
   private readonly projection = { value: null as THREE.Texture | null };
   private readonly range = { value: new THREE.Vector2() };
   private readonly power = { value: 0 };
+  private readonly tailPool = { value: new THREE.Vector4() };
+  private readonly tailHeading = { value: new THREE.Vector2() };
+
+  updateTail(position: THREE.Vector3, heading: number, length: number, running: number, brake: number): void {
+    const power = 0.003 * running + 0.03 * brake;
+    this.tailPool.value.w = power;
+    if (power <= 0) return;
+    const x = Math.cos(heading), z = Math.sin(heading);
+    const behind = length * 0.5 + 0.9;
+    this.tailHeading.value.set(x, z);
+    this.tailPool.value.set(position.x - x * behind, position.y, position.z - z * behind, power);
+  }
 
   update(map: THREE.Texture, beam: Beam, origin: THREE.Vector3, target: THREE.Vector3, strength: number): void {
     this.origin.value.copy(origin);
@@ -39,7 +51,11 @@ export class RoadReflection {
       shader.uniforms.uRetroProjection = this.projection;
       shader.uniforms.uRetroRange = this.range;
       shader.uniforms.uRetroPower = this.power;
-      if (markings) shader.uniforms.uRoadMarkings = { value: markings };
+      if (markings) {
+        shader.uniforms.uRoadMarkings = { value: markings };
+        shader.uniforms.uTailPool = this.tailPool;
+        shader.uniforms.uTailHeading = this.tailHeading;
+      }
       shader.vertexShader = shader.vertexShader
         .replace("#include <common>", "#include <common>\nvarying vec3 vRetroWorld;")
         .replace("#include <project_vertex>", `#include <project_vertex>
@@ -55,7 +71,11 @@ export class RoadReflection {
           uniform vec2 uRetroRange;
           uniform float uRetroPower;
           uniform sampler2D uRetroProjection;
-          ${markings ? "uniform sampler2D uRoadMarkings;" : ""}
+          ${markings ? `
+          uniform sampler2D uRoadMarkings;
+          uniform vec4 uTailPool;
+          uniform vec2 uTailHeading;
+          ` : ""}
 
           float roadRetroreflection() {
             vec3 fromLamp = vRetroWorld - uRetroOrigin;
@@ -70,6 +90,20 @@ export class RoadReflection {
             return textureLod(uRetroProjection, beamUv, 0.0).r * returnLobe * distanceFade;
           }`)
         .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
+          ${markings ? `
+          if (uTailPool.w > 0.0) {
+            vec3 offset = vRetroWorld - uTailPool.xyz;
+            vec2 local = vec2(dot(offset.xz, uTailHeading),
+              dot(offset.xz, vec2(-uTailHeading.y, uTailHeading.x))) / vec2(0.42, 0.34);
+            float radius = dot(local, local);
+            float falloff = (1.0 - smoothstep(0.6, 1.0, radius)) * exp(-radius * 2.0);
+            if (falloff > 0.0) {
+              float asphalt = 1.0 - texture2D(uRoadMarkings, vMapUv).r;
+              float heightFade = 1.0 - smoothstep(0.35, 1.0, abs(offset.y));
+              totalEmissiveRadiance += vec3(1.0, 0.035, 0.018)
+                * (uTailPool.w * falloff * falloff * heightFade * asphalt);
+            }
+          }` : ""}
           if (uRetroPower > 0.0) {
             float mask = ${markings ? "texture2D(uRoadMarkings, vMapUv).r" : "1.0"};
             if (mask > 0.0) totalEmissiveRadiance += ${markings ? "vec3(0.95, 0.95, 0.89)" : "diffuseColor.rgb"}

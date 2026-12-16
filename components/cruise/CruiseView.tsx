@@ -201,6 +201,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   const [settings, setSettings] = useState<Settings>(() => loadSettings());
   const settingsRef = useRef(settings);
   const [hourShown, setHourShown] = useState(settings.hour);
+  const [nightHud, setNightHud] = useState(false);
   const [weatherShown, setWeatherShown] = useState("clear");
   const hourRef = useRef(settings.hour);
   // the road you were on last time, or a new one
@@ -902,6 +903,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         lastUi = now;
         if (flowGlowRef.current) flowGlowRef.current.style.opacity = String(flow.value);
         setHourShown(hourRef.current);
+        setNightHud(scene.night >= 0.5);
         setWeatherShown(scene.weather.label);
         setTrip({ m: scene.trip, s: tripS });
         setAdviceShown(Math.round(advice / 5) * 5);
@@ -996,7 +998,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       if (!link || failed || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || link.target === "_blank" || driveRef.current.metres < 5000) return;
       e.preventDefault(); e.stopPropagation();
       requestLeave(() => router.push(link.getAttribute("href")!));
-    }} ref={mainRef} className="drive cruise" onContextMenu={blockTouchMenu} data-controller={controllerUsed ? "1" : undefined} data-idle={idle && !settingsOpen ? "1" : undefined} data-hidden={hidden ? "1" : undefined} data-paused={settingsOpen ? "1" : undefined} style={{ "--accent": accent } as React.CSSProperties}>
+    }} ref={mainRef} className="drive cruise" onContextMenu={blockTouchMenu} data-controller={controllerUsed ? "1" : undefined} data-night={nightHud ? "1" : undefined} data-idle={idle && !settingsOpen ? "1" : undefined} data-hidden={hidden ? "1" : undefined} data-paused={settingsOpen ? "1" : undefined} style={{ "--accent": accent } as React.CSSProperties}>
       <canvas ref={canvasRef} className="cruise-canvas" aria-label={`Driving the ${vehicle.name} down an endless road`} />
       <div className="cruise-vignette" aria-hidden />
 

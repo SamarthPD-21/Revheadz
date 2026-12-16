@@ -1259,6 +1259,7 @@ export class CruiseScene {
   }
 
   get sunElevation(): number { return this.atmo.light.elevation; }
+  get night(): number { return this.atmo.light.night; }
 
   private setBeamActive(active: boolean): void {
     const beam = this.beamLight;
@@ -1273,16 +1274,34 @@ export class CruiseScene {
   }
 
   private updateLights(drive: Drive) {
-    const night = this.atmo.light.night;
+    const night = this.night;
     const dim = Math.max(night, this.atmo.light.wet * 0.6);
+    const enabled = headlightsOn(this.headlights, this.atmo.light.elevation, this.weather, drive.ignition);
     this.car.tail.emissiveIntensity = this.formula
       ? (drive.ignition ? 0.05 + this.atmo.light.wet * 2.5 : 0.05)
-      : (drive.ignition ? 0.35 + dim * 1.4 : 0.05) + drive.brake * 3.2;
-    const enabled = headlightsOn(this.headlights, this.atmo.light.elevation, this.weather, drive.ignition);
+      : (enabled ? 0.35 + dim * 1.4 : 0.05) + drive.brake * 3.2;
+    const reverseLenses = this.car.reverseLenses;
+    if (reverseLenses) {
+      const power = drive.ignition && drive.reverse ? 2.8 : 0;
+      for (let i = 0; i < reverseLenses.length; i++) reverseLenses[i].emissiveIntensity = power;
+    }
     this.car.head.emissiveIntensity = enabled ? 0.6 + Math.max(0.4, dim) * 4 : 0.05;
     const lamp = this.beamOrigin;
     const projects = enabled && this.atmo.light.elevation <= 0 && lamp !== null;
     this.nightRoad.update(this.s, night, projects);
+    const carPosition = this.carRoot.position;
+    this.reflections.streetStrength.value = night > 0
+      ? night * this.nightRoad.lampStrength(carPosition, this.reflections.streetDirection.value)
+      : 0;
+    const moon = (this.atmo as unknown as { moon?: THREE.DirectionalLight }).moon;
+    this.reflections.moonStrength.value = night > 0 && moon && moon.intensity > 0.01
+      ? Math.min(1, night * moon.intensity * 2.4)
+      : 0;
+    if (this.reflections.moonStrength.value > 0 && moon) {
+      this.reflections.moonDirection.value.copy(moon.position).sub(moon.target.position).normalize();
+    }
+    this.world.roadReflection.updateTail(carPosition, this.yaw, this.car.length,
+      enabled && !this.formula ? night : 0, this.formula ? 0 : night * drive.brake);
     this.setBeamActive(projects);
     if (!projects) {
       this.world.roadReflection.turnOff();

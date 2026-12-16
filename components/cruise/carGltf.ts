@@ -7,7 +7,6 @@ import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.j
 import { MODELS, type ModelEntry } from "../../lib/cruise/models";
 import { specOf } from "../../lib/cruise/specs";
 import type { VehicleConfig } from "../../lib/vehicles/types";
-import { rearRoadLight } from "./carLighting";
 import { fitHeadlamps, headlampMaterial } from "./carHeadlamps";
 import { finishBody } from "./carFinish";
 import { mountWheel, type CarModel } from "./carModel";
@@ -24,6 +23,19 @@ const outletCalibrations: Partial<Record<string, OutletCalibration[]>> =
   exhaustCalibration;
 // Centre and two concentric rings sampled from lenses baked into body textures.
 const lampCalibrations: Partial<Record<string, { head?: number[][]; tail?: number[][] }>> = lampSurfaces;
+const rearLampCovers: Partial<Record<string, readonly string[]>> = {
+  amg_c63: ["Material.005", "Material.015"],
+};
+const reverseLampMaterials: Partial<Record<string, readonly string[]>> = {
+  porsche_gt3rs: ["white_lights"],
+  skyline_r34: ["white_lights"],
+};
+
+export function isReverseLightMaterial(name: string, vehicleId: string): boolean {
+  const normalized = name.toLowerCase();
+  return /^(reverse|reversing|backup)[_ -]?(light|lamp|lens)/.test(normalized)
+    || reverseLampMaterials[vehicleId]?.includes(normalized) === true;
+}
 
 /**
  * Loads an authored car (a .glb) and turns it into the same CarModel the procedural builder
@@ -199,12 +211,25 @@ function fromScene(scene: THREE.Group, cfg: VehicleConfig, entry: ModelEntry): C
   const tail = new THREE.MeshStandardMaterial({ color: 0x5a0606, emissive: 0xff1a12, emissiveIntensity: 0.5, roughness: 0.3 });
   const paint = new THREE.MeshPhysicalMaterial({ color: new THREE.Color(cfg.ui.accent), metalness: 0.35, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.06 });
   const own = new Set<THREE.Material>([head, tail, paint]);
+  const reverseLenses = new Set<THREE.MeshStandardMaterial>();
   const replaced = new Set<THREE.Material>();
   const lensCentres: THREE.Vector3[] = [];
   const lensBounds = Array.from({ length: 2 }, () => new THREE.Box3());
   const lensVertex = new THREE.Vector3();
+  const covers = rearLampCovers[cfg.id];
   const swap = (m: THREE.Material): THREE.Material => {
     const n = m.name.toLowerCase();
+    if (isReverseLightMaterial(m.name, cfg.id) && m instanceof THREE.MeshStandardMaterial) {
+      reverseLenses.add(m);
+      m.emissive.set(0xffffff);
+      m.emissiveIntensity = 0;
+    }
+    if (covers?.includes(m.name) && m instanceof THREE.MeshStandardMaterial) {
+      m.transparent = true;
+      m.opacity = 0.25;
+      m.depthWrite = false;
+      m.forceSinglePass = true;
+    }
     const next = n.startsWith("tail") ? tail : n.startsWith("head") ? head : entry.repaint && n.startsWith("paint") ? paint : m;
     if (next !== m) replaced.add(m);
     else own.add(m);
@@ -226,7 +251,7 @@ function fromScene(scene: THREE.Group, cfg: VehicleConfig, entry: ModelEntry): C
   });
   for (const m of replaced) if (!own.has(m)) disposeMaterial(m);
   // lacquered paint and glass that reflects, so it doesn't look flat (the coats share the old textures)
-  const finish = finishBody(root, new Set([head, tail, paint]));
+  const finish = finishBody(root, new Set([head, tail, paint, ...reverseLenses]));
   for (const m of finish.replaced) {
     own.delete(m);
     m.dispose();
@@ -289,8 +314,6 @@ function fromScene(scene: THREE.Group, cfg: VehicleConfig, entry: ModelEntry): C
     });
   }
 
-  if (cfg.ui.silhouette !== "formula") rearRoadLight(body, tail, new THREE.Vector3(-0.03, 0.5, 0));
-
   // 5. a soft patch of shadow under it
   const blobMat = contactShadowMaterial();
   own.add(blobMat);
@@ -307,6 +330,7 @@ function fromScene(scene: THREE.Group, cfg: VehicleConfig, entry: ModelEntry): C
     wheels,
     head,
     tail,
+    reverseLenses: reverseLenses.size ? [...reverseLenses] : undefined,
     headlights,
     exhausts,
     length,
