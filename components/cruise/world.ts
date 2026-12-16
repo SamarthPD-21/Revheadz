@@ -8,9 +8,9 @@ import * as THREE from "three";
 import { SEASONS, type Season } from "../../lib/cruise/seasons";
 import { treeGeometry, treeMaterial, treeShape, type Tree } from "./trees";
 import { barrierMaterial } from "./barrierMaterials";
-import { sceneryDensity } from "../../lib/cruise/scenery";
 import { IMPOSTOR_SIZE, impostorMaterial, sceneryLod, sceneryTexture, sceneryTransition } from "./impostors";
-import { runSlice, sceneryBand, SCENERY_CELL, SCENERY_LOOKAHEAD } from "../../lib/cruise/streaming";
+import { selectPlantBatches, packPlantBatches } from "../../lib/cruise/plantBatches";
+import { runSlice, SCENERY_CELL, SCENERY_LOOKAHEAD } from "../../lib/cruise/streaming";
 import { mergeVertices, mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { gradientNoise, hash2, mulberry32, smoothstep } from "../../lib/cruise/noise";
 import { barrierAt, Barriers } from "../../lib/cruise/barriers";
@@ -1345,6 +1345,10 @@ export class World {
    * Refills the instanced plants from the tiles near the camera. Each tile's matrices were worked
    * out when it was built; only the close meadow and solid trees need their distance checked.
    */
+  private *tilePlants(kind: TreeKind) {
+    for (const tile of this.tiles.values()) yield { ix: tile.ix, iz: tile.iz, ready: tile.ready![kind] };
+  }
+
   private fillPlants() {
     this.plantsDirty = false;
     const refreshDistant = this.distantDirty;
@@ -1358,28 +1362,25 @@ export class World {
         const meadow = kind === "grass" || kind === "flower";
         const mats = mesh.instanceMatrix.array as Float32Array;
         const cols = mesh.instanceColor!.array as Float32Array;
-        const bands: { src: PlantBand; distance: number; count: number }[] = [];
+        const bands = selectPlantBatches({
+          tiles: this.tilePlants(kind),
+          camTile: this.camTile,
+          centre: this.plantCentre,
+          tileSize: TILE,
+          ringLimit: meadow ? this.range.grass : this.range.ring + 0.5,
+          meadow,
+          distant,
+          start,
+          end,
+          density: this.range.density,
+          reach: this.sceneryReach.value,
+          grassReach: 60,
+        });
+        const { takes, shadowCount } = packPlantBatches(bands, mesh.instanceMatrix.count, mesh.castShadow);
         let n = 0;
-        for (const tile of this.tiles.values()) {
-          const ring = Math.hypot(tile.ix - this.camTile.x, tile.iz - this.camTile.z);
-          if (ring > (meadow ? this.range.grass : this.range.ring + 0.5)) continue;
-          for (const src of tile.ready![kind]) {
-            const distance = Math.hypot(src.x - this.plantCentre.x, src.z - this.plantCentre.y);
-            if (meadow && distance > 60 + SCENERY_LOOKAHEAD + SCENERY_CELL / Math.SQRT2) continue;
-            const band = sceneryBand(distance, start, end);
-            if (!meadow && !distant && !band.near) continue;
-            const fromTileCentre = Math.hypot(src.x - (this.camTile.x + 0.5) * TILE, src.z - (this.camTile.z + 0.5) * TILE);
-            const density = distant ? Math.min(1, this.range.density * sceneryDensity(Math.max(0, fromTileCentre - TILE / Math.SQRT2 - SCENERY_CELL / Math.SQRT2), this.sceneryReach.value) + 0.04) : this.range.density;
-            const count = distant ? Math.ceil(src.cols.length / 3 * density) : Math.floor(src.cols.length / 3 * density + src.fraction);
-            if (!count) continue;
-            bands.push({ src, distance, count });
-          }
-        }
-        if (mesh.castShadow) bands.sort((a, b) => a.distance - b.distance);
-        let shadowCount = 0;
-        for (const { src, distance, count } of bands) {
-          const take = Math.min(mesh.instanceMatrix.count - n, count);
-          if (!take) break;
+        for (let b = 0; b < takes.length; b++) {
+          const src = bands[b].src;
+          const take = takes[b];
           mats.set(src.mats.subarray(0, take * 16), n * 16);
           cols.set(src.cols.subarray(0, take * 3), n * 3);
           if (distant) {
@@ -1387,7 +1388,6 @@ export class World {
             for (let i = 0; i < take; i++) ranks.setX(n + i, (i + src.fraction) / (src.cols.length / 3));
           }
           n += take;
-          if (distance <= 40 + SCENERY_CELL / Math.SQRT2 + SCENERY_LOOKAHEAD) shadowCount = n;
         }
         mesh.userData.shadowCount = shadowCount;
         mesh.count = n;
