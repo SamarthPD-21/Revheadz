@@ -610,7 +610,12 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     // in development, or with ?debug in the address: lets a test drive measure the renderer
     if (process.env.NODE_ENV !== "production" || new URLSearchParams(location.search).has("debug")) {
       (window as unknown as { __cruise?: CruiseScene }).__cruise = scene;
-      (window as unknown as { __bench?: object }).__bench = { reset: () => scene.timings.reset(), report: () => benchReport(scene.timings) };
+      const debug = new URLSearchParams(location.search).has("debug");
+      if (debug) scene.enableGpuProfiling();
+      (window as unknown as { __bench?: object }).__bench = {
+        reset: () => scene.timings.reset(),
+        report: () => ({ ...benchReport(scene.timings), gpuMs: scene.gpuTimer?.mean() ?? null, ...scene.counters() }),
+      };
     }
     const { sim, audio, ambience, input } = rig;
     const tyreSound: TyreSound = { slide: 0, surface: "road" };

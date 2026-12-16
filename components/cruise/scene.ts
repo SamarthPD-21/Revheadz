@@ -1,4 +1,5 @@
 import { FrameTimings } from "./frameTimings";
+import { GpuTimer } from "./gpuTimer";
 import { JourneyScenery } from "./journeyScenery";
 import { RoadFeedback, speedBlurAmount, windBuffet } from "../../lib/cruise/roadFeel";
 import { bridgeAt } from "../../lib/cruise/verge";
@@ -130,6 +131,17 @@ export class CruiseScene {
   private readonly world: World;
   readonly journeyScenery: JourneyScenery;
   readonly timings = new FrameTimings();
+  /** Set only with ?debug: asynchronous GPU frame timing, and renderer counters that survive composer passes. */
+  gpuTimer: GpuTimer | null = null;
+  enableGpuProfiling(): void {
+    this.gpuTimer = GpuTimer.create(this.renderer.getContext() as WebGL2RenderingContext);
+    this.renderer.info.autoReset = false;
+  }
+  /** Draw calls, triangles and live GPU resources for the last full frame. */
+  counters() {
+    const { render, memory, programs } = this.renderer.info;
+    return { calls: render.calls, triangles: render.triangles, points: render.points, lines: render.lines, geometries: memory.geometries, textures: memory.textures, programs: programs?.length ?? 0 };
+  }
   private readonly atmo: Atmosphere;
   private car: CarModel;
   private readonly reflections = new CarReflections();
@@ -781,8 +793,10 @@ export class CruiseScene {
     this.speedBlur.enabled = this.speedBlur.uniforms.amount.value > 0;
     this.bloom.enabled = this.bloomOn;
     const renderAt = this.timings.start();
+    if (this.gpuTimer) { this.renderer.info.reset(); this.gpuTimer.begin(); }
     if (this.bloomOn || this.speedBlur.enabled) this.composer.render(dt);
     else this.renderer.render(this.scene, this.camera);
+    this.gpuTimer?.end();
     this.timings.end("render", renderAt);
   }
 
