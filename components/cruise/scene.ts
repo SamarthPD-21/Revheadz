@@ -34,6 +34,7 @@ import { World, type Range } from "./world";
 import { ExhaustFlames, SkidMarks } from "./effects";
 import { KEEP_BEHIND, Progress, WrongWay } from "../../lib/cruise/progress";
 
+import { graphicsReport } from "./graphicsReport";
 import { type CameraMode } from "./cameraMode";
 import { CAMERA_ANGULAR_SPEED, CameraObstruction, FollowRig, CameraSpring, cameraClearFraction, cameraFloor, cameraShake, cameraSpeedFov, dampCritical, filmDuration, filmShot, orbitRecentering, type FilmShot, clampFollowPitch } from "../../lib/cruise/camera";
 export { CAMERA_MODES, type CameraMode } from "./cameraMode";
@@ -136,6 +137,10 @@ export class CruiseScene {
   enableGpuProfiling(): void {
     this.gpuTimer = GpuTimer.create(this.renderer.getContext() as WebGL2RenderingContext);
     this.renderer.info.autoReset = false;
+  }
+  /** Buffer size, samples, shadow map and a scenery fingerprint, for comparing runs. */
+  graphics() {
+    return graphicsReport(this.renderer, this.scene, [this.composer.renderTarget1, this.composer.renderTarget2]);
   }
   /** Draw calls, triangles and live GPU resources for the last full frame. */
   counters() {
