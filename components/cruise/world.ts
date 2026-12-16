@@ -714,28 +714,35 @@ export class World {
             // broad patches: greener and darker in some, sunnier in others
             c = mix(c, vec3(0.26, 0.205, 0.075), dry * green * 0.72);
             c = mix(c, c * vec3(0.61, 0.81, 0.72), lush * green * 0.8);
-            vec2 uv = vGround.xz / 9.0;
-            vec2 turn = mat2(0.8, -0.6, 0.6, 0.8) * uv * 0.57 + vec2(7.3, 2.1);
-            vec3 meadow = mix(texture2D(uGrass, uv).rgb, texture2D(uGrass, turn).rgb, smoothstep(0.25, 0.75, mottled));
-            vec3 soil = texture2D( uDirt, uv * 0.73 ).rgb;
-            vec3 rock = texture2D( uRock, vGround.xz / 18.0 ).rgb;
-            vec3 weights = pow( abs( normalize(vSlope) ), vec3(4.0) );
-            weights /= max(0.001, weights.x + weights.y + weights.z);
-            if (weights.y < 0.95) {
-              rock = rock * weights.y
-                + texture2D( uRock, vGround.zy / 18.0 ).rgb * weights.x
-                + texture2D( uRock, vGround.xy / 18.0 ).rgb * weights.z;
-            }
-            float strata = sin(vGround.y * 1.6 + clump * 2.5 + mottled);
-            rock *= 0.82 + 0.18 * smoothstep(-0.65, 0.3, strata);
+            vec3 gx = dFdx( vGround );
+            vec3 gy = dFdy( vGround );
             float slope = 1.0 - abs(normalize(vSlope).y);
             float stone = smoothstep(0.065 + mottled * 0.035, 0.28, slope);
             float verge = (1.0 - smoothstep(1.0, 6.5, vVerge)) * smoothstep(-1.0, 1.0, vVerge);
             c = mix(c, vec3(0.16, 0.14, 0.105), stone * 0.75);
             c = mix(c, vec3(0.15, 0.125, 0.067), verge * 0.55);
-            vec3 grain = mix(soil / vec3(0.24, 0.20, 0.14), meadow / vec3(0.16, 0.20, 0.10), green * (1.0 - verge * 0.8));
-            grain = mix(grain, rock / vec3(0.25), stone);
-            c *= mix(vec3(1.0), clamp(grain, vec3(0.25), vec3(2.4)), near * 0.92);
+            // the grain only counts while near > 0 (inside 480 m); explicit gradients keep the mips identical
+            if (near > 0.0) {
+              vec2 uv = vGround.xz / 9.0;
+              vec2 uvx = gx.xz / 9.0, uvy = gy.xz / 9.0;
+              mat2 rot = mat2(0.8, -0.6, 0.6, 0.8) * 0.57;
+              vec2 turn = rot * uv + vec2(7.3, 2.1);
+              vec3 meadow = mix(textureGrad(uGrass, uv, uvx, uvy).rgb, textureGrad(uGrass, turn, rot * uvx, rot * uvy).rgb, smoothstep(0.25, 0.75, mottled));
+              vec3 soil = textureGrad( uDirt, uv * 0.73, uvx * 0.73, uvy * 0.73 ).rgb;
+              vec3 rock = textureGrad( uRock, vGround.xz / 18.0, gx.xz / 18.0, gy.xz / 18.0 ).rgb;
+              vec3 weights = pow( abs( normalize(vSlope) ), vec3(4.0) );
+              weights /= max(0.001, weights.x + weights.y + weights.z);
+              if (weights.y < 0.95) {
+                rock = rock * weights.y
+                  + textureGrad( uRock, vGround.zy / 18.0, gx.zy / 18.0, gy.zy / 18.0 ).rgb * weights.x
+                  + textureGrad( uRock, vGround.xy / 18.0, gx.xy / 18.0, gy.xy / 18.0 ).rgb * weights.z;
+              }
+              float strata = sin(vGround.y * 1.6 + clump * 2.5 + mottled);
+              rock *= 0.82 + 0.18 * smoothstep(-0.65, 0.3, strata);
+              vec3 grain = mix(soil / vec3(0.24, 0.20, 0.14), meadow / vec3(0.16, 0.20, 0.10), green * (1.0 - verge * 0.8));
+              grain = mix(grain, rock / vec3(0.25), stone);
+              c *= mix(vec3(1.0), clamp(grain, vec3(0.25), vec3(2.4)), near * 0.92);
+            }
             if (uSeason > 1.5 && uSeason < 2.5) c = mix(c, vec3(0.27, 0.105, 0.025) * (0.7 + fine * 0.6), green * (0.24 + verge * 0.3));
             if (uSeason < 0.5) {
               c = mix(c, c * vec3(1.12, 1.42, 0.88), green * (1.0 - stone) * (1.0 - verge));
