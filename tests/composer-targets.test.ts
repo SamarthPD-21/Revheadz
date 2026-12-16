@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { describe, expect, it } from "vitest";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
-import { dropPostDepth, pinSceneTarget, setSceneSamples } from "../components/cruise/composerTargets";
+import { compileInSceneTarget, dropPostDepth, pinSceneTarget, setSceneSamples } from "../components/cruise/composerTargets";
 
 const renderer = {
   getPixelRatio: () => 1,
@@ -31,5 +31,22 @@ describe("composer targets", () => {
     const post = [c.renderTarget1, bloom.renderTargetBright, ...bloom.renderTargetsHorizontal, ...bloom.renderTargetsVertical];
     expect(post.every((t) => !t.depthBuffer)).toBe(true);
     expect(c.renderTarget2.depthBuffer).toBe(true);
+  });
+  it("compiles into the scene target and puts the previous target back", async () => {
+    const c = new EffectComposer(renderer);
+    c.swapBuffers();
+    let during: unknown = null;
+    let current: unknown = "canvas";
+    const r = {
+      getRenderTarget: () => current,
+      setRenderTarget: (t: unknown) => (current = t),
+      compileAsync: async () => {
+        during = current;
+        throw new Error("boom");
+      },
+    } as unknown as THREE.WebGLRenderer;
+    await expect(compileInSceneTarget(r, c, new THREE.Scene(), new THREE.PerspectiveCamera())).rejects.toThrow("boom");
+    expect(during).toBe(c.renderTarget2);
+    expect(current).toBe("canvas");
   });
 });

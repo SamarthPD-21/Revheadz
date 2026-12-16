@@ -13,7 +13,7 @@ import { NightRoad } from "./nightRoad";
 import { DistantLights } from "./distantLights";
 import * as THREE from "three";
 import { drivingSeason, freshSnow, snowfallGrip, winterGrip, type Season } from "../../lib/cruise/seasons";
-import { dropPostDepth, pinSceneTarget, setSceneSamples } from "./composerTargets";
+import { compileInSceneTarget, dropPostDepth, pinSceneTarget, setSceneSamples } from "./composerTargets";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
@@ -406,7 +406,7 @@ export class CruiseScene {
     try {
       for (const on of [true, false]) {
         this.setBeamActive(on);
-        await this.renderer.compileAsync(this.scene, this.camera);
+        await compileInSceneTarget(this.renderer, this.composer, this.scene, this.camera);
         if (!draw) continue;
         // without parallel compiling the programs only link when first drawn: draw once now, while
         // the loading screen still covers it, rather than on the first frame you can drive
