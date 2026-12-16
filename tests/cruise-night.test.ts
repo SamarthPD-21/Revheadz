@@ -381,6 +381,15 @@ describe("night driving", () => {
     const count = lights.points.geometry.drawRange.count;
     expect(count).toBeGreaterThan(1);
     expect(count).toBeLessThanOrEqual(64);
+    const rgb = lights.points.geometry.getAttribute("color").array;
+    let cool = 0;
+    for (let i = 0; i < count; i++) if (rgb[i * 3 + 2] > rgb[i * 3]) cool++;
+    expect(cool).toBeLessThanOrEqual(Math.ceil(count / 8));
+    expect(cool).toBeLessThan(count);
+    const { fragmentShader, vertexShader } = lights.points.material;
+    expect(fragmentShader).toContain("discard");
+    expect(fragmentShader).toContain("exp(");
+    expect(vertexShader).toMatch(/clamp\(px,4\.0/);
     lights.dispose();
   });
 });

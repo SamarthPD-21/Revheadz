@@ -6,7 +6,9 @@ import type { Landscape } from "../../lib/cruise/terrain";
 const CAPACITY = 64;
 const CELL = 400;
 const REACH = 2800;
-const WARM = new THREE.Color(1, 0.62, 0.28);
+const MIN_PX = 4;
+const TONES = [new THREE.Color(1, 0.62, 0.28), new THREE.Color(1, 0.78, 0.48), new THREE.Color(1, 0.7, 0.36)];
+const COOL = new THREE.Color(0.7, 0.82, 1);
 
 /** Faint warm village glow, a few far windows and the odd farm light, all in one additive point cloud. */
 export class DistantLights {
@@ -30,15 +32,16 @@ export class DistantLights {
       uniforms: { power: { value: 0 }, scale: { value: 900 } },
       vertexShader: `attribute float aSize; attribute float aNear; uniform float scale; varying vec3 vColor; varying float vFade;
         void main(){ vec4 eye=modelViewMatrix*vec4(position,1.0); float d=max(-eye.z,1.0);
-        vFade=smoothstep(aNear,aNear*2.5,d); vColor=color;
-        gl_PointSize=clamp(aSize*scale/d,1.5,110.0); gl_Position=projectionMatrix*eye; }`,
+        float px=aSize*scale/d; float dim=min(1.0,px/${MIN_PX.toFixed(1)});
+        vFade=smoothstep(aNear,aNear*2.5,d)*dim*dim; vColor=color;
+        gl_PointSize=clamp(px,${MIN_PX.toFixed(1)},110.0); gl_Position=projectionMatrix*eye; }`,
       fragmentShader: `uniform float power; varying vec3 vColor; varying float vFade;
-        void main(){ vec2 p=gl_PointCoord*2.0-1.0; float a=pow(max(0.0,1.0-dot(p,p)),2.0);
+        void main(){ vec2 p=gl_PointCoord*2.0-1.0; float r2=dot(p,p); if(r2>=1.0) discard; float a=exp(-r2*5.0)*(1.0-r2);
         gl_FragColor=vec4(vColor*a*vFade*power,1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         }`,
-      vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
+      vertexColors: true, toneMapped: false, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
     });
     this.points = new THREE.Points(geometry, material);
     this.points.name = "distant lights";
@@ -84,7 +87,8 @@ export class DistantLights {
     if (this.count >= CAPACITY) return;
     const i = this.count++;
     this.position[i * 3] = x; this.position[i * 3 + 1] = y; this.position[i * 3 + 2] = z;
-    this.color[i * 3] = WARM.r * intensity; this.color[i * 3 + 1] = WARM.g * intensity; this.color[i * 3 + 2] = WARM.b * intensity;
+    const tone = i % 10 === 7 ? COOL : TONES[i % TONES.length];
+    this.color[i * 3] = tone.r * intensity; this.color[i * 3 + 1] = tone.g * intensity; this.color[i * 3 + 2] = tone.b * intensity;
     this.size[i] = radius;
     this.near[i] = near;
   }
