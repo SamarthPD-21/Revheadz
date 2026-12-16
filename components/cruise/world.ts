@@ -10,7 +10,7 @@ import { barrierMaterial } from "./barrierMaterials";
 import { IMPOSTOR_SIZE, impostorMaterial, sceneryLod, sceneryTexture, sceneryTransition } from "./impostors";
 import { PlantSlab, type SlabCell } from "../../lib/cruise/plantSlab";
 import { selectPlantBatches, packPlantBatches, type PlantBatch } from "../../lib/cruise/plantBatches";
-import { runSlice, SCENERY_CELL, SCENERY_LOOKAHEAD } from "../../lib/cruise/streaming";
+import { runSlice, SCENERY_LOOKAHEAD } from "../../lib/cruise/streaming";
 import { mergeVertices, mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { gradientNoise, hash2, mulberry32, smoothstep } from "../../lib/cruise/noise";
 import { barrierAt, Barriers } from "../../lib/cruise/barriers";
@@ -21,6 +21,7 @@ import { GroundProbe, GRID_M } from "../../lib/cruise/ground";
 import { Landscape, RoadDistance, WILD_M, TERRAIN_VERSION, roadsideClearance } from "../../lib/cruise/terrain";
 import type { TileData } from "../../lib/cruise/tileJob";
 import { lin, sampleTileRow } from "../../lib/cruise/tileSample";
+import { readyPlants, type PlantBand } from "../../lib/cruise/plantPrep";
 
 /** Near ground comes in square tiles this wide, m, with this many quads a side (4 m apart). */
 const TILE = 160;
@@ -96,14 +97,6 @@ const CAP: Record<TreeKind, number> = { pine: 18000, broad: 18000, bush: 12000, 
 
 export type { TileData };
 
-interface PlantBand {
-  x: number;
-  z: number;
-  mats: Float32Array;
-  cols: Float32Array;
-  fraction: number;
-}
-
 interface Tile {
   ix: number;
   iz: number;
@@ -112,42 +105,6 @@ interface Tile {
   plants: Record<TreeKind, number[]>;
   /** The same, ready to copy straight into the instanced meshes: 16-float matrices and linear colours. */
   ready?: Record<TreeKind, PlantBand[]>;
-}
-
-/** Works out a tile's plant matrices and colours once, so refilling the instances is just copying. */
-function *readyPlants(list: number[], seed: number): Generator<void, PlantBand[]> {
-  const cells = new Map<string, number[]>();
-  for (let i = 0; i < list.length; i += 8) {
-    const key = `${Math.floor(list[i] / SCENERY_CELL)},${Math.floor(list[i + 2] / SCENERY_CELL)}`;
-    let cell = cells.get(key);
-    if (!cell) cells.set(key, cell = []);
-    cell.push(i);
-    if (i % 1024 === 0) yield;
-  }
-  const m4 = new THREE.Matrix4();
-  const qn = new THREE.Quaternion();
-  const up = new THREE.Vector3(0, 1, 0);
-  const p = new THREE.Vector3();
-  const sc = new THREE.Vector3();
-  const bands: PlantBand[] = [];
-  for (const [key, cell] of cells) {
-    const [x, z] = key.split(",").map(Number);
-    const mats = new Float32Array(cell.length * 16);
-    const cols = new Float32Array(cell.length * 3);
-    for (let i = 0; i < cell.length; i++) {
-      const k = cell[i];
-      qn.setFromAxisAngle(up, list[k + 3]);
-      p.set(list[k], list[k + 1], list[k + 2]);
-      sc.setScalar(list[k + 4]);
-      m4.compose(p, qn, sc).toArray(mats, i * 16);
-      cols[i * 3] = lin(list[k + 5]);
-      cols[i * 3 + 1] = lin(list[k + 6]);
-      cols[i * 3 + 2] = lin(list[k + 7]);
-    }
-    bands.push({ x: (x + 0.5) * SCENERY_CELL, z: (z + 0.5) * SCENERY_CELL, mats, cols, fraction: hash2(x, z, seed) / 4294967296 });
-    yield;
-  }
-  return bands;
 }
 
 /** The road's surface; `solid`: an unbroken centre line (no overtaking), as painted through bends. */
