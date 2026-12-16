@@ -11,6 +11,7 @@ import { useEngineState } from "../../hooks/useEngineState";
 import { trackEvent } from "../../lib/analytics";
 import { AudioEngine } from "../../lib/audio/AudioEngine";
 import { BENCH_DT, benchReport, benchRoute } from "../../lib/cruise/benchmark";
+import { keepIfSame } from "../../lib/cruise/keepIfSame";
 import { SpeedHold, autoShift, safeSpeedKmh } from "../../lib/cruise/autopilot";
 import { chassisOf } from "../../lib/cruise/handling";
 import { roadModel } from "../../lib/cruise/specs";
@@ -922,14 +923,15 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       // the slow-moving numbers on screen: a few times a second is plenty
       if (now - lastUi > 400) {
         lastUi = now;
-        if (flowGlowRef.current) flowGlowRef.current.style.opacity = String(flow.value);
+        const glow = String(flow.value);
+        if (flowGlowRef.current && flowGlowRef.current.style.opacity !== glow) flowGlowRef.current.style.opacity = glow;
         setHourShown(hourRef.current);
         setNightHud(scene.night >= 0.5);
         setWeatherShown(scene.weather.label);
-        setTrip({ m: scene.trip, s: tripS });
+        setTrip(keepIfSame({ m: scene.trip, s: tripS }));
         setAdviceShown(Math.round(advice / 5) * 5);
         setSetKmh(Math.round(setKmhRef.current));
-        setFps({ now: Math.round((frames * 1000) / Math.max(1, now - fpsAt)), screen: Math.round(1000 / gate.screenMs) });
+        setFps(keepIfSame({ now: Math.round((frames * 1000) / Math.max(1, now - fpsAt)), screen: Math.round(1000 / gate.screenMs) }));
         setRenderScale(scene.renderScale);
         setOdo(odoRef.current);
         frames = 0;
