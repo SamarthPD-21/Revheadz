@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { RANGES, World } from "../components/cruise/world";
+import { RANGES, WORKER_STALL_MS, World } from "../components/cruise/world";
 import { Landscape } from "../lib/cruise/terrain";
 import { TileBuilder, type WorkerRequest } from "../lib/cruise/tileWorker";
 
@@ -79,6 +79,34 @@ it("falls back to building every tile on the main thread when the worker fails",
   expect([...tilesOf(world).keys()].sort()).toEqual([...tilesOf(main).keys()].sort());
   world.dispose();
   main.dispose();
+}, 60_000);
+
+it("takes the tiles back from a worker that stops answering or sends an unreadable reply", () => {
+  const main = makeWorld();
+  const { s, p } = route[0];
+  const expected = main.update(p.x, p.z, s, Infinity, false);
+  let clock = 1000;
+  vi.spyOn(performance, "now").mockImplementation(() => clock);
+
+  const silent = new FakeWorker();
+  const stalled = makeWorld(silent);
+  expect(stalled.update(p.x, p.z, s, Infinity, false)).toBeGreaterThan(expected);
+  clock += WORKER_STALL_MS - 1;
+  expect(stalled.update(p.x, p.z, s, Infinity, false)).toBeGreaterThan(expected);
+  expect(silent.terminated).toBe(false);
+  clock += 2;
+  expect(stalled.update(p.x, p.z, s, Infinity, false)).toBeLessThanOrEqual(expected);
+  expect(silent.terminated).toBe(true);
+  expect([...tilesOf(stalled).keys()].sort()).toEqual([...tilesOf(main).keys()].sort());
+
+  const garbled = new FakeWorker();
+  const broken = makeWorld(garbled);
+  broken.update(p.x, p.z, s, Infinity, false);
+  (garbled as unknown as { onmessageerror: () => void }).onmessageerror();
+  expect(garbled.terminated).toBe(true);
+  expect(broken.update(p.x, p.z, s, Infinity, false)).toBeLessThanOrEqual(expected);
+  expect([...tilesOf(broken).keys()].sort()).toEqual([...tilesOf(main).keys()].sort());
+  for (const w of [main, stalled, broken]) w.dispose();
 }, 60_000);
 
 it("publishes at most one tile beyond the car's ring per budgeted frame, never holding back the ground underfoot", () => {

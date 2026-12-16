@@ -20,6 +20,8 @@ export class TileQueue {
 
   get pending() { return this.queued.size + this.flying.size; }
 
+  get inFlight() { return this.flying.size; }
+
   /**
    * Adds a job unless the same tile is already queued or in flight (built against less road is
    * fine: the caller drops jobs whose tile new road came near, so growth elsewhere costs no rebuild).

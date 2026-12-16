@@ -35,6 +35,8 @@ const FAR_MAX = 110;
 /** Far lattice points kept (a few screens' worth); past that the cache starts again. */
 const FAR_SLOTS = (FAR_MAX * 2 + 1) ** 2 * 2;
 const farKey = (gx: number, gz: number) => (gx + 100000) * 200003 + (gz + 100000);
+/** How long the tile worker may sit on work (its first load included) before the main thread takes over. */
+export const WORKER_STALL_MS = 5000;
 
 /** How far the world is built out, and how thickly it's planted (the graphics settings). */
 export interface Range {
@@ -421,6 +423,8 @@ export class World {
   /** Far lattice points out at the worker (one request at a time); null when none are. */
   private farAsk: { id: number; job: TileJob; points: Int32Array } | null = null;
   private farAsks = 0;
+  /** When the worker last answered, or was handed work with none outstanding (performance.now() ms). */
+  private workerHeard = 0;
   private readonly plantBands: PlantBatch<SlabCell>[] = [];
   private readonly plantPool: PlantBatch<SlabCell>[] = [];
   private readonly plantTakes: number[] = [];
@@ -944,6 +948,8 @@ export class World {
     }
     want.sort((a, b) => a[2] - b[2]);
     const t0 = performance.now();
+    // a worker that stops answering would leave its tiles unbuilt for good: build them here instead
+    if (this.workerWaiting() && t0 - this.workerHeard > WORKER_STALL_MS) this.dropTileWorker();
     const centre = `${tx},${tz}`;
     let farPending = centre !== this.farCentre;
     let built = 0;
@@ -953,7 +959,8 @@ export class World {
       // the old far ground stays up while the worker samples the new points; laying it from them is cheap
       if (!this.farWork && !warming && this.tileWorker && this.askFar(tx, tz)) return;
       this.farWork ??= { centre, work: this.buildFarSteps(tx, tz) };
-      const budget = Math.min(warming ? budgetMs : 0.4, budgetMs - (performance.now() - t0));
+      // with no tile left to build this frame the far ground may use the rest of the frame's budget
+      const budget = Math.min(warming || built === want.length ? budgetMs : 0.4, budgetMs - (performance.now() - t0));
       if (runSlice(this.farWork.work, budget)) {
         this.farCentre = this.farWork.centre;
         this.farWork = null;
@@ -1000,6 +1007,7 @@ export class World {
     }
     if (this.tileWorker) {
       const cost = (j: TileJob) => Math.hypot(j.ix - tx, j.iz - tz);
+      if (!this.workerWaiting()) this.workerHeard = t0;
       for (let r = this.tileQueue.next(cost); r; r = this.tileQueue.next(cost)) this.tileWorker.postMessage(r);
     }
     const left = want.length - built + (farPending ? 1 : 0);
@@ -1321,16 +1329,26 @@ export class World {
   useTileWorker(worker: Worker): void {
     this.tileWorker = worker;
     worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
+      this.workerHeard = performance.now();
       if ("far" in e.data) return this.takeFar(e.data);
       const job = this.tileQueue.accept(e.data.id, this.land.seed, this.land.road.samples);
       if (job && "hs" in e.data) this.tileGround.set(`${job.ix},${job.iz}`, { job, data: e.data });
     };
-    worker.onerror = () => this.dropTileWorker();
+    // an answer that cannot be read never frees its slot, so treat it like a crash
+    worker.onerror = worker.onmessageerror = () => this.dropTileWorker();
+  }
+
+  private workerWaiting(): boolean {
+    return this.tileWorker !== null && (this.tileQueue.inFlight > 0 || this.farAsk !== null);
   }
 
   private dropTileWorker(): void {
-    this.tileWorker?.terminate();
+    const worker = this.tileWorker;
     this.tileWorker = null;
+    if (worker) {
+      worker.onmessage = worker.onerror = worker.onmessageerror = null;
+      worker.terminate();
+    }
     this.tileQueue.clear();
     this.tileGround.clear();
     this.farAsk = null;
@@ -1407,6 +1425,7 @@ export class World {
     if (!missing.length) return false;
     const job = tileJob(this.land.seed, this.land.road.samples, gx0, gz0);
     const ask: FarRequest = { far: true, id: ++this.farAsks, job, size: F, step: FAR_STEP, points: Int32Array.from(missing) };
+    if (!this.workerWaiting()) this.workerHeard = performance.now();
     this.farAsk = { id: ask.id, job, points: ask.points };
     this.tileWorker!.postMessage(ask);
     return true;
