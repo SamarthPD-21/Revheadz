@@ -35,7 +35,9 @@ export interface PlantSelection {
 export function selectPlantBatches<T extends PlantCell>(
   s: PlantSelection & { tiles: Iterable<{ ix: number; iz: number; ready: T[] }> },
   out: PlantBatch<T>[] = [],
+  pool: PlantBatch<T>[] = [],
 ): PlantBatch<T>[] {
+  out.length = 0;
   const { camTile, centre, tileSize, meadow, distant } = s;
   for (const tile of s.tiles) {
     if (Math.hypot(tile.ix - camTile.x, tile.iz - camTile.z) > s.ringLimit) continue;
@@ -47,16 +49,25 @@ export function selectPlantBatches<T extends PlantCell>(
       const density = distant ? Math.min(1, s.density * sceneryDensity(Math.max(0, fromTileCentre - tileSize / Math.SQRT2 - SCENERY_CELL / Math.SQRT2), s.reach) + 0.04) : s.density;
       const total = src.cols.length / 3;
       const count = distant ? Math.ceil(total * density) : Math.floor(total * density + src.fraction);
-      if (count) out.push({ src, distance, count });
+      if (count) {
+        // pool[i] is only ever the i-th pushed batch of a pass, so sorting `out` cannot alias two slots
+        const batch = (pool[out.length] ??= { src, distance, count });
+        batch.src = src;
+        batch.distance = distance;
+        batch.count = count;
+        out.push(batch);
+      }
     }
   }
   return out;
 }
 
-/** Sorts nearest first when asked (shadow casters), then fits the cells into `capacity` instances. */
-export function packPlantBatches<T extends PlantCell>(batches: PlantBatch<T>[], capacity: number, nearestFirst: boolean): { takes: number[]; used: number; shadowCount: number } {
-  if (nearestFirst) batches.sort((a, b) => a.distance - b.distance);
-  const takes: number[] = [];
+const byDistance = (a: PlantBatch, b: PlantBatch) => a.distance - b.distance;
+
+/** Sorts nearest first when asked (shadow casters), then fits the cells into `capacity` instances. `takes` is cleared and refilled. */
+export function packPlantBatches<T extends PlantCell>(batches: PlantBatch<T>[], capacity: number, nearestFirst: boolean, takes: number[] = []): { takes: number[]; used: number; shadowCount: number } {
+  if (nearestFirst) batches.sort(byDistance);
+  takes.length = 0;
   let n = 0;
   let shadowCount = 0;
   for (const { distance, count } of batches) {

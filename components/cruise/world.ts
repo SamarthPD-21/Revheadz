@@ -8,8 +8,8 @@ import { SEASONS, type Season } from "../../lib/cruise/seasons";
 import { treeGeometry, treeMaterial, treeShape, type Tree } from "./trees";
 import { barrierMaterial } from "./barrierMaterials";
 import { IMPOSTOR_SIZE, impostorMaterial, sceneryLod, sceneryTexture, sceneryTransition } from "./impostors";
-import { PlantSlab } from "../../lib/cruise/plantSlab";
-import { selectPlantBatches, packPlantBatches } from "../../lib/cruise/plantBatches";
+import { PlantSlab, type SlabCell } from "../../lib/cruise/plantSlab";
+import { selectPlantBatches, packPlantBatches, type PlantBatch } from "../../lib/cruise/plantBatches";
 import { runSlice, SCENERY_CELL, SCENERY_LOOKAHEAD } from "../../lib/cruise/streaming";
 import { mergeVertices, mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { gradientNoise, hash2, mulberry32, smoothstep } from "../../lib/cruise/noise";
@@ -465,6 +465,10 @@ export class World {
   private chunkWork: { index: number; work: Generator } | null = null;
   private tileWork: { key: string; work: Generator } | null = null;
   private farWork: { centre: string; work: Generator } | null = null;
+  private readonly plantBands: PlantBatch<SlabCell>[] = [];
+  private readonly plantPool: PlantBatch<SlabCell>[] = [];
+  private readonly plantTakes: number[] = [];
+  private readonly plantTile = { ix: 0, iz: 0, ready: [] as SlabCell[] };
   private readonly plantCentre = new THREE.Vector2(Infinity, Infinity);
   private readonly sceneryCentre = { value: new THREE.Vector2() };
   private readonly sceneryReach = { value: (RANGES.medium.ring - 0.5) * TILE };
@@ -1346,7 +1350,13 @@ export class World {
    * out when it was built; only the close meadow and solid trees need their distance checked.
    */
   private *tilePlants(kind: TreeKind) {
-    for (const tile of this.tiles.values()) yield { ix: tile.ix, iz: tile.iz, ready: tile.ready![kind] };
+    const out = this.plantTile;
+    for (const tile of this.tiles.values()) {
+      out.ix = tile.ix;
+      out.iz = tile.iz;
+      out.ready = tile.ready![kind];
+      yield out;
+    }
   }
 
   private fillPlants() {
@@ -1355,10 +1365,10 @@ export class World {
     this.distantDirty = false;
     const [start, end] = sceneryLod(this.groundQuality.value > 0.5);
     for (const kind of KINDS) {
-      const targets = [this.plants[kind], this.distantPlants[kind]].filter((m): m is THREE.InstancedMesh => !!m);
-      for (const mesh of targets) {
-        const distant = mesh === this.distantPlants[kind];
-        if (distant && !refreshDistant) continue;
+      for (let pass = 0; pass < 2; pass++) {
+        const distant = pass === 1;
+        const mesh = distant ? this.distantPlants[kind] : this.plants[kind];
+        if (!mesh || (distant && !refreshDistant)) continue;
         const meadow = kind === "grass" || kind === "flower";
         const bands = selectPlantBatches({
           tiles: this.tilePlants(kind),
@@ -1373,8 +1383,8 @@ export class World {
           density: this.range.density,
           reach: this.sceneryReach.value,
           grassReach: 60,
-        });
-        const { takes, shadowCount } = packPlantBatches(bands, mesh.instanceMatrix.count, mesh.castShadow);
+        }, this.plantBands, this.plantPool);
+        const { takes, shadowCount } = packPlantBatches(bands, mesh.instanceMatrix.count, mesh.castShadow, this.plantTakes);
         this.slabs.get(mesh)!.write(bands, takes);
         mesh.userData.shadowCount = shadowCount;
       }

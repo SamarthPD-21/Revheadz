@@ -45,4 +45,23 @@ describe("plant batch selection", () => {
     expect(r).toEqual({ takes: [10, 5], used: 15, shadowCount: 15 });
     expect(packPlantBatches(b, 0, false)).toEqual({ takes: [], used: 0, shadowCount: 0 });
   });
+
+  it("reuses batch objects and the takes array between passes with identical results", () => {
+    const out: ReturnType<typeof selectPlantBatches<PlantCell>> = [];
+    const pool: typeof out = [];
+    const takes: number[] = [];
+    const first = selectPlantBatches({ ...base, tiles }, out, pool);
+    const fresh = packPlantBatches(selectPlantBatches({ ...base, tiles }), 15, true);
+    const reused = packPlantBatches(first, 15, true, takes);
+    expect(reused).toEqual(fresh);
+    expect(reused.takes).toBe(takes);
+    const again = selectPlantBatches({ ...base, density: 0.55, tiles }, out, pool);
+    expect(again).toBe(out);
+    expect(again.map((b) => b.count)).toEqual([5, 6]);
+    expect(new Set(again).size).toBe(2);
+    expect(pool.length).toBe(2);
+    expect(again.every((b) => pool.includes(b))).toBe(true);
+    packPlantBatches(again, 0, false, takes);
+    expect(takes).toEqual([]);
+  });
 });
