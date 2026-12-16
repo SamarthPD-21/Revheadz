@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { fitHeadlamps, headlampMaterial } from "./carHeadlamps";
 import type { ExhaustOutlet } from "./effects";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import type { VehicleConfig } from "../../lib/vehicles/types";
 import { loftBody, type BodyOptions, type Part } from "./carBody";
@@ -268,7 +269,7 @@ function cached(key: string, make: () => THREE.BufferGeometry) {
  * A wheel, turning about z: a tyre with rounded shoulders and sidewalls, a dished rim of
  * tapered spokes round a centre cap, and a brake disc behind it.
  */
-function makeWheel(r: number, width: number, accent: RGB, outward: 1 | -1, spokes = 7): THREE.Group {
+export function makeWheel(r: number, width: number, accent: RGB, outward: 1 | -1, spokes = 7): THREE.Group {
   const g = new THREE.Group();
   const tyreM = std("tyre", () => new THREE.MeshStandardMaterial({ color: 0x141416, roughness: 0.9 }));
   const rimM = std("rim", () => new THREE.MeshStandardMaterial({ color: 0xc4c8d0, metalness: 0.9, roughness: 0.22 }));
@@ -303,27 +304,27 @@ function makeWheel(r: number, width: number, accent: RGB, outward: 1 | -1, spoke
   const disc = new THREE.Mesh(cached(`disc${rimR.toFixed(3)}`, () => new THREE.CylinderGeometry(rimR * 0.8, rimR * 0.8, 0.028, 28).rotateX(Math.PI / 2)), discM);
   disc.position.z = face * 0.25;
   g.add(disc);
-  // the lip round the face
-  const lip = new THREE.Mesh(cached(`lip${rimR.toFixed(3)}`, () => new THREE.TorusGeometry(rimR - 0.008, 0.016, 8, 36)), rimM);
-  lip.position.z = face;
-  g.add(lip);
-  // spokes: wide at the hub, narrowing to the rim, dished back towards the hub
-  const spokeGeo = cached(`spoke${rimR.toFixed(3)},${spokes}`, () => {
-    const w0 = Math.min(0.07, (rimR * 2.2) / spokes);
-    const sh = new THREE.Shape();
-    sh.moveTo(rimR * 0.18, -w0 / 2);
-    sh.lineTo(rimR * 0.98, -w0 * 0.28);
-    sh.lineTo(rimR * 0.98, w0 * 0.28);
-    sh.lineTo(rimR * 0.18, w0 / 2);
-    sh.closePath();
-    return new THREE.ExtrudeGeometry(sh, { depth: 0.022, bevelEnabled: true, bevelThickness: 0.006, bevelSize: 0.005, bevelSegments: 1 });
-  });
-  for (let i = 0; i < spokes; i++) {
-    const spoke = new THREE.Mesh(spokeGeo, rimM);
-    spoke.rotation.z = (i / spokes) * Math.PI * 2;
-    spoke.position.z = face - (outward === 1 ? 0.03 : -0.008);
-    g.add(spoke);
-  }
+  // the lip round the face and the spokes (wide at the hub, narrowing to the rim, dished back towards the hub), as one mesh
+  const rim = new THREE.Mesh(
+    cached(`rim${rimR.toFixed(3)},${spokes},${outward}`, () => {
+      const parts = [new THREE.TorusGeometry(rimR - 0.008, 0.016, 8, 36).translate(0, 0, face).toNonIndexed()];
+      const w0 = Math.min(0.07, (rimR * 2.2) / spokes);
+      const sh = new THREE.Shape();
+      sh.moveTo(rimR * 0.18, -w0 / 2);
+      sh.lineTo(rimR * 0.98, -w0 * 0.28);
+      sh.lineTo(rimR * 0.98, w0 * 0.28);
+      sh.lineTo(rimR * 0.18, w0 / 2);
+      sh.closePath();
+      const spokeGeo = new THREE.ExtrudeGeometry(sh, { depth: 0.022, bevelEnabled: true, bevelThickness: 0.006, bevelSize: 0.005, bevelSegments: 1 });
+      for (let i = 0; i < spokes; i++) {
+        parts.push(spokeGeo.clone().rotateZ((i / spokes) * Math.PI * 2).translate(0, 0, face - (outward === 1 ? 0.03 : -0.008)));
+      }
+      spokeGeo.dispose();
+      return mergeGeometries(parts)!;
+    }),
+    rimM,
+  );
+  g.add(rim);
   const cap = new THREE.Mesh(cached(`cap${rimR.toFixed(3)}`, () => new THREE.CylinderGeometry(rimR * 0.2, rimR * 0.22, 0.04, 18).rotateX(Math.PI / 2)), std(`cap${accent}`, () => new THREE.MeshStandardMaterial({ color: toColor(accent), metalness: 0.6, roughness: 0.3 })));
   cap.position.z = face;
   g.add(cap);
