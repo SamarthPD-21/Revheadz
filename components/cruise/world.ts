@@ -1377,10 +1377,6 @@ export class World {
         const { takes, shadowCount } = packPlantBatches(bands, mesh.instanceMatrix.count, mesh.castShadow);
         this.slabs.get(mesh)!.write(bands, takes);
         mesh.userData.shadowCount = shadowCount;
-        // Conservative bounds avoid walking every instance after a refill.
-        mesh.boundingSphere ??= new THREE.Sphere();
-        mesh.boundingSphere.center.set(this.plantCentre.x, 100, this.plantCentre.y);
-        mesh.boundingSphere.radius = distant ? (this.range.ring + 2) * TILE + 300 : 400;
       }
     }
   }

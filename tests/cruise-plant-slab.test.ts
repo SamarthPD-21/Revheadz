@@ -37,3 +37,25 @@ describe("plant slab", () => {
     expect(disposed).toBe(1);
   });
 });
+
+describe("plant slab bounds", () => {
+  const at = (x: number, y: number, z: number, s = 1) => Float32Array.from([s, 0, 0, 0, 0, s, 0, 0, 0, 0, s, 0, x, y, z, 1]);
+  const one = (x: number, y: number, z: number, s = 1) => ({ x, z, fraction: 0, mats: at(x, y, z, s), cols: new Float32Array(3) });
+
+  it("wraps every written instance and its model, and shrinks with the refill", () => {
+    const slab = new PlantSlab(new THREE.BoxGeometry(2, 10, 2).translate(0, 5, 0), new THREE.MeshBasicMaterial(), 8, false);
+    const cells = [one(-60, 0, 10), one(80, 30, -20, 2), one(5, 4, 90)];
+    slab.write(cells.map((src) => ({ src, distance: 0, count: 1 })), [1, 1, 1]);
+    const sphere = slab.mesh.boundingSphere!;
+    for (const c of cells) {
+      const reach = new THREE.Sphere(new THREE.Vector3(0, 5, 0), Math.hypot(1, 5, 1)).clone();
+      const scale = c.mats[0];
+      const farthest = new THREE.Vector3(c.x, c.mats[13] + 5 * scale, c.z).distanceTo(sphere.center) + reach.radius * scale;
+      expect(farthest).toBeLessThanOrEqual(sphere.radius);
+    }
+    expect(sphere.radius).toBeLessThan(200);
+    slab.write([{ src: cells[2], distance: 0, count: 1 }], [1]);
+    expect(slab.mesh.boundingSphere!.center.x).toBe(5);
+    expect(slab.mesh.boundingSphere!.radius).toBeLessThan(30);
+  });
+});
