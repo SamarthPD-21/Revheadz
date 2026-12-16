@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as THREE from "three";
 import { Vector3, Matrix4 } from "three";
-import { runSlice, sceneryBand } from "../lib/cruise/streaming";
+import { mergeVerticesSteps, runSlice, sceneryBand } from "../lib/cruise/streaming";
+import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { snapShadowFocus } from "../lib/cruise/shadows";
 import { World } from "../components/cruise/world";
 import { Landscape } from "../lib/cruise/terrain";
@@ -36,6 +37,31 @@ describe("world streaming", () => {
         expect(sceneryBand(d, start, end)).toEqual({ near: true, far: true });
       }
     }
+  });
+
+  it("welds road earthworks exactly like mergeVertices, a few hundred vertices per step", () => {
+    const pos: number[] = [], color: number[] = [], verge: number[] = [];
+    for (let i = 0; i < 3000; i++) {
+      // a shared lattice so most corners repeat, some only within the weld tolerance
+      const c = (i * 7919) % 400, jitter = i % 5 === 0 ? 2e-5 : 0;
+      pos.push((c % 20) * 1.37 + jitter, Math.sin(c) * 3, Math.floor(c / 20) * 2.11);
+      color.push(c / 400, 0.5, 1 - c / 400);
+      verge.push(c * 0.01);
+    }
+    const soup = new THREE.BufferGeometry();
+    soup.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    soup.setAttribute("color", new THREE.Float32BufferAttribute(color, 3));
+    soup.setAttribute("verge", new THREE.Float32BufferAttribute(verge, 1));
+    const expected = mergeVertices(soup);
+    const work = mergeVerticesSteps(soup, 256);
+    let steps = 0;
+    let result = work.next();
+    while (!result.done) { steps++; result = work.next(); }
+    expect(steps).toBe(Math.floor(3000 / 256));
+    const got = result.value;
+    expect(got.attributes.position.count).toBeLessThan(500);
+    for (const name of ["position", "color", "verge"]) expect(Array.from(got.getAttribute(name).array)).toEqual(Array.from(expected.getAttribute(name).array));
+    expect(Array.from(got.getIndex()!.array)).toEqual(Array.from(expected.getIndex()!.array));
   });
 
   it("publishes terrain tiles and replacements only when complete", () => {

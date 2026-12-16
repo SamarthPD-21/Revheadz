@@ -1,3 +1,5 @@
+import { BufferGeometry, Float32BufferAttribute, type BufferAttribute } from "three";
+
 /** Runs small, resumable pieces without starting another after the deadline. */
 export function runSlice(work: Iterator<unknown>, budgetMs: number, now = () => performance.now()): boolean {
   const end = now() + Math.max(0, budgetMs);
@@ -14,4 +16,35 @@ export const SCENERY_LOOKAHEAD = 24;
 export function sceneryBand(distance: number, start: number, end: number): { near: boolean; far: boolean } {
   const margin = SCENERY_CELL / Math.SQRT2 + SCENERY_LOOKAHEAD;
   return { near: distance <= end + margin, far: distance >= start - margin };
+}
+
+/** The same welding as three's mergeVertices on an unindexed geometry, paused every `every` vertices. */
+export function* mergeVerticesSteps(geometry: BufferGeometry, every = 256, tolerance = 1e-4): Generator<void, BufferGeometry> {
+  const names = Object.keys(geometry.attributes);
+  const sources = names.map((name) => geometry.getAttribute(name) as BufferAttribute);
+  const merged = sources.map((attr) => new Float32Array(attr.count * attr.itemSize));
+  const count = geometry.getAttribute("position").count;
+  const multiplier = Math.pow(10, Math.log10(1 / tolerance));
+  const additive = tolerance * 0.5 * multiplier;
+  const seen = new Map<string, number>();
+  const index: number[] = [];
+  let next = 0;
+  for (let i = 0; i < count; i++) {
+    let hash = "";
+    for (const attr of sources) {
+      for (let k = 0; k < attr.itemSize; k++) hash += `${~~(attr.getComponent(i, k) * multiplier + additive)},`;
+    }
+    let at = seen.get(hash);
+    if (at === undefined) {
+      at = next++;
+      seen.set(hash, at);
+      sources.forEach((attr, a) => { for (let k = 0; k < attr.itemSize; k++) merged[a][at! * attr.itemSize + k] = attr.getComponent(i, k); });
+    }
+    index.push(at);
+    if (i % every === every - 1) yield;
+  }
+  const result = new BufferGeometry();
+  names.forEach((name, a) => result.setAttribute(name, new Float32BufferAttribute(merged[a].slice(0, next * sources[a].itemSize), sources[a].itemSize)));
+  result.setIndex(index);
+  return result;
 }

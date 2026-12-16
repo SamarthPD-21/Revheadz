@@ -10,8 +10,8 @@ import { barrierMaterial } from "./barrierMaterials";
 import { IMPOSTOR_SIZE, impostorMaterial, sceneryLod, sceneryTexture, sceneryTransition } from "./impostors";
 import { PlantSlab, type SlabCell } from "../../lib/cruise/plantSlab";
 import { selectPlantBatches, packPlantBatches, type PlantBatch } from "../../lib/cruise/plantBatches";
-import { runSlice, SCENERY_LOOKAHEAD } from "../../lib/cruise/streaming";
-import { mergeVertices, mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { mergeVerticesSteps, runSlice, SCENERY_LOOKAHEAD } from "../../lib/cruise/streaming";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { gradientNoise, hash2, mulberry32, smoothstep } from "../../lib/cruise/noise";
 import { barrierAt, Barriers } from "../../lib/cruise/barriers";
 import type { Progress } from "../../lib/cruise/progress";
@@ -1693,7 +1693,8 @@ export class World {
     }
     eg.setAttribute("color", new THREE.Float32BufferAttribute(earthColors, 3));
     eg.setAttribute("verge", new THREE.Float32BufferAttribute(earthVerge, 1));
-    const bankGeometry = mergeVertices(eg);
+    // welding every vertex at once took ~5 ms, far over a road slice
+    const bankGeometry = yield* mergeVerticesSteps(eg);
     bankGeometry.computeVertexNormals();
     eg.dispose();
     yield;
