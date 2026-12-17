@@ -10,7 +10,7 @@ const ROWS: { keys: string; codes: string[]; label: string; more?: true }[] = [
   { keys: "E Q", codes: ["KeyE", "KeyQ"], label: "shift" },
   { keys: "I", codes: ["KeyI"], label: "engine" },
   { keys: "N", codes: ["KeyN"], label: "neutral", more: true },
-  { keys: "Space", codes: ["Space"], label: "blip", more: true },
+  { keys: "Space", codes: ["Space"], label: "", more: true },
   { keys: "M", codes: [], label: "mute", more: true },
   { keys: "F", codes: [], label: "full screen", more: true },
   { keys: "[ ]", codes: [], label: "previous / next car", more: true },
@@ -43,7 +43,7 @@ export function KeyLegend({ input }: { input: InputManager }) {
                   {r.keys}
                 </kbd>
               </dt>
-              <dd>{r.label}</dd>
+              <dd>{r.keys === "Space" ? input.spaceLabel : r.label}</dd>
             </div>
           ),
         )}

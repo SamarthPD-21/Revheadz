@@ -68,6 +68,26 @@ const SHADOWS: { id: Settings["shadows"]; label: string }[] = [
   { id: "high", label: "High" },
 ];
 
+export function isPlainEscape(e: KeyboardEvent): boolean {
+  return e.key === "Escape" && !e.defaultPrevented && !e.repeat && !e.isComposing &&
+    !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;
+}
+
+export function handlePauseEscape(e: KeyboardEvent, sheet: HTMLDialogElement): void {
+  if (e.defaultPrevented || sheet.ownerDocument.fullscreenElement) return;
+  if (!isPlainEscape(e)) {
+    e.preventDefault();
+    return;
+  }
+  const target = e.target as Element | null;
+  const section = target?.closest<HTMLDetailsElement>("details[open]");
+  if (section && sheet.contains(section)) {
+    e.preventDefault();
+    section.open = false;
+    section.querySelector<HTMLElement>(":scope > summary")?.focus();
+  }
+}
+
 export function SettingsPanel({ settings: s, update, fps, renderScale, accent, car, onClose, carPicker, instruments, journey, journeyValue = "Your road journal", driveSummary, instrumentsValue = "Gauges & trip", hour, weatherNow, road, muted, onMute, onNewRoad }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [tiltRefused, setTiltRefused] = useState(false);
@@ -88,8 +108,15 @@ export function SettingsPanel({ settings: s, update, fps, renderScale, accent, c
     };
   }, []);
   return (
-    <dialog ref={dialog} className="cruise-menu" aria-modal="true" aria-labelledby="cruise-menu-title" onCancel={(e) => { e.preventDefault(); onClose(); }} onKeyDown={(e) => {
+    <dialog ref={dialog} className="cruise-menu" aria-modal="true" aria-labelledby="cruise-menu-title" onCancel={(e) => {
+      e.preventDefault();
+      if (!e.currentTarget.ownerDocument.fullscreenElement) onClose();
+    }} onKeyDown={(e) => {
       e.stopPropagation();
+      if (e.key === "Escape") {
+        handlePauseEscape(e.nativeEvent, e.currentTarget);
+        return;
+      }
       if (e.key === "Tab") {
         const stops = [...e.currentTarget.querySelectorAll<HTMLElement>("button, input, select, summary, [tabindex]:not([tabindex='-1'])")].filter((el) => !el.matches(":disabled") && el.offsetParent !== null);
         const edge = e.shiftKey ? stops[0] : stops[stops.length - 1];

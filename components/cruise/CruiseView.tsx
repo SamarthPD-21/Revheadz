@@ -43,7 +43,7 @@ import { forgetRoad, loadTiles, saveTiles } from "../../lib/cruise/tileCache";
 import { hasAuthoredModel, loadCarModel } from "./carGltf";
 import { finishWarmup, loadView, type LoadView } from "./loadProgress";
 import { CruiseScene, type Place, type Weather } from "./scene";
-import { SettingsPanel } from "./SettingsPanel";
+import { isPlainEscape, SettingsPanel } from "./SettingsPanel";
 import { CAMERA_LABEL, cameraModeOf, nextCameraMode } from "./cameraMode";
 import { drawMinimap, minimapScratch } from "./minimap";
 import { Odometer, loadOdometer, saveOdometer } from "./Odometer";
@@ -201,6 +201,40 @@ function createRig(vehicle: VehicleConfig, onPending: (p: boolean) => void) {
  * as the day goes by. Throttle, brakes and gears are the playground's; the scenery, the light,
  * the weather and the cameras are what this mode is about. Client-only (WebGL, Web Audio).
  */
+export function canOpenCruisePause(e: KeyboardEvent, root: HTMLElement | null): boolean {
+  if (!root || !isPlainEscape(e) || root.ownerDocument.fullscreenElement) return false;
+  const target = e.target as Element | null;
+  return !target?.closest?.("input:not([type='range']), textarea, select, [contenteditable]:not([contenteditable='false'])") &&
+    !root.querySelector("dialog[open], [role='dialog']");
+}
+
+export function cruiseEscapeAction(e: KeyboardEvent, root: HTMLElement | null): "open-pause" | "close-picker" | "none" {
+  if (e.key !== "Escape" || root?.ownerDocument.fullscreenElement) return "none";
+  if (root?.querySelector("dialog[open]")) return "none";
+  if (root?.querySelector(".picker-panel[role='dialog']")) return isPlainEscape(e) ? "close-picker" : "none";
+  return canOpenCruisePause(e, root) ? "open-pause" : "none";
+}
+
+/**
+ * Escape belongs to an open vehicle picker, not to the field it happens to be focused in, unless
+ * a modal dialog (pause) is open above it, which keeps the key. In fullscreen the browser owns
+ * Escape: it is only kept from the picker, whose own handler would otherwise close it as well.
+ */
+export function handlePickerEscape(e: KeyboardEvent, root: HTMLElement | null, close: () => void): boolean {
+  if (e.key !== "Escape" || !root) return false;
+  if (root.querySelector("dialog[open]")) return false;
+  if (!root.querySelector(".picker-panel[role='dialog']")) return false;
+  if (root.ownerDocument.fullscreenElement) {
+    e.stopPropagation();
+    return true;
+  }
+  const plain = isPlainEscape(e);
+  e.preventDefault();
+  e.stopPropagation();
+  if (plain) close();
+  return true;
+}
+
 export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Props) {
   const router = useRouter();
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -487,8 +521,6 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       else if (e.code === "KeyU") setHidden((h) => !h);
       else if (e.code === "KeyO") {
         setSettingsOpen((o) => !o);
-      } else if (e.code === "Escape") {
-        setSettingsOpen(false);
       } else if (e.code === "KeyM") toggleMute();
       else if (e.code === "KeyF") toggleFullscreen();
       else if (e.code === "BracketLeft") requestLeave(() => router.push(`/cruise/${prev.id}`));
@@ -496,7 +528,19 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     };
   });
   useEffect(() => {
+    // Capture first: the picker's own search field stops propagation, so a key that belongs
+    // to the panel as a whole has to be claimed before it reaches that field.
+    const pickerEscape = (e: KeyboardEvent) => {
+      handlePickerEscape(e, mainRef.current, () => mainRef.current?.querySelector<HTMLButtonElement>(".picker-trigger")?.click());
+    };
     const down = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (cruiseEscapeAction(e, mainRef.current) === "open-pause") {
+          e.preventDefault();
+          setSettingsOpen(true);
+        }
+        return;
+      }
       if ((e.target as HTMLElement).closest("dialog")) return;
       if (e.target instanceof HTMLInputElement && e.target.type !== "range") return;
       if ([...STEER_LEFT, ...STEER_RIGHT].includes(e.code)) {
@@ -508,10 +552,12 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     };
     const up = (e: KeyboardEvent) => steerKeys.current.delete(e.code);
     const blur = () => steerKeys.current.clear();
+    window.addEventListener("keydown", pickerEscape, true);
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
     window.addEventListener("blur", blur);
     return () => {
+      window.removeEventListener("keydown", pickerEscape, true);
       window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up);
       window.removeEventListener("blur", blur);
@@ -1089,7 +1135,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
             )}
           </button>
         )}
-        <button type="button" className={`${iconBtn} cruise-menu-button`} onClick={() => setSettingsOpen((open) => !open)} aria-haspopup="dialog" aria-expanded={settingsOpen} aria-label="Menu" title="Menu (O)">
+        <button type="button" className={`${iconBtn} cruise-menu-button`} onClick={() => setSettingsOpen((open) => !open)} aria-haspopup="dialog" aria-expanded={settingsOpen} aria-label="Menu" title="Menu (O / Esc)">
           <svg viewBox="0 0 20 20" className="h-5 w-5" aria-hidden><path d="M3.5 6h13M3.5 10h13M3.5 14h13" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" /></svg>
         </button>
       </div>
@@ -1161,6 +1207,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
               ["A / B", "Activate / go back"],
             ] : [
               ["W / S", "Gas / brake"],
+              ["Space", input.spaceLabel],
               ["A / D", "Steer"],
               ["B", "Back to road"],
               ["E / Q", "Shift, and Q from N for reverse"],
@@ -1311,7 +1358,10 @@ function CruiseCarPicker({ vehicles, current, onPick }: { vehicles: PickerVehicl
     <details className="menu-more menu-car-picker">
       <summary>Choose car</summary>
       <input type="search" aria-label="Search vehicles" placeholder="Find a machine…" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => {
-        if (e.key === "ArrowDown") {
+        if (query && isPlainEscape(e.nativeEvent) && !e.currentTarget.ownerDocument.fullscreenElement) {
+          e.preventDefault();
+          setQuery("");
+        } else if (e.key === "ArrowDown") {
           e.preventDefault();
           e.currentTarget.parentElement?.querySelector<HTMLButtonElement>("ul button")?.focus();
         }

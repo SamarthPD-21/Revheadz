@@ -94,7 +94,7 @@ function createRig(vehicle: VehicleConfig, onFirstPress: () => void, onPending: 
     shiftUp: () => sim.shiftUp(),
     shiftDown: () => sim.shiftDown(),
     neutral: () => sim.neutral(),
-  });
+  }, { space: "blip" });
   const setVolume = (v: number) => {
     volume = v;
     audio.current.setVolume(v);

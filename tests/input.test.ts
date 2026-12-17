@@ -2,10 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 import { InputManager } from "../lib/input/InputManager";
 import type { SimInput } from "../lib/sim/types";
 
-function setup() {
+function setup(options?: ConstructorParameters<typeof InputManager>[1]) {
   const target = new EventTarget();
   const handlers = { ignition: vi.fn(), shiftUp: vi.fn(), shiftDown: vi.fn(), neutral: vi.fn() };
-  const input = new InputManager(handlers);
+  const input = new InputManager(handlers, options);
   input.attach(target as unknown as Window);
   const out: SimInput = { throttle: 0, brake: 0 };
   const press = (type: "keydown" | "keyup", code: string, extra: object = {}) => {
@@ -50,10 +50,36 @@ describe("InputManager", () => {
     const { input, out, press } = setup();
     press("keydown", "Space");
     input.apply(out);
-    expect(out.handbrake).toBe(true);
+    expect(out).toEqual({ throttle: 0, brake: 0, handbrake: true });
     press("keyup", "Space");
     input.apply(out);
     expect(out.handbrake).toBe(false);
+  });
+
+  it("blips for 160 ms without braking or extending the pulse on repeat", () => {
+    const { input, out, press } = setup({ space: "blip" });
+    const now = vi.spyOn(performance, "now").mockReturnValue(100);
+    try {
+      expect(press("keydown", "Space").defaultPrevented).toBe(true);
+      input.apply(out, 100);
+      expect(out).toEqual({ throttle: 0.65, brake: 0, handbrake: false });
+
+      now.mockReturnValue(250);
+      press("keydown", "Space", { repeat: true });
+      input.apply(out, 259);
+      expect(out.throttle).toBe(0.65);
+      input.apply(out, 260);
+      expect(out).toEqual({ throttle: 0, brake: 0, handbrake: false });
+
+      press("keyup", "Space");
+      now.mockReturnValue(400);
+      press("keydown", "Space");
+      press("keyup", "Space");
+      input.apply(out, 401);
+      expect(out).toEqual({ throttle: 0.65, brake: 0, handbrake: false });
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it("touch throttle maps position straight to 0-1 and clamps", () => {

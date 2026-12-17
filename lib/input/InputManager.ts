@@ -8,6 +8,10 @@ export interface InputHandlers {
   reverse?(): void;
 }
 
+interface InputOptions {
+  space?: "blip" | "handbrake";
+}
+
 const BLIP_MS = 160;
 const BLIP_THROTTLE = 0.65;
 
@@ -20,6 +24,7 @@ const HANDLED = new Set([...THROTTLE_KEYS, ...BRAKE_KEYS, "KeyE", "KeyQ", "KeyN"
  * commands. One code path serves mouse and touch (pointer events in the UI).
  */
 export class InputManager {
+  readonly space: NonNullable<InputOptions["space"]>;
   private keys = new Set<string>();
   private touchThrottle = 0;
   private touchBrake = false;
@@ -30,7 +35,13 @@ export class InputManager {
   private blipUntil = 0;
   private attached = false;
 
-  constructor(private readonly handlers: InputHandlers) {}
+  constructor(private readonly handlers: InputHandlers, { space = "handbrake" }: InputOptions = {}) {
+    this.space = space;
+  }
+
+  get spaceLabel(): string {
+    return this.space === "blip" ? "Throttle blip" : "Handbrake (hold)";
+  }
 
   attach(target: Window = window): void {
     if (this.attached) return;
@@ -77,8 +88,7 @@ export class InputManager {
     if (now < this.blipUntil) throttle = Math.max(throttle, BLIP_THROTTLE);
     let brake = this.touchBrake;
     for (const k of BRAKE_KEYS) if (this.keys.has(k)) brake = true;
-    // spacebar: hold for the handbrake (locks the rear wheels)
-    const handbrake = this.keys.has("Space") || this.controllerHandbrake;
+    const handbrake = this.controllerHandbrake || (this.space === "handbrake" && this.keys.has("Space"));
     this.currentLevels.throttle = throttle;
     this.currentLevels.brake = brake ? 1 : this.controllerBrake;
     this.currentLevels.handbrake = handbrake;
@@ -112,6 +122,7 @@ export class InputManager {
     this.keys.clear();
     this.touchThrottle = 0;
     this.touchBrake = false;
+    this.blipUntil = 0;
   };
 
   private onKeyDown = (e: KeyboardEvent) => {
@@ -123,6 +134,7 @@ export class InputManager {
     if (e.repeat) return;
     this.keys.add(e.code);
     switch (e.code) {
+      case "Space": if (this.space === "blip") this.blip(); break;
       case "KeyE": this.handlers.shiftUp(); break;
       case "KeyQ": this.handlers.shiftDown(); break;
       case "KeyN": this.handlers.neutral(); break;
