@@ -41,7 +41,7 @@ const FILTERS = [
   { id: "na", label: "Naturally aspirated", test: (v: GarageVehicle) => !v.turbo },
 ] as const;
 
-type Filter = (typeof FILTERS)[number]["id"] | "favourites";
+export type Filter = (typeof FILTERS)[number]["id"] | "favourites";
 
 const SORTS = {
   featured: { label: "Featured", cmp: () => 0 },
@@ -50,13 +50,34 @@ const SORTS = {
   year: { label: "Newest", cmp: (a: GarageVehicle, b: GarageVehicle) => Number(b.year?.slice(0, 4) ?? 0) - Number(a.year?.slice(0, 4) ?? 0) },
   name: { label: "A to Z", cmp: (a: GarageVehicle, b: GarageVehicle) => a.name.localeCompare(b.name) },
 } as const;
-type Sort = keyof typeof SORTS;
+export type Sort = keyof typeof SORTS;
 
+export const FILTER_LABELS: readonly { id: Filter; label: string }[] = [...FILTERS.map((f) => ({ id: f.id as Filter, label: f.label })), { id: "favourites", label: "Favourites" }];
+export const SORT_OPTIONS: readonly { id: Sort; label: string }[] = (Object.keys(SORTS) as Sort[]).map((id) => ({ id, label: SORTS[id].label }));
 
 const haystack = (v: GarageVehicle) =>
   [v.name, v.make, v.year, v.engineType, v.category, v.layout, v.displacement, v.type === "bike" ? "bike motorcycle" : "car"]
     .join(" ")
     .toLowerCase();
+
+export function applyGarageControls(
+  vehicles: readonly GarageVehicle[],
+  controls: { filter: Filter; sort: Sort; query: string; favourites: readonly string[] },
+): GarageVehicle[] {
+  const { filter, sort, query, favourites } = controls;
+  const test = filter === "favourites" ? (v: GarageVehicle) => favourites.includes(v.id) : FILTERS.find((x) => x.id === filter)!.test;
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  return vehicles.filter((v) => {
+    if (!test(v)) return false;
+    const h = haystack(v);
+    return words.every((w) => h.includes(w));
+  }).sort(SORTS[sort].cmp);
+}
+
+export function resultCountLabel(shown: number, total: number): string {
+  const noun = (n: number) => (n === 1 ? "machine" : "machines");
+  return shown === total ? `${total} ${noun(total)}` : `${shown} of ${total} ${noun(total)}`;
+}
 
 export function vehicleHref(base: string, id: string): string {
   return `${base}/${id}`;
@@ -85,21 +106,15 @@ export function GarageGrid({ vehicles, base = "/drive", betaBikes = false }: { v
   const [sounding, setSounding] = useState<string | null>(null);
   const favourites = useStoredList("favourites");
   const recentIds = useStoredList("recent");
-  // a favourites filter with nothing left in it falls back to everything
-  const filter: Filter = chosenFilter === "favourites" && !favourites.length ? "all" : chosenFilter;
+  const [controlsOpen, setControlsOpen] = useState(false);
+  const filter: Filter = chosenFilter;
   const searchRef = useRef<HTMLInputElement>(null);
   const router = useRouter();
 
   const byId = useMemo(() => new Map(vehicles.map((v) => [v.id, v])), [vehicles]);
   const recent = recentIds.map((id) => byId.get(id)).filter((v): v is GarageVehicle => Boolean(v));
 
-  const testFor = (f: Filter) => (f === "favourites" ? (v: GarageVehicle) => favourites.includes(v.id) : FILTERS.find((x) => x.id === f)!.test);
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const matches = (v: GarageVehicle) => {
-    const h = haystack(v);
-    return words.every((w) => h.includes(w));
-  };
-  const shown = vehicles.filter((v) => testFor(filter)(v) && matches(v)).sort(SORTS[sort].cmp);
+  const shown = applyGarageControls(vehicles, { filter, sort, query, favourites });
 
   // "/" focuses search, Esc clears it
   useEffect(() => {
@@ -144,7 +159,7 @@ export function GarageGrid({ vehicles, base = "/drive", betaBikes = false }: { v
 
   const chips: { id: Filter; label: string; n: number }[] = [
     ...FILTERS.map((f) => ({ id: f.id as Filter, label: f.label, n: vehicles.filter(f.test).length })),
-    ...(favourites.length ? [{ id: "favourites" as Filter, label: "♥ Favourites", n: favourites.filter((id) => byId.has(id)).length }] : []),
+    { id: "favourites" as Filter, label: "Favourites", n: favourites.filter((id) => byId.has(id)).length },
   ];
 
   return (
@@ -208,22 +223,18 @@ export function GarageGrid({ vehicles, base = "/drive", betaBikes = false }: { v
             <span className="hidden md:inline">Surprise me</span>
           </button>
         </div>
-        <details className="garage-controls">
-          <summary className="garage-controls-summary">
-            <span>Filter</span>
+        <div className="garage-controls" data-open={controlsOpen ? "true" : "false"}>
+          <button
+            type="button"
+            className="garage-controls-summary"
+            aria-expanded={controlsOpen}
+            aria-controls="garage-controls-panel"
+            onClick={() => setControlsOpen((o) => !o)}
+          >
+            <span>Filter and sort</span>
             <span className="garage-controls-active">{chips.find((f) => f.id === filter)?.label}</span>
-          </summary>
-          <div className="garage-controls-panel">
-            <label className="select garage-sort">
-              <span className="sr-only">Sort by</span>
-              <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Sort vehicles">
-                {Object.entries(SORTS).map(([k, s]) => (
-                  <option key={k} value={k}>
-                    {s.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+          </button>
+          <div className="garage-controls-panel" id="garage-controls-panel">
             <div className="no-scrollbar garage-filter-list" role="group" aria-label="Filter vehicles">
               {chips.map((f) => {
                 const on = filter === f.id;
@@ -235,13 +246,35 @@ export function GarageGrid({ vehicles, base = "/drive", betaBikes = false }: { v
                 );
               })}
             </div>
+            <label className="select garage-sort">
+              <span className="sr-only">Sort by</span>
+              <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Sort vehicles">
+                {SORT_OPTIONS.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
-        </details>
+        </div>
+        <p className="garage-count" role="status" aria-live="polite" data-testid="garage-count">
+          {resultCountLabel(shown.length, vehicles.length)}
+        </p>
       </div>
 
       {shown.length === 0 ? (
         <div className="grid place-items-center rounded-2xl border border-dashed border-white/10 py-16 text-center text-zinc-400">
-          <p>No machines match “{query}”.</p>
+          {filter === "favourites" && !favourites.length && !query.trim() ? (
+            <>
+              <p>No favourites yet.</p>
+              <p className="mt-1 text-sm text-zinc-500">Tap the heart on a card to keep it here.</p>
+            </>
+          ) : query.trim() ? (
+            <p>No machines match “{query}”.</p>
+          ) : (
+            <p>No machines in this filter.</p>
+          )}
           <button
             type="button"
             className="chip mt-4"
