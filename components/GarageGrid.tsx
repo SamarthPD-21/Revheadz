@@ -58,6 +58,20 @@ const haystack = (v: GarageVehicle) =>
     .join(" ")
     .toLowerCase();
 
+export function vehicleHref(base: string, id: string): string {
+  return `${base}/${id}`;
+}
+
+export function searchEnterTarget<T>(shown: readonly T[]): T | null {
+  return shown.length > 0 ? shown[0] : null;
+}
+
+export function surpriseTarget<T>(shown: readonly T[], all: readonly T[]): T | null {
+  const pool = shown.length > 0 ? shown : all;
+  if (pool.length === 0) return null;
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+
 /**
  * `base` is where a card goes: the playground's drive screen, or another mode's. `betaBikes`
  * marks the bikes as still in beta there (Cruise).
@@ -103,11 +117,11 @@ export function GarageGrid({ vehicles, base = "/drive", betaBikes = false }: { v
   const go = (v: GarageVehicle, via: string) => {
     stopPreview();
     trackEvent("vehicle_picked", { vehicle: v.id, via });
-    router.push(`/drive/${v.id}`);
+    router.push(vehicleHref(base, v.id));
   };
   const random = () => {
-    const pool = shown.length ? shown : vehicles;
-    go(pool[Math.floor(Math.random() * pool.length)], "random");
+    const target = surpriseTarget(shown, vehicles);
+    if (target) go(target, "random");
   };
   const preview = (v: GarageVehicle) => {
     if (!v.preview) return;
@@ -142,8 +156,11 @@ export function GarageGrid({ vehicles, base = "/drive", betaBikes = false }: { v
             {recent.map((v) => (
               <li key={v.id} className="shrink-0">
                 <Link
-                  href={`${base}/${v.id}`}
-                  onClick={() => trackEvent("vehicle_picked", { vehicle: v.id, via: "recent" })}
+                  href={vehicleHref(base, v.id)}
+                  onClick={() => {
+                    stopPreview();
+                    trackEvent("vehicle_picked", { vehicle: v.id, via: "recent" });
+                  }}
                   className="recent-pill"
                   style={{ "--accent": v.accent } as React.CSSProperties}
                 >
@@ -169,7 +186,10 @@ export function GarageGrid({ vehicles, base = "/drive", betaBikes = false }: { v
                 if (e.key === "Escape") {
                   setQuery("");
                   e.currentTarget.blur();
-                } else if (e.key === "Enter" && shown.length) go(shown[0], "search");
+                } else if (e.key === "Enter") {
+                  const target = searchEnterTarget(shown);
+                  if (target) go(target, "search");
+                }
               }}
               placeholder="Search Ferrari, V12, turbo, 1998…"
               aria-label="Search vehicles"
@@ -303,7 +323,7 @@ export function GarageGrid({ vehicles, base = "/drive", betaBikes = false }: { v
                   </div>
                   <h2 className="text-lg font-semibold text-white">
                     <Link
-                      href={`${base}/${v.id}`}
+                      href={vehicleHref(base, v.id)}
                       onClick={() => {
                         stopPreview();
                         trackEvent("vehicle_picked", { vehicle: v.id });
