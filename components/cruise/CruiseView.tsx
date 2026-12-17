@@ -9,6 +9,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useEngineState } from "../../hooks/useEngineState";
 import { trackEvent } from "../../lib/analytics";
+import { canRecordCruiseRun, markDriven } from "../../lib/garageStore";
 import { AudioEngine } from "../../lib/audio/AudioEngine";
 import { HOURS_PER_S } from "../../lib/cruise/hourTransition";
 import { BENCH_DT, benchReport, benchRoute, benchSettings } from "../../lib/cruise/benchmark";
@@ -1054,6 +1055,12 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   });
   const { sim, input, press, subscribe } = rig;
   const { ignition } = useEngineState(sim.store);
+  const markedRunningRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!canRecordCruiseRun(ignition, benchOf() !== null) || markedRunningRef.current === vehicle.id) return;
+    markedRunningRef.current = vehicle.id;
+    markDriven(vehicle.id);
+  }, [ignition, vehicle.id]);
   const accent = ACCENTS.find((a) => a.id === journeyAccent)?.color || vehicle.ui.accent;
   useEffect(() => { journeyAccentRef.current = accent; }, [accent]);
   const iconBtn =

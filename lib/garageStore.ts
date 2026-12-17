@@ -73,3 +73,7 @@ export function toggleFavourite(id: string): boolean {
 export function markDriven(id: string) {
   write("recent", [id, ...read("recent").filter((x) => x !== id)].slice(0, 6));
 }
+
+export function canRecordCruiseRun(ignition: string, isBenchmark: boolean): boolean {
+  return ignition === "running" && !isBenchmark;
+}
