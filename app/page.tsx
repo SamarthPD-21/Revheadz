@@ -4,7 +4,6 @@ import { Logo } from "../components/Logo";
 import { HeroRev } from "../components/HeroRev";
 import { Parade } from "../components/Parade";
 import { Silhouette } from "../components/Silhouette";
-import { getVehicle } from "../lib/vehicles";
 import { garageList } from "../lib/vehicles/garage";
 
 const FEEDBACK_URL = process.env.NEXT_PUBLIC_FEEDBACK_URL;
@@ -19,7 +18,8 @@ export default function Home() {
   const list = garageList();
   const showcase = SHOWCASE.map((id) => list.find((v) => v.id === id)).filter((v) => v !== undefined);
   const hero = HERO.map((id) => list.find((v) => v.id === id)).flatMap((v) => (v?.card && v.preview ? [{ ...v, card: v.card, preview: v.preview }] : []))
-    .map((v) => ({ ...v, driveHref: `/${getVehicle(v.id) ? "cruise" : "drive"}/${v.id}` }));
+    .map((v) => ({ ...v, driveHref: `/cruise/${v.id}` }));
+  const count = list.length;
 
   return (
     <div className="relative overflow-hidden">
@@ -35,9 +35,26 @@ export default function Home() {
         <div className="hero-copy">
           <h1 className="display text-5xl text-zinc-50 sm:text-7xl">Hear the real thing</h1>
           <p className="hero-intro mt-3 max-w-md text-lg text-zinc-400 sm:mt-5">
-            <span>Every engine is a real recording.</span>
-            <span>Turn it up, rev it, then take it for a drive.</span>
+            <span>A driving game in your browser, built on real engine recordings.</span>
+            <span>Cruise endless roads, or race a friend down the strip.</span>
           </p>
+          <nav className="hero-links" aria-label="Ways to play">
+            <Link href="/cruise" className="hero-link hero-link-cruise">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/home/cruise.webp" alt="" width={96} height={54} decoding="async" />
+              <span>Cruise</span>
+            </Link>
+            <Link href="/playground" className="hero-link">
+              <span>Playground</span>
+            </Link>
+            <Link href="/drag" className="hero-link">
+              <span>Drag</span>
+            </Link>
+            <Link href="/playground" className="hero-link hero-link-all">
+              <span>Browse all {count}</span>
+            </Link>
+          </nav>
+          <p className="hero-quiet mt-3 text-sm text-zinc-500">No installation. No account.</p>
         </div>
         {hero.length > 0 && <HeroRev cars={hero} />}
       </section>

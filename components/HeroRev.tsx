@@ -149,7 +149,7 @@ export function HeroRev({ cars }: { cars: HeroCar[] }) {
               stopPreview(previewOwner);
               trackEvent("vehicle_picked", { vehicle: car.id, via: "hero" });
             }}>
-              Drive it
+              Cruise this car
             </Link>
           </div>
         </div>

@@ -278,6 +278,12 @@ body {
 .hero { display: grid; gap: 2.5rem; align-items: center; }
 @media (min-width: 1024px) { .hero { grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); gap: 1.5rem; } }
 .hero-intro span { display: block; }
+.hero-links { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 1.25rem; }
+.hero-link { display: inline-flex; align-items: center; gap: 0.5rem; height: 2.5rem; padding: 0 0.9rem; border-radius: var(--radius-control); border: 1px solid #3f3f46; color: #f4f4f5; font-weight: 600; font-size: 0.9rem; transition: border-color 120ms, background-color 120ms; }
+.hero-link:hover { border-color: #71717a; background: #16161b; }
+.hero-link-cruise { padding-left: 0; overflow: hidden; }
+.hero-link-cruise img { height: 100%; width: auto; aspect-ratio: 16 / 9; object-fit: cover; }
+.hero-link-all { color: #a1a1aa; border-color: transparent; }
 .hero-rev { display: grid; grid-template-areas: "stage" "meta" "rail"; column-gap: 1.25rem; align-items: center; }
 .hero-stage { grid-area: stage; position: relative; aspect-ratio: 2 / 1; display: grid; place-items: center; }
 .hero-stage::before {
