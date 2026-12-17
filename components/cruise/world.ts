@@ -856,7 +856,7 @@ export class World {
   }
 
   /** Road districts share these materials, including ones beyond the loading ring. */
-  shaderSamples(): THREE.Group {
+  shaderSamples(): { group: THREE.Group; dispose: () => void } {
     const group = new THREE.Group();
     const geometry = new THREE.PlaneGeometry(0.01, 0.01);
     for (const material of [this.roadMat, this.roadMatSolid, this.highwayMat, this.railMat, ...Object.values(this.wallMats)]) {
@@ -870,11 +870,34 @@ export class World {
       mesh.frustumCulled = false;
       group.add(mesh);
     }
+    // Match the streamed batches' geometry, instance attributes and custom depth materials.
+    // Three selects their programs even with zero instances, so these add no visible trees.
+    for (const kind of Object.keys(IMPOSTOR_SIZE) as (keyof typeof IMPOSTOR_SIZE)[]) {
+      const batch = this.plants[kind];
+      const sample = new THREE.InstancedMesh(batch.geometry, batch.material, 1);
+      sample.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(3), 3);
+      sample.count = 0;
+      sample.castShadow = batch.castShadow;
+      sample.customDepthMaterial = batch.customDepthMaterial;
+      sample.frustumCulled = false;
+      group.add(sample);
+    }
+    // A plain front-sided mesh also warms Three's default depth program.
+    const plainDepth = new THREE.Mesh(geometry, this.poleMat);
+    plainDepth.castShadow = true;
+    plainDepth.frustumCulled = false;
+    group.add(plainDepth);
     this.roadDetails.shaderSamples(group, geometry);
     const wires = new THREE.LineSegments(geometry, this.wireMat);
     wires.frustumCulled = false;
     group.add(wires);
-    return group;
+    return {
+      group,
+      dispose: () => {
+        for (const mesh of group.children) if (mesh instanceof THREE.InstancedMesh) mesh.dispose();
+        geometry.dispose();
+      },
+    };
   }
 
   /**

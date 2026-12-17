@@ -409,8 +409,8 @@ export class CruiseScene {
     const started = this.timings.start();
     await this.world.prepareTextures(this.renderer);
     const samples = this.world.shaderSamples();
-    samples.position.copy(this.carRoot.position);
-    this.scene.add(samples);
+    samples.group.position.copy(this.carRoot.position);
+    this.scene.add(samples.group);
     // Warm both shader variants so dusk can switch lights without compiling mid-drive.
     const shown = this.beamLight.parent !== null;
     try {
@@ -420,8 +420,12 @@ export class CruiseScene {
         if (!draw) continue;
         // without parallel compiling the programs only link when first drawn: draw once now, while
         // the loading screen still covers it, rather than on the first frame you can drive
+        // Depth materials are selected during a shadow pass.
+        this.renderer.shadowMap.needsUpdate = true;
         this.atmo.warmFlare(this.scene, this.camera);
         pinSceneTarget(this.composer);
+        this.renderer.shadowMap.needsUpdate = true;
+        this.atmo.sun.shadow.needsUpdate = true;
         this.composer.render(0);
       }
     } catch {
@@ -429,9 +433,8 @@ export class CruiseScene {
     } finally {
       this.setBeamActive(shown);
       if (draw) this.programWatch?.baseline(this.renderer.info.programs);
-      this.scene.remove(samples);
-      for (const mesh of samples.children) if (mesh instanceof THREE.InstancedMesh) mesh.dispose();
-      (samples.children[0] as THREE.Mesh).geometry.dispose();
+      this.scene.remove(samples.group);
+      samples.dispose();
       this.timings.end("shaders", started);
     }
   }
