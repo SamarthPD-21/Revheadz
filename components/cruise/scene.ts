@@ -19,8 +19,8 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { bumpContact, roughHeight, stepSpring } from "../../lib/cruise/suspension";
-import { easeHour, hourArc } from "../../lib/cruise/hourTransition";
-import { roadPuddle, weatherAt, wetGrip } from "../../lib/cruise/forecast";
+import { easeHour, hourArc, HOURS_PER_S } from "../../lib/cruise/hourTransition";
+import { FIXED_WEATHER, forecastCloud, forecastPace, roadPuddle, weatherAt, wetGrip } from "../../lib/cruise/forecast";
 import { mulberry32 } from "../../lib/cruise/noise";
 import { GroundProbe, type Footing } from "../../lib/cruise/ground";
 import { UNDERSTEER, brakeLimit, chassisOf, looseResistance, stepHandling, surfaceGrip, steerLock, tractionLimit, type Aids, type Chassis, type Motion } from "../../lib/cruise/handling";
@@ -29,7 +29,7 @@ import { ROAD_VERSION, LANE_OFFSET, roadHalfAt, WATER_Y, rightOf, type RoadPoint
 import { ResolutionGovernor } from "../../lib/cruise/resolution";
 import { Landscape } from "../../lib/cruise/terrain";
 import type { VehicleConfig } from "../../lib/vehicles/types";
-import { Atmosphere, type Weather } from "./atmosphere";
+import { Atmosphere, environmentKey, sunElevation, type Weather } from "./atmosphere";
 import { buildCar, type CarModel } from "./carModel";
 import { CarReflections } from "./carEnvironment";
 import { Puffs } from "./particles";
@@ -99,6 +99,7 @@ export interface Look {
   season?: Season;
   seasonCycle?: boolean;
   hour: number;
+  hourCycle?: boolean;
   weather: Weather;
   camera: CameraMode;
 }
@@ -279,13 +280,24 @@ export class CruiseScene {
   private lastHour = NaN;
   private lastWeather: Weather | null = null;
   private season: Season = "summer";
-  private seasonStart = "summer";
+  private seasonStart: Season = "summer";
   private seasonAt = 0;
   private seasonCycle = false;
   private shownHour = 12.5;
   private requestedHour = NaN;
   private hourFrom = 12.5;
   private hourAt = 0;
+  private readonly weatherPace: number;
+  private environmentSearchAt = 0;
+  private prewarmFrom = NaN;
+  private prewarmHourAt = NaN;
+  private hourJumpAt = NaN;
+  private prewarmSeasonAt = NaN;
+  private prewarmHourCycle = false;
+  private prewarmPaused = false;
+  private environmentFrameAt = 0;
+  private environmentFrameBudget = 0;
+  private environmentFrameCost = Infinity;
   private readonly camLook = new THREE.Vector3();
   private readonly cameraTarget = new THREE.Vector3();
   private readonly cameraPosition = new THREE.Vector3();
@@ -303,6 +315,7 @@ export class CruiseScene {
   private camMode: CameraMode = "chase";
 
   constructor(canvas: HTMLCanvasElement, cfg: VehicleConfig, private readonly seed: number) {
+    this.weatherPace = forecastPace(seed);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
     // the resolution governor needs real GPU timings in normal play, not only in ?debug
     this.gpuTimer = GpuTimer.create(this.renderer.getContext() as WebGL2RenderingContext);
@@ -606,6 +619,8 @@ export class CruiseScene {
 
   /** Uses the actual drawn-frame interval, before the simulation clamps a long step. */
   pace(frameMs: number, targetMs: number): void {
+    this.environmentFrameAt = performance.now();
+    this.environmentFrameBudget = frameMs <= targetMs * 1.1 ? targetMs : 0;
     const next = this.resolution.sample(frameMs, targetMs, this.gpuTimer?.latest ?? NaN);
     if (next === this.quality) return;
     this.quality = next;
@@ -755,6 +770,7 @@ export class CruiseScene {
     if (look.hour !== this.requestedHour) this.previewHour = true;
     if (this.previewHour) this.lookTime += Math.min(Math.max(dt, 0), 0.1);
     this.applyLook(look, false);
+    this.prewarmEnvironment(look, Math.min(Math.max(dt, 0), 0.1));
     if (this.pauseMotion) this.pauseAngle += Math.min(Math.max(dt, 0), 0.1) * 0.075;
     const car = this.carRoot.position;
     const radius = Math.max(7, this.car.length * 1.9);
@@ -778,6 +794,7 @@ export class CruiseScene {
       this.composer.render(0);
     }
     else this.renderer.render(this.scene, this.camera);
+    this.environmentFrameCost = performance.now() - this.environmentFrameAt;
   }
 
   frame(dt: number, drive: Drive, look: Look): void {
@@ -793,6 +810,7 @@ export class CruiseScene {
     this.distance += Math.abs(v) * dt;
     this.spin = drive.wheelspin;
     this.applyLook(look, false);
+    this.prewarmEnvironment(look, dt);
     this.snowCover = this.season === "winter" ? freshSnow(this.snowCover, this.weather.snow ?? 0, dt) : 0;
     this.world.setSnow(this.snowCover);
     this.drive(drive, signedV, dt);
@@ -839,6 +857,7 @@ export class CruiseScene {
     this.gpuTimer?.end();
     this.programWatch?.poll(this.renderer.info.programs, ++this.watchFrame);
     this.timings.end("render", renderAt);
+    this.environmentFrameCost = performance.now() - this.environmentFrameAt;
   }
 
   private updateRoadFeedback(dt: number, speedKmh: number): void {
@@ -1425,7 +1444,7 @@ export class CruiseScene {
       const tiny = Math.abs(hourArc(this.requestedHour, look.hour)) < 0.02;
       if (!tiny) {
         this.hourFrom = this.shownHour;
-        this.hourAt = now;
+        this.hourAt = this.hourJumpAt = now;
       } else if (now - this.hourAt >= 2) {
         this.hourFrom = look.hour;
         this.hourAt = now - 2;
@@ -1444,6 +1463,64 @@ export class CruiseScene {
     const glow = THREE.MathUtils.smoothstep(L.night, 0, 0.3);
     this.bloom.strength = (0.2 + L.night * 0.22) * Math.max(glow, L.wet);
     this.bloomOn = this.bloomAllowed && this.bloom.strength > 0.02;
+  }
+
+  private prewarmEnvironment(look: Look, dt: number): void {
+    const currentKey = this.atmo.environmentKey;
+    if (!Number.isFinite(currentKey)) return;
+    const now = this.environmentFrameAt;
+    const hourCycle = Boolean(look.hourCycle) && !this.pauseActive;
+    if (!Number.isNaN(this.prewarmFrom) && (this.prewarmFrom !== currentKey || !Object.is(this.prewarmHourAt, this.hourJumpAt)
+      || this.prewarmSeasonAt !== this.seasonAt || this.prewarmHourCycle !== hourCycle || this.prewarmPaused !== this.pauseActive)) {
+      this.atmo.cancelPrewarm();
+      this.prewarmFrom = NaN;
+      this.environmentSearchAt = 0;
+    }
+
+    const gpuMs = this.gpuTimer?.latest;
+    const budget = this.environmentFrameBudget;
+    if (this.environmentFrameCost + 4 > budget || (gpuMs !== undefined && gpuMs > budget * 0.65)
+      || performance.now() - now > budget * 0.25) return;
+    if (this.prewarmFrom === currentKey) {
+      this.atmo.stepPrewarm();
+      return;
+    }
+    if (dt <= 0 || now < this.environmentSearchAt) return;
+    const easing = this.lookTime - this.hourAt < 2;
+    const timeAdvances = !this.pauseActive;
+    if (!hourCycle && !easing && !(timeAdvances && (look.weather === "changing" || this.seasonCycle))) return;
+    this.environmentSearchAt = now + 180;
+
+    let time = this.time;
+    let lookTime = this.lookTime;
+    let requested = this.requestedHour;
+    let from = this.hourFrom;
+    let at = this.hourAt;
+    for (let step = 1; step * dt <= 1.25 && step <= 220; step++) {
+      if (timeAdvances) time += dt;
+      if (timeAdvances || this.previewHour) lookTime += dt;
+      if (hourCycle) {
+        requested = (requested + dt * HOURS_PER_S) % 24;
+        if (lookTime - at >= 2) {
+          from = requested;
+          at = lookTime - 2;
+        }
+      }
+      const hour = easeHour(from, requested, lookTime - at);
+      const season = drivingSeason(this.seasonStart, time - this.seasonAt, this.seasonCycle);
+      const cloudy = look.weather === "changing" ? forecastCloud(time, this.weatherPace) : FIXED_WEATHER[look.weather].cloud;
+      const elevation = sunElevation(hour, season);
+      const key = environmentKey(elevation, look.weather, cloudy, season);
+      if (key === currentKey) continue;
+      if (step > 14 && !this.atmo.hasEnvironment(key) && this.atmo.beginPrewarm(key, hour, elevation, cloudy, season)) {
+        this.prewarmFrom = currentKey;
+        this.prewarmHourAt = this.hourJumpAt;
+        this.prewarmSeasonAt = this.seasonAt;
+        this.prewarmHourCycle = hourCycle;
+        this.prewarmPaused = this.pauseActive;
+      }
+      return;
+    }
   }
 
   private solidCameraHeight(x: number, z: number): number {

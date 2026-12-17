@@ -10,6 +10,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useEngineState } from "../../hooks/useEngineState";
 import { trackEvent } from "../../lib/analytics";
 import { AudioEngine } from "../../lib/audio/AudioEngine";
+import { HOURS_PER_S } from "../../lib/cruise/hourTransition";
 import { BENCH_DT, benchReport, benchRoute, benchSettings } from "../../lib/cruise/benchmark";
 import { keepIfSame } from "../../lib/cruise/keepIfSame";
 import { SpeedHold, autoShift, safeSpeedKmh } from "../../lib/cruise/autopilot";
@@ -73,8 +74,6 @@ const WEATHERS: { id: Weather; label: string }[] = [
   { id: "fog", label: "Fog" },
   { id: "rain", label: "Rain" },
 ];
-/** Game hours per real second when the day is going by (a day in 24 minutes). */
-const HOURS_PER_S = 1 / 60;
 /** Building the road at the start: this long a frame, so the loading screen never freezes. */
 const WARM_SLICE_MS = 12;
 /** The loading screen waits this long at most for the model and sounds (they swap in when they land). */
@@ -831,7 +830,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         speedKmh: sim.state.speedKmh, reverse,
         throttle: sim.input.throttle, brake: sim.input.brake, wheelspin: sim.state.wheelspin ?? 0,
         locked: Boolean(sim.state.locked), handbrake: sim.input.handbrake, steer: filteredSteer, ignition: runningNow, shiftImpulse: sim.state.shiftImpulse,
-      }, { hour: hourRef.current, weather: s.weather, camera: s.camera, season: s.season, seasonCycle: s.seasonCycle, headlights: s.headlights, beam: s.beam });
+      }, { hour: hourRef.current, hourCycle: s.cycle, weather: s.weather, camera: s.camera, season: s.season, seasonCycle: s.seasonCycle, headlights: s.headlights, beam: s.beam });
       if (!scene.paused && !reverse && scene.s + 100 < previousS) announcements.reset();
       // heading back down the road, or up to where it's closed: tell them to turn round
       const warnEl = warnRef.current;
