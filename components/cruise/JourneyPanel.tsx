@@ -1,9 +1,10 @@
 "use client";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { ACCENTS, MILESTONES, driveSummary, totalKm, type Drive, type Journey } from "../../lib/cruise/journey";
+import { copyText, shareOrCopy, type ShareResult } from "../../lib/ui/share";
 
 export function DriveSummary({ drive, onLeave }: { drive: Drive; onLeave?: () => void }) {
-  const [copied, setCopied] = useState("");
+  const summary = `Revheadz · ${driveSummary(drive)}`;
   return <section className="journey-summary" aria-label="Drive summary">
     <small>A little further from the everyday</small>
     <h3>Your drive · {(drive.metres / 1000).toFixed(1)} km</h3>
@@ -14,12 +15,55 @@ export function DriveSummary({ drive, onLeave }: { drive: Drive; onLeave?: () =>
       <div><dt>Places passed</dt><dd>{drive.places.length}</dd></div>
       <div><dt>Best flow</dt><dd>{Math.floor(drive.bestFlow)}s</dd></div>
     </dl>
-    <div className="menu-actions"><button type="button" className="chip" onClick={async () => {
-      try { await navigator.clipboard.writeText(`Revheadz · ${driveSummary(drive)}`); setCopied("Copied"); }
-      catch { setCopied("Copy unavailable. Your drive is saved in Journey."); }
-    }}>Share</button>{onLeave && <button type="button" className="chip" onClick={onLeave}>Continue leaving</button>}<span role="status">{copied}</span></div>
+    <SummaryShare key={summary} summary={summary} onLeave={onLeave} />
   </section>;
 }
+
+const subscribe = () => () => {};
+
+function SummaryShare({ summary, onLeave }: { summary: string; onLeave?: () => void }) {
+  const [result, setResult] = useState<ShareResult | null>(null);
+  const [pending, setPending] = useState(false);
+  const [fallback, setFallback] = useState<"text" | "copy" | null>(null);
+  const nativeShare = useSyncExternalStore(subscribe, () => typeof navigator.share === "function", () => true);
+
+  const sendSummary = async (copyOnly: boolean) => {
+    if (pending) return;
+    setPending(true);
+    setResult(null);
+    const outcome = copyOnly ? await copyText(summary) : await shareOrCopy({ text: summary }, summary);
+    setResult(outcome);
+    setPending(false);
+    if (outcome.status === "failed" && outcome.method === "share") setFallback("copy");
+    else if (outcome.status === "failed" || outcome.status === "unavailable") setFallback((previous) => previous ?? "text");
+  };
+
+  let feedback = "";
+  if (result?.status === "shared") feedback = "Summary shared";
+  if (result?.status === "copied") feedback = "Summary copied";
+  if (result?.status === "unavailable") feedback = "Clipboard unavailable. Select the summary to copy it manually.";
+  if (result?.status === "failed") {
+    feedback = result.method === "share" ? "Couldn’t share. Try copying the summary." : "Couldn’t copy. Select the summary to copy it manually.";
+  }
+
+  return <>
+    <div className="menu-actions">
+      <button type="button" className="chip" aria-disabled={pending} onClick={() => void sendSummary(false)}>{nativeShare ? "Share summary" : "Copy summary"}</button>
+      {fallback === "copy" && <button type="button" className="chip" aria-disabled={pending} onClick={() => void sendSummary(true)}>Copy summary</button>}
+      {onLeave && <button type="button" className="chip" onClick={onLeave}>Continue leaving</button>}
+      <span role="status">{feedback}</span>
+    </div>
+    {fallback && <textarea
+      className="mt-2 w-full select-text rounded border border-zinc-700 bg-zinc-950 p-2 text-sm text-zinc-100"
+      aria-label="Drive summary text"
+      readOnly
+      rows={3}
+      value={summary}
+      onFocus={(event) => event.currentTarget.select()}
+    />}
+  </>;
+}
+
 export function JourneyPanel({ journey, drive, carId, cars = [], current, onAccent }: { journey: Journey; drive: Drive; carId: string; cars?: readonly { id: string; name: string }[]; current: { time: string; weather: string; trip: string; pace: string }; onAccent: (id: string) => void }) {
   const km = totalKm(journey);
   const places = Object.entries(journey.places);

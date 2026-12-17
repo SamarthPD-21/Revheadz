@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { trackEvent } from "../../lib/analytics";
 import { AudioEngine } from "../../lib/audio/AudioEngine";
 import { decodeChallenge, shareRun, verifyChallenge, type VerifiedChallenge } from "../../lib/drag/challenge";
 import { CPU_LEVELS } from "../../lib/drag/cpu";
 import { hostRoom, joinRoom, normaliseCode, randomCode, type Message, type Player, type Room } from "../../lib/drag/net";
+import { copyText, shareOrCopy, type ShareResult } from "../../lib/ui/share";
 import { loadTrackTime, saveTrackTime, type TimeOfDay } from "../../lib/ui/trackTime";
 import { CLASSES, classOf, type DragClass } from "../../lib/drag/classes";
 import { decide, dialIn, type DriveKey, type DriveLog, type RunResult } from "../../lib/drag/race";
@@ -75,14 +76,12 @@ export function DragApp() {
   const [race, setRace] = useState<RaceSetup | null>(null);
   const [result, setResult] = useState<Result | null>(null);
   const [score, setScore] = useState({ me: 0, them: 0 });
-  const [copied, setCopied] = useState(false);
   const [assist, setAssist] = useState(false);
   const [retryAction, setRetryAction] = useState<"create" | "join" | null>(null);
   const [sfx] = useState(() => new Sfx());
   const [challenge, setChallenge] = useState<VerifiedChallenge | null>(null);
   // my last finished run, so it can be shared as a challenge
   const [lastRun, setLastRun] = useState<{ log: DriveLog; carId: string } | null>(null);
-  const [shared, setShared] = useState(false);
   // setting a run to send as a challenge (a CPU race whose result you share)
   const [setting, setSetting] = useState(false);
   const [trackTime, setTrackTime] = useState<TimeOfDay>("night");
@@ -398,7 +397,6 @@ export function DragApp() {
     setMeReady(false);
     setOppReady(false);
     setLastRun({ log: o.myLog, carId });
-    setShared(false);
     setPhase("results");
     trackEvent("drag_race", { mode, outcome, reaction: Math.round(o.myResult.reactionMs ?? -1) });
   };
@@ -417,20 +415,21 @@ export function DragApp() {
         ? { kind: "remote", events: { current: challenge.log.events }, log: { current: challenge.log } }
         : { kind: "remote", events: remoteEvents, log: remoteLog };
   const oppName = mode === "cpu" ? `CPU (${cpuLevel})` : mode === "ghost" ? `${challenge?.name ?? "Ghost"}'s run` : opponent?.name ?? "Opponent";
-  const shareMyRun = async () => {
-    if (!lastRun) return;
-    const { url, text } = shareRun(window.location.origin, me.name, lastRun.carId, lastRun.log);
-    trackEvent("drag_challenge_share", { car: lastRun.carId });
-    try {
-      if (navigator.share && window.matchMedia("(pointer: coarse)").matches) await navigator.share({ title: "Revheadz drag challenge", text, url });
-      else await navigator.clipboard.writeText(`${text} ${url}`);
-      setShared(true);
-    } catch {
-      /* cancelled */
-    }
-  };
-  const canShare = phase === "results" && lastRun && result && !result.mine.redLight && !result.mine.dnf;
-  const shareUrl = typeof window !== "undefined" && code ? `${window.location.origin}/drag?room=${code}` : "";
+  const challengeLink = phase === "results" && lastRun && result && !result.mine.redLight && !result.mine.dnf && (
+    <ShareLink
+      key={`${race?.id}:${me.name}`}
+      getLink={() => shareRun(window.location.origin, me.name, lastRun.carId, lastRun.log)}
+      onShare={() => trackEvent("drag_challenge_share", { car: lastRun.carId })}
+      className={setting || mode === "ghost" ? "drag-cta drag-cta-big drag-cta-share w-full" : "btn w-full"}
+    >
+      {setting || mode === "ghost" ? (
+        <>
+          <b>{mode === "ghost" ? `Send your run back to ${challenge?.name ?? "them"}` : "Send this run as a challenge"}</b>
+          <span>Your friend races your exact run as a ghost and sees who won.</span>
+        </>
+      ) : "Challenge a friend to beat this run"}
+    </ShareLink>
+  );
   const statusText =
     error ??
     (phase === "hosting"
@@ -555,15 +554,13 @@ export function DragApp() {
               <>
                 <p className="text-sm text-zinc-400">Send this code to your opponent</p>
                 <p className="mt-2 font-mono text-5xl font-black tracking-[0.3em] text-white">{code}</p>
-                <button
-                  type="button"
+                <ShareLink
+                  key={code}
+                  getLink={() => ({ url: `${window.location.origin}/drag?room=${code}` })}
                   className="chip mt-4"
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(shareUrl).then(() => setCopied(true));
-                  }}
                 >
-                  {copied ? "Link copied" : "Copy invite link"}
-                </button>
+                  Copy invite link
+                </ShareLink>
               </>
             ) : null}
           </section>
@@ -635,13 +632,7 @@ export function DragApp() {
                 {opponent.name} is in {classOf(opponent.carId).name}, you&apos;re in {myClass.name}. Races are within a class: tap a class above and you&apos;ll both move to it.
               </p>
             )}
-            {canShare && (setting || mode === "ghost") && (
-              // setting a challenge or answering one: sending the run is the point, so it leads
-              <button type="button" className="drag-cta drag-cta-big drag-cta-share w-full" onClick={() => void shareMyRun()}>
-                <b>{shared ? "Link copied" : mode === "ghost" ? `Send your run back to ${challenge?.name ?? "them"}` : "Send this run as a challenge"}</b>
-                <span>{shared ? "Paste it to a friend: they race your exact run as a ghost." : "Copies a link. Your friend races your exact run as a ghost, and sees who won."}</span>
-              </button>
-            )}
+            {(setting || mode === "ghost") && challengeLink}
             <button type="button" className={`drag-cta drag-cta-big w-full ${meReady ? "drag-cta-ghost" : ""}`} onClick={ready} disabled={mode === "online" && (!oppCfg || classMismatch)}>
               <b>
                 {mode === "ghost"
@@ -660,11 +651,7 @@ export function DragApp() {
               </b>
               <span>{mode === "online" ? `Room ${code}. The tree starts when you're both ready.` : "Engines start here, so check your volume."}</span>
             </button>
-            {canShare && !(setting || mode === "ghost") && (
-              <button type="button" className="btn w-full" onClick={() => void shareMyRun()}>
-                {shared ? "Link copied. Send it to a friend" : "Challenge a friend to beat this run"}
-              </button>
-            )}
+            {!(setting || mode === "ghost") && challengeLink}
             <div className="drag-panel">
               <p className="text-xs font-bold uppercase tracking-[0.18em] text-zinc-500">Time of day</p>
               <div className="segmented mt-3 w-fit" style={{ "--accent": "#f59e0b" } as React.CSSProperties} role="group" aria-label="Time of day">
@@ -697,6 +684,55 @@ export function DragApp() {
       </div>
     </div>
   );
+}
+
+function ShareLink({ getLink, onShare, className, children }: {
+  getLink: () => { url: string; text?: string };
+  onShare?: () => void;
+  className: string;
+  children: ReactNode;
+}) {
+  const [result, setResult] = useState<ShareResult | null>(null);
+  const [pending, setPending] = useState(false);
+  const [manualUrl, setManualUrl] = useState("");
+  const [offerCopy, setOfferCopy] = useState(false);
+
+  const sendLink = async (copyOnly: boolean) => {
+    if (pending) return;
+    setPending(true);
+    setResult(null);
+    if (!copyOnly) onShare?.();
+    const { url, text } = getLink();
+    const clipboardText = text !== undefined ? `${text} ${url}` : url;
+    const outcome = !copyOnly && text !== undefined && window.matchMedia("(pointer: coarse)").matches
+      ? await shareOrCopy({ title: "Revheadz drag challenge", text, url }, clipboardText)
+      : await copyText(clipboardText);
+    setResult(outcome);
+    setPending(false);
+    if (outcome.status === "failed" || outcome.status === "unavailable") setManualUrl(url);
+    if (outcome.status === "failed" && outcome.method === "share") setOfferCopy(true);
+  };
+
+  let feedback = "";
+  if (result?.status === "shared") feedback = "Challenge shared";
+  if (result?.status === "copied") feedback = "Link copied";
+  if (result?.status === "unavailable") feedback = "Clipboard unavailable. Select the link to copy it manually.";
+  if (result?.status === "failed") {
+    feedback = result.method === "share" ? "Couldn’t share. Try copying the link." : "Couldn’t copy. Select the link to copy it manually.";
+  }
+
+  return <div>
+    <button type="button" className={className} aria-disabled={pending} onClick={() => void sendLink(false)}>{children}</button>
+    <div role="status" className="text-sm text-zinc-300">{feedback}</div>
+    {offerCopy && <button type="button" className="chip mt-2" aria-disabled={pending} onClick={() => void sendLink(true)}>Copy challenge link</button>}
+    {manualUrl && <input
+      className="drag-input mt-2 select-text"
+      aria-label={onShare ? "Challenge link" : "Invite link"}
+      readOnly
+      value={manualUrl}
+      onFocus={(event) => event.currentTarget.select()}
+    />}
+  </div>;
 }
 
 function ControlsPanel({ assist, onChange }: { assist: boolean; onChange: (assist: boolean) => void }) {
