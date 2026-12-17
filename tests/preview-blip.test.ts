@@ -5,12 +5,16 @@ const s = { idleRpm: 900, revRpm: 6000 };
 
 describe("the garage's quick rev: where the needle is", () => {
   it("sits at idle before the blip and after it has settled", () => {
+    expect(blipRpm(-0.02, s)).toBe(900);
     expect(blipRpm(0, s)).toBe(900);
+    expect(blipRpm(BLIP.rise, s)).toBe(900);
+    expect(blipRpm(BLIP.end, s)).toBe(900);
     expect(blipRpm(BLIP.end + 1, s)).toBe(900);
   });
 
   it("reaches the rev loop's rpm at the top and holds it", () => {
-    expect(blipRpm(BLIP.top, s)).toBeCloseTo(6000);
+    expect(blipRpm(BLIP.top, s)).toBe(6000);
+    expect(blipRpm(BLIP.fall, s)).toBe(6000);
     expect(blipRpm((BLIP.top + BLIP.fall) / 2, s)).toBeCloseTo(6000);
   });
 

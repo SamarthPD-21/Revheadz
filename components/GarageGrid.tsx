@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { trackEvent } from "../lib/analytics";
-import { playPreview, stopPreview, type PreviewSounds } from "../lib/audio/preview";
+import { playPreview, stopPreview, type PreviewSounds, type PreviewState } from "../lib/audio/preview";
 import { toggleFavourite, useStoredList } from "../lib/garageStore";
 import type { Silhouette as Kind } from "../lib/vehicles/types";
 import { Silhouette } from "./Silhouette";
@@ -101,9 +101,8 @@ export function GarageGrid({ vehicles, base = "/drive", betaBikes = false }: { v
   const [chosenFilter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<Sort>("featured");
   const [query, setQuery] = useState("");
-  const [playing, setPlaying] = useState<string | null>(null);
-  // the preview that has loaded and is sounding (its rev meter runs from then)
-  const [sounding, setSounding] = useState<string | null>(null);
+  const [previewState, setPreviewState] = useState<{ id: string; state: PreviewState } | null>(null);
+  const previewOwner = useRef(null);
   const favourites = useStoredList("favourites");
   const recentIds = useStoredList("recent");
   const [controlsOpen, setControlsOpen] = useState(false);
@@ -127,10 +126,10 @@ export function GarageGrid({ vehicles, base = "/drive", betaBikes = false }: { v
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-  useEffect(() => () => stopPreview(), []);
+  useEffect(() => () => stopPreview(previewOwner, false), []);
 
   const go = (v: GarageVehicle, via: string) => {
-    stopPreview();
+    stopPreview(previewOwner);
     trackEvent("vehicle_picked", { vehicle: v.id, via });
     router.push(vehicleHref(base, v.id));
   };
@@ -140,21 +139,10 @@ export function GarageGrid({ vehicles, base = "/drive", betaBikes = false }: { v
   };
   const preview = (v: GarageVehicle) => {
     if (!v.preview) return;
-    if (playing === v.id) {
-      stopPreview();
-      return;
-    }
-    setPlaying(v.id);
-    trackEvent("sound_preview", { vehicle: v.id });
-    void playPreview(
-      v.base,
-      v.preview,
-      () => {
-        setPlaying((p) => (p === v.id ? null : p));
-        setSounding((p) => (p === v.id ? null : p));
-      },
-      () => setSounding(v.id),
-    );
+    const started = playPreview(previewOwner, v.id, v.base, v.preview, (state) => {
+      setPreviewState(state.status === "ready" ? null : { id: v.id, state });
+    });
+    if (started) trackEvent("sound_preview", { vehicle: v.id });
   };
 
   const chips: { id: Filter; label: string; n: number }[] = [
@@ -173,7 +161,7 @@ export function GarageGrid({ vehicles, base = "/drive", betaBikes = false }: { v
                 <Link
                   href={vehicleHref(base, v.id)}
                   onClick={() => {
-                    stopPreview();
+                    stopPreview(previewOwner);
                     trackEvent("vehicle_picked", { vehicle: v.id, via: "recent" });
                   }}
                   className="recent-pill"
@@ -290,7 +278,14 @@ export function GarageGrid({ vehicles, base = "/drive", betaBikes = false }: { v
         <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" aria-label="Vehicles">
           {shown.map((v, i) => {
             const fav = favourites.includes(v.id);
-            const isPlaying = playing === v.id;
+            const status = previewState?.id === v.id ? previewState.state.status : "ready";
+            const isPlaying = status === "playing";
+            const isLoading = status === "loading";
+            const label = isPlaying ? "Revving" : isLoading ? "Loading…" : status === "retry" ? "Retry" : "Hear it";
+            const action = isPlaying ? `Stop ${v.name} preview`
+              : isLoading ? `Cancel loading ${v.name} preview`
+              : status === "retry" ? `Retry ${v.name} preview`
+              : `Hear ${v.name} rev`;
             return (
               <li key={v.id} className="card-enter" style={{ animationDelay: `${Math.min(i, 12) * 30}ms` }}>
                 <article
@@ -337,20 +332,20 @@ export function GarageGrid({ vehicles, base = "/drive", betaBikes = false }: { v
                     ) : (
                       <Silhouette kind={v.silhouette} accent="#a1a1aa" className="vehicle-silhouette relative h-24 w-full" />
                     )}
-                    {sounding === v.id && v.preview && (
+                    {isPlaying && v.preview && (
                       <span className="card-revs" style={{ "--idle": v.preview.idleRpm / v.preview.revRpm } as React.CSSProperties} aria-hidden />
                     )}
                     {v.preview && (
                       <button
                         type="button"
                         className="card-btn preview-btn"
-                        aria-pressed={isPlaying}
-                        aria-label={isPlaying ? `Stop ${v.name} preview` : `Hear ${v.name} rev`}
-                        title={isPlaying ? "Stop" : "Hear it rev"}
+                        aria-pressed={isPlaying || isLoading}
+                        aria-label={action}
+                        title={action}
                         onClick={() => preview(v)}
                       >
-                        {isPlaying ? <Bars /> : <PlayIcon />}
-                        <span className="text-[11px] font-semibold">{isPlaying ? "Revving" : "Hear it"}</span>
+                        {isPlaying ? <Bars /> : !isLoading && <PlayIcon />}
+                        <span className="text-[11px] font-semibold">{label}</span>
                       </button>
                     )}
                   </div>
@@ -358,7 +353,7 @@ export function GarageGrid({ vehicles, base = "/drive", betaBikes = false }: { v
                     <Link
                       href={vehicleHref(base, v.id)}
                       onClick={() => {
-                        stopPreview();
+                        stopPreview(previewOwner);
                         trackEvent("vehicle_picked", { vehicle: v.id });
                       }}
                       className="card-link inline-flex items-center gap-1.5 outline-none"

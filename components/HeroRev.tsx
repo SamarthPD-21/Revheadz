@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { trackEvent } from "../lib/analytics";
-import { blipRpm, playPreview, stopPreview } from "../lib/audio/preview";
+import { BLIP, blipRpm, playPreview, stopPreview, type PreviewState } from "../lib/audio/preview";
 import type { GarageVehicle } from "./GarageGrid";
 import { Silhouette } from "./Silhouette";
 
@@ -19,7 +19,8 @@ type HeroCar = GarageVehicle & { card: string; preview: NonNullable<GarageVehicl
  */
 export function HeroRev({ cars }: { cars: HeroCar[] }) {
   const [i, setI] = useState(0);
-  const [state, setState] = useState<"idle" | "loading" | "revving">("idle");
+  const [status, setStatus] = useState<PreviewState["status"]>("ready");
+  const previewOwner = useRef(null);
   const [art, setArt] = useState<{ src: string | null; kind: GarageVehicle["silhouette"] }>(() => ({
     src: cars[0]?.card ?? null,
     kind: cars[0]?.silhouette ?? "sport",
@@ -43,7 +44,7 @@ export function HeroRev({ cars }: { cars: HeroCar[] }) {
   useEffect(
     () => () => {
       cancelAnimationFrame(frame.current);
-      stopPreview();
+      stopPreview(previewOwner, false);
     },
     [],
   );
@@ -72,33 +73,26 @@ export function HeroRev({ cars }: { cars: HeroCar[] }) {
   }, [car]);
 
   const rev = () => {
-    if (state !== "idle") {
-      stopPreview();
-      return;
-    }
-    setState("loading");
-    trackEvent("sound_preview", { vehicle: car.id, via: "hero" });
-    void playPreview(
-      car.base,
-      car.preview,
-      () => {
-        cancelAnimationFrame(frame.current);
+    const started = playPreview(previewOwner, car.id, car.base, car.preview, (state) => {
+      cancelAnimationFrame(frame.current);
+      setStatus(state.status);
+      if (state.status !== "playing") {
         show(car.preview.idleRpm);
-        setState("idle");
-      },
-      (at) => {
-        setState("revving");
-        const tick = () => {
-          show(blipRpm((performance.now() - at) / 1000, car.preview));
-          frame.current = requestAnimationFrame(tick);
-        };
-        tick();
-      },
-    );
+        return;
+      }
+      const tick = () => {
+        const elapsed = (performance.now() - state.at) / 1000;
+        show(blipRpm(elapsed, car.preview));
+        if (elapsed < BLIP.end) frame.current = requestAnimationFrame(tick);
+      };
+      tick();
+    });
+    if (started) trackEvent("sound_preview", { vehicle: car.id, via: "hero" });
   };
 
   const pick = (n: number) => {
-    stopPreview();
+    stopPreview(previewOwner);
+    setStatus("ready");
     setI(n);
   };
 
@@ -147,10 +141,14 @@ export function HeroRev({ cars }: { cars: HeroCar[] }) {
             </p>
           </div>
           <div className="hero-actions">
-            <button type="button" className="hero-rev-btn" onClick={rev} aria-pressed={state !== "idle"}>
-              {state === "loading" ? "Starting…" : state === "revving" ? "Stop" : "Rev it"}
+            <button type="button" className="hero-rev-btn" onClick={rev} aria-pressed={status === "loading" || status === "playing"}
+              aria-label={status === "loading" ? "Cancel loading preview" : undefined}>
+              {status === "loading" ? "Loading…" : status === "playing" ? "Stop" : status === "retry" ? "Retry" : "Rev it"}
             </button>
-            <Link href={car.driveHref} className="hero-drive" onClick={() => trackEvent("vehicle_picked", { vehicle: car.id, via: "hero" })}>
+            <Link href={car.driveHref} className="hero-drive" onClick={() => {
+              stopPreview(previewOwner);
+              trackEvent("vehicle_picked", { vehicle: car.id, via: "hero" });
+            }}>
               Drive it
             </Link>
           </div>
