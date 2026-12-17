@@ -1100,11 +1100,11 @@ a.mode-card:hover, a.mode-card:focus-visible { border-color: #52525b; }
   .cruise-load[data-out] { animation: none; opacity: 0; }
   .cruise-load-bar span { transition: none; }
 }
-/* the HUD steps aside when nothing has moved for a while; H hides it all */
+/* the HUD steps aside when nothing has moved for a while; U hides it all */
 .cruise-fade { transition: opacity 600ms ease; }
 .cruise[data-night="1"] :is(.cruise-fade, .cruise-cluster) { opacity: 0.88; }
 .cruise[data-idle="1"] .cruise-fade { opacity: 0; pointer-events: none; }
-.cruise[data-idle="1"] .cruise-cluster { opacity: 0.55; }
+.cruise[data-idle="1"]:not([data-live="1"]):not([data-hidden="1"]) .cruise-cluster { opacity: 0.55; }
 /* on a touch screen a faded header still takes the tap: with no hover to bring it back first,
    a tap on the menu or the key would otherwise only wake the HUD and do nothing */
 @media (pointer: coarse) {
@@ -1112,7 +1112,9 @@ a.mode-card:hover, a.mode-card:focus-visible { border-color: #52525b; }
   .cruise[data-idle="1"] .drive-header:has(.drive-more[data-open]) { opacity: 1; }
 }
 .cruise-cluster { transition: opacity 600ms ease; }
-.cruise[data-hidden="1"] .cruise-fade, .cruise[data-hidden="1"] .cruise-cluster, .cruise[data-hidden="1"] .cruise-panel { opacity: 0; pointer-events: none; }
+/* speed, gear and RPM stay at full strength while the car is being driven or a warning is up */
+.cruise[data-live="1"]:not([data-hidden="1"]) .cruise-cluster { opacity: 1; transition: opacity 0s ease; }
+.cruise[data-hidden="1"][data-hidden="1"] :is(.cruise-fade, .cruise-cluster, .cruise-panel) { opacity: 0; pointer-events: none; }
 .cruise .drive-header { background: linear-gradient(to bottom, rgba(5, 6, 10, 0.55), rgba(5, 6, 10, 0)); }
 .cruise .track-cluster::before { background: radial-gradient(ellipse at 70% 70%, rgba(5, 6, 10, 0.6), rgba(5, 6, 10, 0) 70%); }
 .cruise-trip { align-self: flex-end; display: flex; gap: 0.9em; margin-right: 0.4rem; font-family: var(--font-mono); font-size: 0.68rem; color: #a1a1aa; text-shadow: 0 1px 4px #000; }

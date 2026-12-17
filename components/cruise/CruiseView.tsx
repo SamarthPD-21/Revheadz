@@ -197,6 +197,46 @@ function createRig(vehicle: VehicleConfig, onPending: (p: boolean) => void) {
   return { sim, audio, ambience, input, press, subscribe, shiftUp, shiftDown, neutral, gear, carAids, setStartBlocked };
 }
 
+/** How long speed, gear and RPM stay at full strength after the last sign the car is being driven. */
+export const CLUSTER_HOLD_MS = 3500;
+/** A slide, an impact or the limiter keeps them bright a little longer than plain input does. */
+export const CLUSTER_WARNING_HOLD_MS = 2500;
+
+export interface ClusterSample {
+  running: boolean;
+  throttle: number;
+  brake: number;
+  speedKmh: number;
+  rpm: number;
+  limiterRpm: number;
+  slide: number;
+  wheelspin: number;
+  locked: boolean;
+  stability: boolean;
+}
+
+/** Keyboard, touch, controller and autopilot all end up as throttle or brake on the sim input. */
+export function clusterInputHeld(s: ClusterSample): boolean {
+  return Math.abs(s.speedKmh) > 3 || (s.running && (s.throttle > 0.05 || s.brake > 0.05));
+}
+
+export function clusterWarning(s: ClusterSample): boolean {
+  return s.running && (s.locked || s.stability || s.slide > 0.35 || s.wheelspin > 0.2 ||
+    (s.limiterRpm > 0 && s.rpm >= s.limiterRpm * 0.97));
+}
+
+/** The moment up to which the cluster stays at full strength; an impact or limiter event passes `forced`. */
+export function clusterHoldUntil(now: number, until: number, s: ClusterSample, forced = false): number {
+  if (forced || clusterWarning(s)) return Math.max(until, now + CLUSTER_WARNING_HOLD_MS);
+  if (clusterInputHeld(s)) return Math.max(until, now + CLUSTER_HOLD_MS);
+  return until;
+}
+
+/** The cluster may dim with the rest of the HUD only once nothing has asked for it. */
+export function clusterIdleEligible(now: number, until: number): boolean {
+  return now >= until;
+}
+
 /**
  * Cruise: drive one of the garage's machines down an endless road through changing country,
  * as the day goes by. Throttle, brakes and gears are the playground's; the scenery, the light,
@@ -257,6 +297,10 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [renderScale, setRenderScale] = useState(1);
   const [idle, setIdle] = useState(false);
+  const [clusterLive, setClusterLive] = useState(true);
+  const clusterUntil = useRef(0);
+  const clusterForce = useRef(false);
+  const clusterLiveRef = useRef(true);
   const [hidden, setHidden] = useState(false);
   const [muted, setMuted] = useState(false);
   const [controllerUsed, setControllerUsed] = useState(false);
@@ -598,6 +642,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       // fire from the exhaust
       if (e.type === "backfire") sceneRef.current?.burst("bang");
       else if (e.type === "crackle" || e.type === "limiter") sceneRef.current?.burst("pop");
+      if (e.type === "limiter") clusterForce.current = true;
       else if (e.type === "shiftCrack") sceneRef.current?.burst("crack");
     });
     const onVis = () => ambience.suspend(document.hidden);
@@ -682,6 +727,10 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     let last = 0;
     let lastShift = 0;
     let lastUi = 0;
+    const clusterSample: ClusterSample = {
+      running: false, throttle: 0, brake: 0, speedKmh: 0, rpm: 0, limiterRpm: vehicle.engine.limiterRpm,
+      slide: 0, wheelspin: 0, locked: false, stability: false,
+    };
     const hold = new SpeedHold();
     // back where you left off, on the same road
     const bench = benchOf();
@@ -901,6 +950,24 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         ambience.impact(hit.strength);
         if (hit.strength > 4) navigator.vibrate?.(Math.min(120, hit.strength * 8));
       }
+      if (!scene.paused) {
+        clusterSample.running = runningNow;
+        clusterSample.throttle = sim.input.throttle;
+        clusterSample.brake = sim.input.brake;
+        clusterSample.speedKmh = sim.state.speedKmh;
+        clusterSample.rpm = sim.state.rpm;
+        clusterSample.slide = scene.surface.slide;
+        clusterSample.wheelspin = sim.state.wheelspin ?? 0;
+        clusterSample.locked = Boolean(sim.state.locked);
+        clusterSample.stability = scene.escActive;
+        clusterUntil.current = clusterHoldUntil(now, clusterUntil.current, clusterSample, Boolean(hit) || clusterForce.current);
+        clusterForce.current = false;
+      }
+      const live = !clusterIdleEligible(now, clusterUntil.current);
+      if (live !== clusterLiveRef.current) {
+        clusterLiveRef.current = live;
+        setClusterLive(live);
+      }
       if (pad && !scene.paused && s.controllerRumble && now - lastRumble > 500 &&
           ((hit && hit.strength > 4) || scene.rumbleSurface && sim.state.speedKmh > 20)) {
         lastRumble = now;
@@ -1080,7 +1147,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       if (!link || failed || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || link.target === "_blank" || driveRef.current.metres < 5000) return;
       e.preventDefault(); e.stopPropagation();
       requestLeave(() => router.push(link.getAttribute("href")!));
-    }} ref={mainRef} className="drive cruise" onContextMenu={blockTouchMenu} data-controller={controllerUsed ? "1" : undefined} data-night={nightHud ? "1" : undefined} data-idle={idle && !settingsOpen ? "1" : undefined} data-hidden={hidden ? "1" : undefined} data-paused={settingsOpen ? "1" : undefined} style={{ "--accent": accent } as React.CSSProperties}>
+    }} ref={mainRef} className="drive cruise" onContextMenu={blockTouchMenu} data-controller={controllerUsed ? "1" : undefined} data-night={nightHud ? "1" : undefined} data-idle={idle && !settingsOpen ? "1" : undefined} data-live={clusterLive ? "1" : undefined} data-hidden={hidden ? "1" : undefined} data-paused={settingsOpen ? "1" : undefined} style={{ "--accent": accent } as React.CSSProperties}>
       <canvas ref={canvasRef} className="cruise-canvas" aria-label={`Driving the ${vehicle.name} down an endless road`} />
       <div className="cruise-vignette" aria-hidden />
 
