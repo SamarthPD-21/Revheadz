@@ -10,7 +10,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useEngineState } from "../../hooks/useEngineState";
 import { trackEvent } from "../../lib/analytics";
 import { AudioEngine } from "../../lib/audio/AudioEngine";
-import { BENCH_DT, benchReport, benchRoute } from "../../lib/cruise/benchmark";
+import { BENCH_DT, benchReport, benchRoute, benchSettings } from "../../lib/cruise/benchmark";
 import { keepIfSame } from "../../lib/cruise/keepIfSame";
 import { SpeedHold, autoShift, safeSpeedKmh } from "../../lib/cruise/autopilot";
 import { chassisOf } from "../../lib/cruise/handling";
@@ -46,7 +46,7 @@ import { SettingsPanel } from "./SettingsPanel";
 import { CAMERA_LABEL, cameraModeOf, nextCameraMode } from "./cameraMode";
 import { drawMinimap, minimapScratch } from "./minimap";
 import { Odometer, loadOdometer, saveOdometer } from "./Odometer";
-import { DEFAULTS, graphicsOf, type Settings } from "./settings";
+import { DEFAULTS, graphicsOf, presetOf, type Settings } from "./settings";
 import { NO_STEER, steerHold, type SteerHeld } from "./touchSteer";
 import { useGestureResume } from "../useGestureResume";
 import { blockTouchMenu } from "../press";
@@ -128,7 +128,7 @@ const benchOf = () => (typeof window !== "undefined" && new URLSearchParams(loca
 
 function loadSettings(): Settings {
   const bench = benchOf();
-  if (bench) return { ...DEFAULTS, hour: bench.hour, cycle: false, weather: bench.weather, season: bench.season, seasonCycle: false, camera: bench.camera, autopilot: bench.kmh > 0, gears: "auto" };
+  if (bench) return benchSettings(bench);
   try {
     const raw = localStorage.getItem(STORE_KEY);
     if (raw) {
@@ -615,7 +615,14 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       if (debug) scene.enableGpuProfiling();
       (window as unknown as { __bench?: object }).__bench = {
         reset: () => scene.timings.reset(),
-        report: () => ({ ...benchReport(scene.timings), gpuMs: scene.gpuTimer?.mean() ?? null, latePrograms: scene.programWatch?.late ?? null, environments: scene.envWatch?.report() ?? null, ...scene.counters(), graphics: scene.graphics() }),
+        report: () => ({
+          ...benchReport(scene.timings),
+          gpuMs: scene.gpuTimer?.mean() ?? null,
+          latePrograms: scene.programWatch?.late ?? null,
+          environments: scene.envWatch?.report() ?? null,
+          ...scene.counters(),
+          graphics: { ...scene.graphics(), preset: presetOf(settingsRef.current) },
+        }),
       };
     }
     const { sim, audio, ambience, input } = rig;

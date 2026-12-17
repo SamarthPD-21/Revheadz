@@ -1,19 +1,21 @@
 import type { Weather } from "./forecast";
 import type { Season } from "./seasons";
 import type { CameraMode } from "../../components/cruise/cameraMode";
+import { DEFAULTS, PRESETS, type Settings } from "../../components/cruise/settings";
 
-/** A repeatable drive: same road, light, weather, camera and speed every run. Opened with ?debug&bench=<name>. */
+/** A repeatable drive opened with ?debug&bench=<name> and an optional &preset=<id>. */
 export interface BenchRoute {
   seed: number;
   hour: number;
   weather: Weather;
   season: Season;
   camera: CameraMode;
+  preset: string;
   /** Speed the autopilot holds; 0 stays parked with the engine off. */
   kmh: number;
 }
 
-const base = { seed: 4242, hour: 12, weather: "clear", season: "summer", camera: "chase" } as const;
+const base = { seed: 4242, hour: 12, weather: "clear", season: "summer", camera: "chase", preset: "ultra" } as const;
 
 export const BENCH_ROUTES: Record<string, BenchRoute> = {
   parked: { ...base, kmh: 0 },
@@ -26,8 +28,27 @@ export const BENCH_ROUTES: Record<string, BenchRoute> = {
 };
 
 export function benchRoute(search: string): BenchRoute | null {
-  const name = new URLSearchParams(search).get("bench");
-  return name && Object.hasOwn(BENCH_ROUTES, name) ? BENCH_ROUTES[name] : null;
+  const params = new URLSearchParams(search);
+  const name = params.get("bench");
+  if (!name || !Object.hasOwn(BENCH_ROUTES, name)) return null;
+  const route = BENCH_ROUTES[name];
+  const preset = params.get("preset");
+  return preset && PRESETS.some((p) => p.id === preset) ? { ...route, preset } : route;
+}
+
+export function benchSettings(route: BenchRoute): Settings {
+  return {
+    ...DEFAULTS,
+    ...PRESETS.find((p) => p.id === route.preset)?.q,
+    hour: route.hour,
+    cycle: false,
+    weather: route.weather,
+    season: route.season,
+    seasonCycle: false,
+    camera: route.camera,
+    autopilot: route.kmh > 0,
+    gears: "auto",
+  };
 }
 
 /** Fixed simulation step while a route runs, so frame pacing cannot change the drive. */
