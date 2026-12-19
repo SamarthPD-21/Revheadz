@@ -8,6 +8,9 @@ import { Landscape } from "../lib/cruise/terrain";
 import { landmarkFor, landmarkSteps, passLandmarks } from "../lib/cruise/landmarks";
 import { advanceJourney, crossedMilestone, migrateJourney, newDrive } from "../lib/cruise/journey";
 import { OneShots } from "../lib/audio/OneShots";
+import { AudioEngine } from "../lib/audio/AudioEngine";
+import { Ambience } from "../components/cruise/ambience";
+import { vehicles } from "../lib/vehicles";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -149,6 +152,300 @@ it("keeps a working context behind loading until slow shader compilation finishe
     await finishWarmup(Promise.resolve(), () => false, 4000);
     expect(vi.getTimerCount()).toBe(0);
   } finally { vi.useRealTimers(); }
+});
+
+it("waits for compilation and a successful driving frame before completing loading", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  const vehicle = vehicles[0];
+  const states: unknown[] = [];
+  let stateIndex = 0;
+  let sceneEffect: (() => (() => void) | undefined) | undefined;
+  let dispose: (() => void) | undefined;
+  let finishCompilation!: () => void;
+  const compilation = new Promise<void>(resolve => { finishCompilation = resolve; });
+  let contextLost = false;
+  const scene = {
+    paused: false,
+    frame: vi.fn(),
+    renderer: { getContext: () => ({ isContextLost: () => contextLost }) },
+    timings: new FrameTimings(),
+    placeNow: { x: 0, z: 0 },
+    weather: { rain: 0, wet: 0, label: "Clear" },
+    surface: { blocked: false, depth: 0, offRoad: false, slide: 0 },
+    carAids: { tc: true, abs: true },
+    grade: 0,
+    traction: 1,
+    brakeGrip: 1,
+    scrub: 0,
+    soundPlace: { overhead: 0, wall: 0, passing: Infinity },
+    roadFeedback: {},
+    journeyScenery: { landmarks: [] },
+    s: 0,
+    setGraphics: vi.fn(),
+    resize: vi.fn(),
+    primeTiles: vi.fn(),
+    warmStep: () => 0,
+    prepareLighting: vi.fn().mockResolvedValue(undefined),
+    precompile: vi.fn(() => compilation),
+    pace: vi.fn(),
+    simulationDelta: (dt: number) => dt,
+    syncAutoSteer: vi.fn(),
+    takeImpact: () => null,
+    bendAhead: () => [],
+    takeFreshTiles: () => [],
+    dispose: vi.fn(),
+  };
+  vi.doMock("react", async (importOriginal) => ({
+    ...await importOriginal<typeof import("react")>(),
+    useState: (initial: unknown) => {
+      const index = stateIndex++;
+      if (!(index in states)) states[index] = typeof initial === "function" ? initial() : initial;
+      return [states[index], (value: unknown) => {
+        states[index] = typeof value === "function" ? value(states[index]) : value;
+      }];
+    },
+    useRef: (current: unknown) => ({ current }),
+    useEffect: (effect: typeof sceneEffect, deps?: unknown[]) => {
+      if (deps?.includes(vehicle)) sceneEffect = effect;
+    },
+    useLayoutEffect: () => {},
+    useSyncExternalStore: (_: unknown, snapshot: () => unknown) => snapshot(),
+  }));
+  vi.doMock("next/navigation", () => ({ useRouter: () => ({}) }));
+  vi.doMock("../components/cruise/scene", () => ({ CruiseScene: class { constructor() { return scene; } } }));
+  vi.doMock("../components/cruise/carGltf", () => ({
+    hasAuthoredModel: () => true,
+    loadCarModel: () => Promise.resolve(null),
+  }));
+  const target = new EventTarget();
+  vi.stubGlobal("window", Object.assign(new EventTarget(), { matchMedia: () => ({ matches: false }) }));
+  vi.stubGlobal("document", { documentElement: {}, addEventListener() {}, removeEventListener() {} });
+  vi.stubGlobal("location", { search: "" });
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  const queue = new Map<number, FrameRequestCallback>();
+  let frameId = 0;
+  vi.stubGlobal("requestAnimationFrame", (draw: FrameRequestCallback) => { queue.set(++frameId, draw); return frameId; });
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => queue.delete(id));
+  const refresh = (now: number) => {
+    expect(queue.size).toBe(1);
+    const [id, draw] = [...queue][0];
+    queue.delete(id);
+    draw(now);
+  };
+  vi.spyOn(AudioEngine.prototype, "prepare").mockImplementation(() => {});
+  vi.spyOn(AudioEngine.prototype, "download").mockResolvedValue(undefined);
+  const audioReady = vi.spyOn(AudioEngine.prototype, "whenReady").mockResolvedValue(undefined);
+  vi.spyOn(Ambience.prototype, "prepare").mockImplementation(() => {});
+  try {
+    const { default: CruiseView } = await import("../components/cruise/CruiseView");
+    const { Children, isValidElement } = await import("react");
+    const { CruiseLoadOverlay } = await import("../components/LoadingStage");
+    const { IgnitionButton } = await import("../components/IgnitionButton");
+    const render = () => {
+      stateIndex = 0;
+      return Children.toArray(CruiseView({ vehicle, prev: vehicle, next: vehicle, maxKmh: 300, garage: [] }).props.children);
+    };
+    const overlay = () => render().find(node => isValidElement(node) && node.type === CruiseLoadOverlay);
+    const expectLoading = (share = 0.97) => {
+      const view = overlay();
+      if (!isValidElement<{ share: number }>(view)) throw new Error("Expected the loading overlay");
+      expect(view.props).toMatchObject({ stage: "Preparing the first frame", out: false });
+      expect(view.props.share).toBeCloseTo(share);
+      expect(Math.round(view.props.share * 100)).toBeLessThan(100);
+    };
+    const [canvas] = render();
+    if (!isValidElement<{ ref: { current: EventTarget } }>(canvas) || canvas.type !== "canvas" || !sceneEffect) {
+      throw new Error(`Expected the cruise canvas and scene effect (canvas=${String(isValidElement(canvas) && (canvas as {type?:unknown}).type)} effect=${Boolean(sceneEffect)})`);
+    }
+    canvas.props.ref.current = target;
+    dispose = sceneEffect();
+    await vi.advanceTimersByTimeAsync(0);
+    refresh(performance.now());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(scene.prepareLighting).toHaveBeenCalledBefore(audioReady);
+    expect(audioReady).toHaveBeenCalledBefore(scene.precompile);
+
+    scene.paused = true;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(queue.size).toBe(0);
+    expectLoading(0.91);
+
+    finishCompilation();
+    await vi.advanceTimersByTimeAsync(0);
+    expectLoading();
+    const now = performance.now();
+    refresh(now);
+    refresh(now + 4);
+    expect(scene.frame).toHaveBeenCalledTimes(2);
+    expectLoading();
+
+    scene.paused = false;
+    refresh(now + 6);
+    expect(scene.frame).toHaveBeenCalledTimes(2);
+    expectLoading();
+
+    contextLost = true;
+    refresh(now + 17);
+    expect(scene.frame).toHaveBeenCalledTimes(3);
+    expectLoading();
+
+    contextLost = false;
+    refresh(now + 34);
+    expect(scene.frame).toHaveBeenCalledTimes(4);
+    expect(overlay()).toMatchObject({ props: { share: 1, out: true } });
+    const header = render().find(node => isValidElement<{ children: React.ReactNode }>(node) && node.type === "header");
+    if (!isValidElement<{ children: React.ReactNode }>(header)) throw new Error("Expected the cruise header");
+    const ignitionArea = Children.toArray(header.props.children)[1];
+    if (!isValidElement<{ children: React.ReactNode }>(ignitionArea)) throw new Error("Expected the ignition controls");
+    expect(ignitionArea.props.children).toMatchObject({ type: IgnitionButton, props: { disabled: true } });
+  } finally {
+    dispose?.();
+    vi.doUnmock("react");
+    vi.doUnmock("next/navigation");
+    vi.doUnmock("../components/cruise/scene");
+    vi.doUnmock("../components/cruise/carGltf");
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  }
+});
+
+it("does not complete loading after cancellation during pending compilation", async () => {
+  vi.resetModules();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  const vehicle = vehicles[0];
+  const states: unknown[] = [];
+  let stateIndex = 0;
+  let sceneEffect: (() => (() => void) | undefined) | undefined;
+  let dispose: (() => void) | undefined;
+  let finishCompilation!: () => void;
+  const compilation = new Promise<void>(resolve => { finishCompilation = resolve; });
+  const scene = {
+    paused: false,
+    frame: vi.fn(),
+    renderer: { getContext: () => ({ isContextLost: () => false }) },
+    timings: new FrameTimings(),
+    placeNow: { x: 0, z: 0 },
+    weather: { rain: 0, wet: 0, label: "Clear" },
+    surface: { blocked: false, depth: 0, offRoad: false, slide: 0 },
+    carAids: { tc: true, abs: true },
+    grade: 0,
+    traction: 1,
+    brakeGrip: 1,
+    scrub: 0,
+    soundPlace: { overhead: 0, wall: 0, passing: Infinity },
+    roadFeedback: {},
+    journeyScenery: { landmarks: [] },
+    s: 0,
+    setGraphics: vi.fn(),
+    resize: vi.fn(),
+    primeTiles: vi.fn(),
+    warmStep: () => 0,
+    prepareLighting: vi.fn().mockResolvedValue(undefined),
+    precompile: vi.fn(() => compilation),
+    pace: vi.fn(),
+    simulationDelta: (dt: number) => dt,
+    syncAutoSteer: vi.fn(),
+    takeImpact: () => null,
+    bendAhead: () => [],
+    takeFreshTiles: () => [],
+    dispose: vi.fn(),
+  };
+  vi.doMock("react", async (importOriginal) => ({
+    ...await importOriginal<typeof import("react")>(),
+    useState: (initial: unknown) => {
+      const index = stateIndex++;
+      if (!(index in states)) states[index] = typeof initial === "function" ? initial() : initial;
+      return [states[index], (value: unknown) => {
+        states[index] = typeof value === "function" ? value(states[index]) : value;
+      }];
+    },
+    useRef: (current: unknown) => ({ current }),
+    useEffect: (effect: typeof sceneEffect, deps?: unknown[]) => {
+      if (deps?.includes(vehicle)) sceneEffect = effect;
+    },
+    useLayoutEffect: () => {},
+    useSyncExternalStore: (_: unknown, snapshot: () => unknown) => snapshot(),
+  }));
+  vi.doMock("next/navigation", () => ({ useRouter: () => ({}) }));
+  vi.doMock("../components/cruise/scene", () => ({ CruiseScene: class { constructor() { return scene; } } }));
+  vi.doMock("../components/cruise/carGltf", () => ({
+    hasAuthoredModel: () => false,
+    loadCarModel: () => Promise.resolve(null),
+  }));
+  const target = new EventTarget();
+  class FakeAudioContext {
+    state = "suspended";
+    destination = {};
+    suspend() { return Promise.resolve(); }
+    resume() { return Promise.resolve(); }
+    close() { return Promise.resolve(); }
+    createGain() { return { gain: { value: 1, setTargetAtTime() {} }, connect() {}, disconnect() {} }; }
+    createBufferSource() { return { connect() {}, disconnect() {}, start() {}, stop() {}, playbackRate: { value: 1 } }; }
+  }
+  vi.stubGlobal("AudioContext", FakeAudioContext);
+  vi.stubGlobal("window", Object.assign(new EventTarget(), { matchMedia: () => ({ matches: false }) }));
+  vi.stubGlobal("document", { documentElement: {}, addEventListener() {}, removeEventListener() {} });
+  vi.stubGlobal("location", { search: "" });
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  const queue = new Map<number, FrameRequestCallback>();
+  let frameId = 0;
+  vi.stubGlobal("requestAnimationFrame", (draw: FrameRequestCallback) => { queue.set(++frameId, draw); return frameId; });
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => queue.delete(id));
+  const refresh = (now: number) => {
+    expect(queue.size).toBe(1);
+    const [id, draw] = [...queue][0];
+    queue.delete(id);
+    draw(now);
+  };
+  const { AudioEngine: FreshAudioEngine } = await import("../lib/audio/AudioEngine");
+  const { Ambience: FreshAmbience } = await import("../components/cruise/ambience");
+  vi.spyOn(FreshAudioEngine.prototype, "prepare").mockImplementation(() => {});
+  vi.spyOn(FreshAudioEngine.prototype, "download").mockResolvedValue(undefined);
+  vi.spyOn(FreshAudioEngine.prototype, "whenReady").mockResolvedValue(undefined);
+  vi.spyOn(FreshAmbience.prototype, "prepare").mockImplementation(() => {});
+  try {
+    const { default: CruiseView } = await import("../components/cruise/CruiseView");
+    const { Children, isValidElement } = await import("react");
+    const { CruiseLoadOverlay } = await import("../components/LoadingStage");
+    const render = () => {
+      stateIndex = 0;
+      return Children.toArray(CruiseView({ vehicle, prev: vehicle, next: vehicle, maxKmh: 300, garage: [] }).props.children);
+    };
+    const overlay = () => render().find(node => isValidElement(node) && node.type === CruiseLoadOverlay);
+    const [canvas] = render();
+    if (!isValidElement<{ ref: { current: EventTarget } }>(canvas) || canvas.type !== "canvas" || !sceneEffect) {
+      throw new Error(`Expected the cruise canvas and scene effect (canvas=${String(isValidElement(canvas) && (canvas as {type?:unknown}).type)} effect=${Boolean(sceneEffect)})`);
+    }
+    canvas.props.ref.current = target;
+    dispose = sceneEffect();
+    await vi.advanceTimersByTimeAsync(0);
+    refresh(performance.now());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(scene.precompile).toHaveBeenCalledOnce();
+    const view = overlay();
+    if (!isValidElement<{ share: number }>(view)) throw new Error("Expected the loading overlay");
+    expect(view.props).toMatchObject({ stage: "Preparing the first frame", out: false });
+    expect(view.props.share).toBeCloseTo(0.91);
+
+    dispose?.();
+    dispose = undefined;
+    finishCompilation();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(queue.size).toBe(0);
+    expect(scene.frame).not.toHaveBeenCalled();
+    const after = overlay();
+    if (!isValidElement<{ share: number }>(after)) throw new Error("Expected the loading overlay");
+    expect(after.props).toMatchObject({ stage: "Preparing the first frame", out: false });
+    expect(after.props.share).toBeCloseTo(0.91);
+  } finally {
+    dispose?.();
+    vi.doUnmock("react");
+    vi.doUnmock("next/navigation");
+    vi.doUnmock("../components/cruise/scene");
+    vi.doUnmock("../components/cruise/carGltf");
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  }
 });
 
 it("releases loading after the timeout if the graphics context is lost", async () => {

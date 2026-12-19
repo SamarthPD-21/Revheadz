@@ -42,7 +42,7 @@ import { Ambience, type TyreSound } from "./ambience";
 import { FrameGate } from "../../lib/cruise/frameGate";
 import { forgetRoad, loadTiles, saveTiles } from "../../lib/cruise/tileCache";
 import { hasAuthoredModel, loadCarModel } from "./carGltf";
-import { finishWarmup, loadView, type LoadView } from "./loadProgress";
+import { createLoadTracker, finishWarmup, loadView, pickDifferentSeed, type LoadParts, type LoadView } from "./loadProgress";
 import { CruiseScene, type Place, type Weather } from "./scene";
 import { isPlainEscape, SettingsPanel } from "./SettingsPanel";
 import { CAMERA_LABEL, cameraModeOf, nextCameraMode } from "./cameraMode";
@@ -677,7 +677,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     }
     sceneRef.current = scene;
     // what the loading screen waits for: the road, the car's own model and its engine sounds
-    const parts = { road: 0, model: hasAuthoredModel(vehicle) ? 0 : 1, sound: 0 };
+    const parts: Required<LoadParts> = { road: 0, model: hasAuthoredModel(vehicle) ? 0 : 1, sound: 0, lighting: 0, audio: 0, compiled: 0, presented: 0, preparing: false };
     let modelWanted = true;
     const onModelBytes = (share: number) => {
       if (parts.model < 1) parts.model = Math.min(0.99, share);
@@ -784,26 +784,37 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     const start = scene.placeNow;
     const loadStart = performance.now();
     let shown = -1;
+    let shownStage = "";
+    let presented = false;
+    const tracker = createLoadTracker();
     const publish = () => {
-      const view = loadView(parts);
+      const view = tracker.view(parts);
       const pct = Math.floor(view.share * 100);
-      if (pct !== shown) {
+      if (pct !== shown || view.stage !== shownStage) {
         shown = pct;
+        shownStage = view.stage;
         setLoad(view);
       }
     };
     const reveal = async () => {
       const unavailable = () => cancelled || scene.renderer.getContext().isContextLost();
+      parts.preparing = true;
+      publish();
       await finishWarmup(scene.prepareLighting().catch(() => {}), unavailable, PRECOMPILE_WAIT_MS);
       if (cancelled) return;
+      parts.lighting = 1;
+      publish();
       await audio.whenReady(PRECOMPILE_WAIT_MS);
+      if (cancelled) return;
+      parts.audio = 1;
+      publish();
       await finishWarmup(scene.precompile(), unavailable, PRECOMPILE_WAIT_MS);
       if (cancelled) return;
+      parts.compiled = 1;
+      publish();
       ready = true;
-      if (bench && bench.kmh > 0) rig.press();
-      setLoading(false);
+      // loading stays up (and the engine stays blocked) until the first frame has been drawn
       last = performance.now();
-      presentationAt = last + OVERLAY_SETTLE_MS;
       raf = requestAnimationFrame(tick);
     };
     void loadTiles<TileData>(seed, World.keysAround(start.x, start.z, RANGES[settingsRef.current.distance].ring)).then((tiles) => {
@@ -922,11 +933,20 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       }
       const previousS = scene.s;
       const reverse = sim.state.gear === -1;
+      const drivingFrame = !scene.paused;
       scene.frame(scene.paused ? frameDt : dt, {
         speedKmh: sim.state.speedKmh, reverse,
         throttle: sim.input.throttle, brake: sim.input.brake, wheelspin: sim.state.wheelspin ?? 0,
         locked: Boolean(sim.state.locked), handbrake: sim.input.handbrake, steer: filteredSteer, ignition: runningNow, shiftImpulse: sim.state.shiftImpulse,
       }, { hour: hourRef.current, hourCycle: s.cycle, weather: s.weather, camera: s.camera, season: s.season, seasonCycle: s.seasonCycle, headlights: s.headlights, beam: s.beam });
+      if (!presented && drivingFrame && !scene.paused && !scene.renderer.getContext().isContextLost()) {
+        presented = true;
+        parts.presented = 1;
+        publish();
+        if (bench && bench.kmh > 0) rig.press();
+        setLoading(false);
+        presentationAt = now + OVERLAY_SETTLE_MS;
+      }
       if (!scene.paused && !reverse && scene.s + 100 < previousS) announcements.reset();
       // heading back down the road, or up to where it's closed: tell them to turn round
       const warnEl = warnRef.current;
@@ -1238,7 +1258,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
           setLoad(loadView({ road: 0, model: 0, sound: 0 }));
           void forgetRoad(seed);
           saveWorld(null);
-          setSeed(1 + Math.floor(Math.random() * 9999));
+          setSeed(pickDifferentSeed(seed));
         })}
         carPicker={<CruiseCarPicker vehicles={garage} current={vehicle.id} onPick={(id) => requestLeave(() => router.push(`/cruise/${id}`))} />}
         instruments={<>
