@@ -302,6 +302,16 @@ body {
 .hero-tach-hub { fill: #e4e4e7; }
 .hero-rpm { margin-top: -1.4rem; font-size: 0.8rem; color: #8b8b96; }
 .hero-rpm span { font-family: var(--font-display); font-size: 1.6rem; font-weight: 600; color: #fafafa; font-variant-numeric: tabular-nums; margin-right: 0.15rem; }
+/* Mobile-only tach: a flat bar under the car, fed by the same needle timeline. */
+.hero-mobile-tach { display: none; }
+.hero-mobile-tach-head { display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem; min-width: 0; }
+.hero-mobile-tach-rpm { font-size: 0.75rem; color: #8b8b96; white-space: nowrap; }
+.hero-mobile-tach-rpm span { font-family: var(--font-display); font-size: 1.35rem; font-weight: 600; color: #fafafa; font-variant-numeric: tabular-nums; margin-right: 0.1rem; }
+.hero-mobile-tach-spec { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.72rem; color: #a1a1aa; }
+.hero-mobile-tach-track { position: relative; height: 0.5rem; margin-top: 0.4rem; border-radius: 999px; background: #26262c; overflow: hidden; }
+.hero-mobile-tach-fill { position: absolute; inset: 0; z-index: 1; border-radius: inherit; background: linear-gradient(90deg, #fb923c, var(--action)); transform: scaleX(0); transform-origin: left center; will-change: transform; }
+.hero-mobile-tach-zone { position: absolute; top: 0; right: 0; bottom: 0; z-index: 2; background: rgba(239, 68, 68, 0.42); }
+.hero-mobile-tach-mark { position: absolute; top: 0; bottom: 0; z-index: 3; width: 2px; margin-left: -1px; background: #ef4444; }
 .hero-meta { grid-area: meta; display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 1rem; min-width: 0; }
 .hero-controls { display: flex; align-items: center; gap: 0.75rem; }
 .hero-silhouette { width: 100%; height: 100%; }
@@ -322,7 +332,8 @@ body {
 .hero-rail img { width: 100%; height: 3rem; object-fit: contain; }
 @media (max-width: 639px) {
   .hero { gap: 1.5rem; }
-  .hero-rev { grid-template-columns: 1fr; grid-template-areas: "stage" "meta" "rail"; row-gap: 0.75rem; }
+  .hero-rev { grid-template-columns: 1fr; grid-template-areas: "stage" "tach" "meta" "rail"; row-gap: 0.75rem; }
+  .hero-mobile-tach { display: grid; grid-area: tach; min-width: 0; }
   .hero-meta { display: grid; gap: 0.75rem; }
   .hero-name { font-size: 1.5rem; }
   .hero-spec { display: none; }
@@ -375,13 +386,14 @@ button.menu-option:active { transform: scale(0.99); }
   transition: border-color 150ms, background-color 150ms;
 }
 .vehicle-card:hover, .vehicle-card:has(.card-link:focus-visible) { border-color: #3f3f46; background: #15151b; }
-.vehicle-silhouette { transition: transform 300ms ease-out; }
+.vehicle-silhouette { transition: transform 300ms ease-out, opacity 150ms ease-out; }
 .vehicle-card:hover .vehicle-silhouette { transform: translateX(4px); }
 /* the car itself: a studio render of its model, sitting on its shadow */
 .vehicle-art { position: relative; display: grid; place-items: center; aspect-ratio: 2 / 1; margin-inline: -0.4rem; }
-.vehicle-art .vehicle-fallback { display: none; }
-.vehicle-art[data-image-error] .vehicle-render { display: none; }
-.vehicle-art[data-image-error] .vehicle-fallback { display: block; }
+.vehicle-art .vehicle-fallback { display: block; }
+.vehicle-art .vehicle-render { opacity: 0; }
+.vehicle-art .vehicle-render[data-art-state="ready"] { opacity: 1; }
+.art-silhouette-hidden { opacity: 0; }
 /* "Hear it": a rev meter along the floor under the car, on the same timeline as the sound (lib/audio/preview.ts BLIP) */
 .card-revs { position: absolute; left: 8%; right: 8%; bottom: 0.25rem; height: 3px; border-radius: 2px; background: #26262d; overflow: hidden; }
 .card-revs::after {
@@ -394,12 +406,11 @@ button.menu-option:active { transform: scale(0.99); }
   100% { transform: scaleX(var(--idle)); }
 }
 @media (prefers-reduced-motion: reduce) { .card-revs::after { animation: none; transform: scaleX(1); } }
-.vehicle-render { width: 100%; height: 100%; padding: 6% 17% 13%; object-fit: contain; transition: transform 300ms ease-out; }
+.vehicle-render { width: 100%; height: 100%; padding: 6% 17% 13%; object-fit: contain; transition: transform 300ms ease-out, opacity 150ms ease-out; }
 .vehicle-card:hover .vehicle-render { transform: scale(1.03); }
-.car-art-image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-.car-art-fallback { display: none; position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-.car-art[data-image-error] .car-art-image { display: none; }
-.car-art[data-image-error] .car-art-fallback { display: block; }
+.car-art-image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0; transition: opacity 150ms ease-out; }
+.car-art-image[data-art-state="ready"] { opacity: 1; }
+.car-art-fallback { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; transition: opacity 150ms ease-out; }
 /* engine, power and redline, read like a spec sheet */
 .spec-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 1.1rem; margin-top: 1rem; padding-top: 0.75rem; border-top: 1px solid #222228; }
 .spec-row dt { font-size: 0.68rem; color: #71717a; }

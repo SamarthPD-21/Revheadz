@@ -1,15 +1,55 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { trackEvent } from "../lib/analytics";
 import { BLIP, blipRpm, playPreview, stopPreview, type PreviewState } from "../lib/audio/preview";
 import type { GarageVehicle } from "./GarageGrid";
+import { createHeroSelection, decodeHeroArtwork, type HeroSelection } from "./heroSelection";
 import { Silhouette } from "./Silhouette";
 
 /** The tach's sweep: 240 degrees, starting bottom-left. */
 const SWEEP = 240;
 const START = -120;
+
+/** Highest mark on the tach: the next whole thousand above the redline. */
+export function tachMax(redlineRpm: number): number {
+  return Math.max(1000, Math.ceil((redlineRpm + 500) / 1000) * 1000);
+}
+
+/** Where an rpm sits on the bar, from 0 at rest to 1 at the end of the scale. */
+export function tachFill(rpm: number, max: number): number {
+  if (!Number.isFinite(rpm) || !Number.isFinite(max) || max <= 0) return 0;
+  return Math.min(1, Math.max(0, rpm / max));
+}
+
+/** Where the red zone begins, as a fraction of the bar's width. */
+export function redlineStart(redlineRpm: number, max: number): number {
+  return tachFill(redlineRpm, max);
+}
+
+/** Everything the two tachometers draw for one rpm. */
+export interface RpmReading {
+  /** The needle's rotation, in degrees. */
+  angle: number;
+  /** The mobile bar's scale, 0 to 1. */
+  fill: number;
+  /** The desktop dial's readout, on its 50 rpm graduations. */
+  dial: string;
+  /** The mobile readout, at the engine's true rpm. */
+  mobile: string;
+}
+
+/** Turns an rpm into the needle angle, the bar fill and both readouts. */
+export function rpmReading(rpm: number, max: number): RpmReading {
+  const safe = Number.isFinite(rpm) ? rpm : 0;
+  return {
+    angle: START + (Math.min(safe, max) / max) * SWEEP,
+    fill: tachFill(safe, max),
+    dial: (Math.round(safe / 50) * 50).toLocaleString("en-US"),
+    mobile: Math.round(safe).toLocaleString("en-US"),
+  };
+}
 
 type HeroCar = GarageVehicle & { card: string; preview: NonNullable<GarageVehicle["preview"]>; driveHref: string };
 
@@ -18,26 +58,34 @@ type HeroCar = GarageVehicle & { card: string; preview: NonNullable<GarageVehicl
  * real recording and the needle follows the sound; the strip below swaps the car.
  */
 export function HeroRev({ cars }: { cars: HeroCar[] }) {
-  const [i, setI] = useState(0);
+  const [requested, setRequested] = useState(0);
   const [status, setStatus] = useState<PreviewState["status"]>("ready");
   const previewOwner = useRef(null);
-  const [art, setArt] = useState<{ src: string | null; kind: GarageVehicle["silhouette"] }>(() => ({
-    src: cars[0]?.card ?? null,
-    kind: cars[0]?.silhouette ?? "sport",
+  const [display, setDisplay] = useState<HeroSelection & { reveal: boolean }>(() => ({
+    index: 0,
+    src: cars[0].card,
+    reveal: false,
   }));
+  const selection = useRef<ReturnType<typeof createHeroSelection> | null>(null);
   const needle = useRef<SVGGElement>(null);
   const readout = useRef<HTMLSpanElement>(null);
+  const barFill = useRef<HTMLSpanElement>(null);
+  const barReadout = useRef<HTMLSpanElement>(null);
   const frame = useRef(0);
-  const car = cars[i];
-  const max = Math.ceil((car.redlineRpm + 500) / 1000) * 1000;
+  const car = cars[display.index];
+  const pending = requested !== display.index;
+  const max = tachMax(car.redlineRpm);
+  const redPct = Number((redlineStart(car.redlineRpm, max) * 100).toFixed(2));
 
   const show = (rpm: number) => {
-    const a = START + (Math.min(rpm, max) / max) * SWEEP;
-    needle.current?.setAttribute("transform", `rotate(${a.toFixed(2)} 100 100)`);
-    if (readout.current) readout.current.textContent = (Math.round(rpm / 50) * 50).toLocaleString("en-US");
+    const { angle, fill, dial, mobile } = rpmReading(rpm, max);
+    needle.current?.setAttribute("transform", `rotate(${angle.toFixed(2)} 100 100)`);
+    if (readout.current) readout.current.textContent = dial;
+    if (barReadout.current) barReadout.current.textContent = mobile;
+    if (barFill.current) barFill.current.style.transform = `scaleX(${fill.toFixed(4)})`;
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     show(car.preview.idleRpm);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [car]);
@@ -48,31 +96,25 @@ export function HeroRev({ cars }: { cars: HeroCar[] }) {
     },
     [],
   );
-  useEffect(() => {
-    let active = true;
-    const pending = new window.Image();
-    pending.onload = () => {
-      void pending.decode().then(
-        () => {
-          if (active) setArt({ src: car.card, kind: car.silhouette });
-        },
-        () => {
-          if (active) setArt({ src: null, kind: car.silhouette });
-        },
-      );
-    };
-    pending.onerror = () => {
-      if (active) setArt({ src: null, kind: car.silhouette });
-    };
-    pending.src = car.card;
+  const resumeSelection = useEffectEvent((controller: ReturnType<typeof createHeroSelection>) => {
+    void controller.request(requested);
+  });
+  useLayoutEffect(() => {
+    const controller = createHeroSelection(cars.map((car) => car.card), decodeHeroArtwork, (next) => {
+      setDisplay((current) => current.index === next.index && current.src === next.src
+        ? current
+        : { ...next, reveal: true });
+    });
+    selection.current = controller;
+    resumeSelection(controller);
     return () => {
-      active = false;
-      pending.onload = null;
-      pending.onerror = null;
+      controller.dispose();
+      selection.current = null;
     };
-  }, [car]);
+  }, [cars]);
 
   const rev = () => {
+    if (pending) return;
     const started = playPreview(previewOwner, car.id, car.base, car.preview, (state) => {
       cancelAnimationFrame(frame.current);
       setStatus(state.status);
@@ -93,7 +135,9 @@ export function HeroRev({ cars }: { cars: HeroCar[] }) {
   const pick = (n: number) => {
     stopPreview(previewOwner);
     setStatus("ready");
-    setI(n);
+    setRequested(n);
+    void selection.current?.request(n);
+    selection.current?.warm(n);
   };
 
   const ticks = Array.from({ length: max / 1000 + 1 }, (_, k) => k);
@@ -101,13 +145,37 @@ export function HeroRev({ cars }: { cars: HeroCar[] }) {
 
   return (
     <div className="hero-rev">
-      <div className="hero-stage">
-        {art.src ? (
+      <style>{`
+        .hero-stage .hero-car { animation: none; }
+        @media (prefers-reduced-motion: no-preference) {
+          .hero-stage[data-reveal="true"] .hero-car { animation: hero-selection-in 180ms ease-out; }
+          @keyframes hero-selection-in { from { opacity: 0.7; transform: translateX(0.5%); } }
+        }
+      `}</style>
+      <div className="hero-stage" data-reveal={display.reveal} aria-busy={pending}>
+        {display.src ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={art.src} alt={art.src === car.card ? car.name : cars.find((c) => c.card === art.src)?.name ?? car.name} className="hero-car" width={720} height={360} />
+          <img key={car.id} src={display.src} alt={car.name} className="hero-car" width={720} height={360}
+            onError={() => setDisplay((current) => current === display ? { ...current, src: null, reveal: true } : current)} />
         ) : (
-          <Silhouette kind={art.kind} accent={car.accent} className="hero-car hero-silhouette" />
+          <Silhouette key={car.id} kind={car.silhouette} accent={car.accent} className="hero-car hero-silhouette" />
         )}
+      </div>
+
+      <div className="hero-mobile-tach">
+        <div className="hero-mobile-tach-head">
+          <p className="hero-mobile-tach-rpm">
+            <span ref={barReadout}>{rpmReading(car.preview.idleRpm, max).mobile}</span> rpm
+          </p>
+          <p className="hero-mobile-tach-spec">
+            {car.displacement} · {car.layout} · {car.powerHp.toLocaleString("en-US")} hp
+          </p>
+        </div>
+        <div className="hero-mobile-tach-track" aria-hidden>
+          <span className="hero-mobile-tach-fill" ref={barFill} />
+          <span className="hero-mobile-tach-zone" style={{ left: `${redPct}%` }} />
+          <span className="hero-mobile-tach-mark" style={{ left: `${redPct}%` }} />
+        </div>
       </div>
 
       <div className="hero-meta">
@@ -141,7 +209,7 @@ export function HeroRev({ cars }: { cars: HeroCar[] }) {
             </p>
           </div>
           <div className="hero-actions">
-            <button type="button" className="hero-rev-btn" onClick={rev} aria-pressed={status === "loading" || status === "playing"}
+            <button type="button" className="hero-rev-btn" onClick={rev} disabled={pending} aria-pressed={status === "loading" || status === "playing"}
               aria-label={status === "loading" ? "Cancel loading preview" : undefined}>
               {status === "loading" ? "Loading…" : status === "playing" ? "Stop" : status === "retry" ? "Retry" : "Rev it"}
             </button>
@@ -158,7 +226,9 @@ export function HeroRev({ cars }: { cars: HeroCar[] }) {
       <ul className="hero-rail no-scrollbar" aria-label="Choose a car">
         {cars.map((c, n) => (
           <li key={c.id}>
-            <button type="button" onClick={() => pick(n)} aria-pressed={n === i} aria-label={c.name} title={c.name}>
+            <button type="button" onClick={() => pick(n)} onFocus={() => selection.current?.warm(n)}
+              onPointerEnter={(event) => { if (event.pointerType !== "touch") selection.current?.warm(n); }}
+              aria-pressed={n === display.index} aria-label={c.name} title={c.name}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={c.card} alt="" loading="lazy" />
             </button>

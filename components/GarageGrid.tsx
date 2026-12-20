@@ -7,6 +7,7 @@ import { trackEvent } from "../lib/analytics";
 import { playPreview, stopPreview, type PreviewSounds, type PreviewState } from "../lib/audio/preview";
 import { toggleFavourite, useStoredList } from "../lib/garageStore";
 import type { Silhouette as Kind } from "../lib/vehicles/types";
+import { VehicleArtImage } from "./CarArt";
 import { Silhouette } from "./Silhouette";
 
 export interface GarageVehicle {
@@ -313,22 +314,13 @@ export function GarageGrid({ vehicles, base = "/drive", betaBikes = false }: { v
                   </div>
                   <div className="vehicle-art relative my-1">
                     {v.card ? (
-                      <>
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={v.card}
-                          alt=""
-                          loading={i < 3 ? "eager" : "lazy"}
-                          decoding="async"
-                          className="vehicle-render"
-                          onError={(event) => event.currentTarget.parentElement?.setAttribute("data-image-error", "")}
-                        />
-                        <Silhouette
-                          kind={v.silhouette}
-                          accent="#a1a1aa"
-                          className="vehicle-silhouette vehicle-fallback absolute inset-0 h-full w-full"
-                        />
-                      </>
+                      <VehicleArtImage
+                        src={v.card}
+                        kind={v.silhouette}
+                        loading={i < 3 ? "eager" : "lazy"}
+                        imageClassName="vehicle-render"
+                        silhouetteClassName="vehicle-silhouette vehicle-fallback absolute inset-0 h-full w-full"
+                      />
                     ) : (
                       <Silhouette kind={v.silhouette} accent="#a1a1aa" className="vehicle-silhouette relative h-24 w-full" />
                     )}
