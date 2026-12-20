@@ -77,11 +77,13 @@ export function CruiseCard({ children }: { children: ReactNode }) {
 
   return (
     <Link ref={card} href="/cruise" className="mode-card mode-cruise" data-playing={playing || undefined}>
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src="/home/cruise.webp" alt="" className="mode-cruise-shot" decoding="async" />
-      <video ref={video} className="mode-cruise-video" preload="none" muted loop playsInline poster={sources ? "/home/cruise.webp" : undefined} aria-hidden="true">
-        {sources && <><source src="/home/cruise.webm" type="video/webm" /><source src="/home/cruise.mp4" type="video/mp4" /></>}
-      </video>
+      <div className="mode-media">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/home/cruise.webp" alt="" width={1600} height={900} className="mode-shot" decoding="async" />
+        <video ref={video} className="mode-cruise-video" preload="none" muted loop playsInline poster={sources ? "/home/cruise.webp" : undefined} aria-hidden="true">
+          {sources && <><source src="/home/cruise.webm" type="video/webm" /><source src="/home/cruise.mp4" type="video/mp4" /></>}
+        </video>
+      </div>
       {children}
     </Link>
   );
