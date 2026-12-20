@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { trackEvent } from "../lib/analytics";
 import { playPreview, stopPreview, type PreviewSounds, type PreviewState } from "../lib/audio/preview";
 import { toggleFavourite, useStoredList } from "../lib/garageStore";
+import type { Spec } from "../lib/cruise/specs";
 import type { Silhouette as Kind } from "../lib/vehicles/types";
 import { VehicleArtImage } from "./CarArt";
 import { Silhouette } from "./Silhouette";
@@ -15,6 +16,8 @@ export interface GarageVehicle {
   name: string;
   type: "car" | "bike";
   description: string;
+  character: string;
+  cruise: Pick<Spec, "drive" | "kg" | "abs" | "tc" | "esc">;
   engineType: string;
   category: string;
   layout: string;
@@ -94,6 +97,72 @@ export function surpriseTarget<T>(shown: readonly T[], all: readonly T[]): T | n
   return pool[Math.floor(Math.random() * pool.length)];
 }
 
+export function parseQuarterMileBest(raw: string | null): number | null {
+  try {
+    const ms: unknown = JSON.parse(raw ?? "null")?.["1/4"]?.ms;
+    return typeof ms === "number" && Number.isFinite(ms) && ms > 0 ? ms : null;
+  } catch {
+    return null;
+  }
+}
+
+export function readQuarterMileBest(id: string): number | null {
+  try {
+    return parseQuarterMileBest(localStorage.getItem(`revheadz:pb:${id}`));
+  } catch {
+    return null;
+  }
+}
+
+function GarageDetails({ vehicle: v }: { vehicle: GarageVehicle }) {
+  const [expanded, setExpanded] = useState(false);
+  const panelId = `garage-details-${v.id}`;
+  return (
+    <div className="mt-3">
+      <button
+        type="button"
+        className="card-btn w-full justify-between border border-white/10 text-xs font-medium"
+        aria-label={`Details for ${v.name}`}
+        aria-expanded={expanded}
+        aria-controls={panelId}
+        onClick={() => setExpanded((open) => !open)}
+      >
+        Details
+        <span aria-hidden>{expanded ? "−" : "+"}</span>
+      </button>
+      <div id={panelId} hidden={!expanded} className="relative z-2 cursor-auto pt-3 text-sm text-zinc-400">
+        <p>{v.description}</p>
+        <dl className="mt-3 grid grid-cols-2 gap-3 text-xs">
+          <div><dt className="text-zinc-500">Engine</dt><dd className="text-zinc-200">{v.layout}</dd></div>
+          <div><dt className="text-zinc-500">Displacement</dt><dd className="text-zinc-200">{v.displacement}</dd></div>
+          <div><dt className="text-zinc-500">Power</dt><dd className="text-zinc-200">{v.powerHp.toLocaleString("en-US")} hp</dd></div>
+          <div><dt className="text-zinc-500">Redline</dt><dd className="text-zinc-200">{v.redlineRpm.toLocaleString("en-US")} rpm</dd></div>
+        </dl>
+      </div>
+    </div>
+  );
+}
+
+function GarageSpecRow({ vehicle: v, cruise, best }: { vehicle: GarageVehicle; cruise: boolean; best: number | null }) {
+  if (cruise) {
+    const assists = [v.cruise.abs && "ABS", v.cruise.tc && "TC", v.cruise.esc && "ESC"].filter(Boolean).join(" · ");
+    return (
+      <dl className="spec-row grid-cols-[auto_auto_minmax(0,1fr)]! gap-2!">
+        <div><dt>Drive</dt><dd>{v.cruise.drive.toUpperCase()}</dd></div>
+        <div><dt>{v.category === "Formula 1" ? "Race weight" : "Kerb weight"}</dt><dd>{v.cruise.kg.toLocaleString("en-US")} kg</dd></div>
+        <div><dt>Factory assists</dt><dd>{assists || "None"}</dd></div>
+      </dl>
+    );
+  }
+  return (
+    <dl className="spec-row gap-2!">
+      <div className="min-w-0"><dt>Engine</dt><dd>{v.layout}</dd></div>
+      <div><dt>Redline</dt><dd>{v.redlineRpm.toLocaleString("en-US")} rpm</dd></div>
+      <div><dt>¼ mile PB</dt><dd>{best === null ? "—" : `${(best / 1000).toFixed(best < 10000 ? 3 : 2)} s`}</dd></div>
+    </dl>
+  );
+}
+
 /**
  * `base` is where a card goes: the playground's drive screen, or another mode's. `betaBikes`
  * marks the bikes as still in beta there (Cruise).
@@ -107,6 +176,14 @@ export function GarageGrid({ vehicles, base = "/drive", betaBikes = false }: { v
   const favourites = useStoredList("favourites");
   const recentIds = useStoredList("recent");
   const [controlsOpen, setControlsOpen] = useState(false);
+  const [quarterMileBests, setQuarterMileBests] = useState<Record<string, number | null>>({});
+  const cruise = base === "/cruise";
+
+  useEffect(() => {
+    if (cruise) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- restore local records after hydration
+    setQuarterMileBests(Object.fromEntries(vehicles.map((v) => [v.id, readQuarterMileBest(v.id)])));
+  }, [cruise, vehicles]);
   const filter: Filter = chosenFilter;
   const searchRef = useRef<HTMLInputElement>(null);
   const router = useRouter();
@@ -361,25 +438,11 @@ export function GarageGrid({ vehicles, base = "/drive", betaBikes = false }: { v
                       </svg>
                     </Link>
                   </h2>
-                  <p className="mt-1 line-clamp-2 text-sm text-zinc-400">{v.description}</p>
-
-                  <dl className="spec-row mt-auto">
-                    <div className="min-w-0">
-                      <dt>Engine</dt>
-                      <dd className="truncate">
-                        {v.layout}
-                        {!v.layout.includes(v.displacement) && <span className="text-zinc-500"> {v.displacement}</span>}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Power</dt>
-                      <dd>{v.powerHp.toLocaleString("en-US")} hp</dd>
-                    </div>
-                    <div>
-                      <dt>Redline</dt>
-                      <dd>{v.redlineRpm.toLocaleString("en-US")}</dd>
-                    </div>
-                  </dl>
+                  <p className="mt-1 text-sm text-zinc-400">{v.character}</p>
+                  <div className="mt-auto">
+                    <GarageSpecRow vehicle={v} cruise={cruise} best={quarterMileBests[v.id] ?? null} />
+                    <GarageDetails vehicle={v} />
+                  </div>
                 </article>
               </li>
             );

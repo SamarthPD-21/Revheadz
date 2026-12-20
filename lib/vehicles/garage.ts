@@ -1,5 +1,7 @@
 import type { GarageVehicle } from "../../components/GarageGrid";
 import { MODELS } from "../cruise/models";
+import { specOf } from "../cruise/specs";
+import { VEHICLE_CHARACTERS } from "./character";
 import { vehicleBaseUrl, vehicles } from "./index";
 import type { VehicleConfig } from "./types";
 
@@ -17,25 +19,30 @@ function previewSounds(v: VehicleConfig): GarageVehicle["preview"] {
 
 /** The serialisable card data for every vehicle, in garage order. */
 export function garageList(): GarageVehicle[] {
-  return vehicles.map((v) => ({
-    id: v.id,
-    name: v.name,
-    type: v.type,
-    description: v.description,
-    engineType: v.engineType,
-    category: v.ui.category,
-    layout: v.ui.layout,
-    displacement: v.ui.displacement,
-    powerHp: v.ui.powerHp,
-    redlineRpm: v.engine.redlineRpm,
-    accent: v.ui.accent,
-    silhouette: v.ui.silhouette,
-    turbo: Boolean(v.turbo),
-    recorded: Boolean(v.ui.recorded),
-    make: v.ui.make,
-    year: v.ui.year,
-    base: vehicleBaseUrl(v.id),
-    card: cardOf(v),
-    preview: previewSounds(v),
-  }));
+  return vehicles.map((v) => {
+    const { drive, kg, abs, tc, esc } = specOf(v);
+    return {
+      id: v.id,
+      name: v.name,
+      type: v.type,
+      description: v.description,
+      character: VEHICLE_CHARACTERS[v.id],
+      cruise: { drive, kg, abs, tc, esc },
+      engineType: v.engineType,
+      category: v.ui.category,
+      layout: v.ui.layout,
+      displacement: v.ui.displacement,
+      powerHp: v.ui.powerHp,
+      redlineRpm: v.engine.redlineRpm,
+      accent: v.ui.accent,
+      silhouette: v.ui.silhouette,
+      turbo: Boolean(v.turbo),
+      recorded: Boolean(v.ui.recorded),
+      make: v.ui.make,
+      year: v.ui.year,
+      base: vehicleBaseUrl(v.id),
+      card: cardOf(v),
+      preview: previewSounds(v),
+    };
+  });
 }

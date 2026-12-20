@@ -9,6 +9,8 @@ const car = {
   name: "Toyota Supra",
   type: "car" as const,
   description: "",
+  character: "Smooth straight-six torque.",
+  cruise: { drive: "rwd" as const, kg: 1570, abs: true, tc: true, esc: false },
   engineType: "Inline-6",
   category: "Sports",
   layout: "Inline-6",

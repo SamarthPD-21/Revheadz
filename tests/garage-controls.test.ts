@@ -25,6 +25,8 @@ function make(id: string, over: Partial<GarageVehicle>): GarageVehicle {
     name: id,
     type: "car",
     description: "",
+    character: "Responsive engine and rear-wheel drive.",
+    cruise: { drive: "rwd", kg: 1400, abs: true, tc: false, esc: false },
     engineType: "V8",
     category: "Sports",
     layout: "V8",
