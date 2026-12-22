@@ -4,6 +4,7 @@ import lampSurfaces from "../../lib/cruise/lamp-surfaces.json";
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
+import { versioned } from "../../lib/assets/versioned";
 import { MODELS, type ModelEntry } from "../../lib/cruise/models";
 import { specOf } from "../../lib/cruise/specs";
 import type { VehicleConfig } from "../../lib/vehicles/types";
@@ -77,7 +78,7 @@ export async function loadCarModel(cfg: VehicleConfig, onProgress?: (share: numb
   const entry = MODELS[cfg.id];
   if (!entry) return null;
   try {
-    const gltf = await gltfLoader().loadAsync(`/vehicles/${cfg.id}/${entry.file}`, (e) => {
+    const gltf = await gltfLoader().loadAsync(versioned(`/vehicles/${cfg.id}/${entry.file}`), (e) => {
       if (e.lengthComputable && e.total > 0) onProgress?.(e.loaded / e.total);
     });
     return fromScene(gltf.scene, cfg, entry);

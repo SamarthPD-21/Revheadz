@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { CruiseLoader } from "../../../components/cruise/CruiseLoader";
+import { versioned } from "../../../lib/assets/versioned";
 import { MODELS } from "../../../lib/cruise/models";
 import { gaugeMaxKmh, getVehicle, vehicles } from "../../../lib/vehicles";
 
@@ -34,5 +35,5 @@ export default async function CruisePage({ params }: PageProps<"/cruise/[vehicle
     return { id: v.id, name: v.name };
   };
   const garage = vehicles.map((v) => ({ id: v.id, name: v.name, make: v.ui.make, year: v.ui.year, layout: v.ui.layout, accent: v.ui.accent }));
-  return <CruiseLoader modelUrl={MODELS[vehicle.id] ? `/vehicles/${vehicle.id}/${MODELS[vehicle.id].file}` : undefined} vehicle={vehicle} prev={at(i - 1)} next={at(i + 1)} maxKmh={gaugeMaxKmh(vehicle)} garage={garage} />;
+  return <CruiseLoader modelUrl={MODELS[vehicle.id] ? versioned(`/vehicles/${vehicle.id}/${MODELS[vehicle.id].file}`) : undefined} vehicle={vehicle} prev={at(i - 1)} next={at(i + 1)} maxKmh={gaugeMaxKmh(vehicle)} garage={garage} />;
 }
