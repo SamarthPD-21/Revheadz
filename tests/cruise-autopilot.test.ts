@@ -1,7 +1,7 @@
-import { CruiseScene } from "../components/cruise/scene";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { SpeedHold, autoShift, safeSpeedKmh } from "../lib/cruise/autopilot";
 import { loadConfig, run, startedSim } from "./helpers";
+import { sceneStub } from "./sceneStub";
 
 /** Drives on autopilot for `seconds`, the way the cruise screen does each frame. */
 function cruise(id: string, targetKmh: number, seconds: number) {
@@ -57,9 +57,7 @@ describe("cruise autopilot", () => {
 });
 
 it("preserves a console steering override through starting and held driving input", () => {
-  const scene = Object.create(CruiseScene.prototype) as CruiseScene;
-  const state = scene as unknown as { autoSteer: boolean; s: number; probe: { at(): { d: number } } };
-  Object.assign(state, { autoSteer: false, s: 1500, probe: { at: () => ({ d: 1.8 }) } });
+  const { scene, state } = sceneStub({ s: 1500, probe: { at: () => ({ d: 1.8 }) } });
   scene.syncAutoSteer(false, false);
   scene.setAutoSteer(true);
   scene.syncAutoSteer(false, true);
@@ -76,4 +74,16 @@ it("preserves a console steering override through starting and held driving inpu
   expect(state.autoSteer).toBe(true);
   scene.syncAutoSteer(true, false);
   expect(state.autoSteer).toBe(false);
+});
+
+it("stands the car and snaps the camera behind it when the autopilot fetches it back from the fields", () => {
+  const place = vi.fn(), placeCamera = vi.fn();
+  const { scene, state } = sceneStub({ s: 1500, yaw: 2, camYaw: 2, probe: { at: () => ({ s: 1500, d: 60 }) }, place, placeCamera });
+  scene.syncAutoSteer(true, true);
+  expect(scene.yaw).toBe(0);
+  expect(state.camYaw).toBe(0);
+  expect(place).toHaveBeenCalledExactlyOnceWith(0);
+  expect(placeCamera).toHaveBeenCalledExactlyOnceWith(0, "chase", 0, true);
+  scene.syncAutoSteer(true, true);
+  expect(placeCamera).toHaveBeenCalledTimes(1);
 });

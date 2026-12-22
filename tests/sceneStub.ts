@@ -3,13 +3,14 @@ import type { CameraMode } from "../components/cruise/cameraMode";
 import { FrameTimings } from "../components/cruise/frameTimings";
 import { CruiseScene, type Drive, type Look, type RoadWarning } from "../components/cruise/scene";
 import { CameraObstruction, CameraSpring, FollowRig, type FilmShot } from "../lib/cruise/camera";
+import { CarBody, type Impact } from "../lib/cruise/carBody";
 import { FIXED_WEATHER, type Forecast, type Weather } from "../lib/cruise/forecast";
 import type { Footing } from "../lib/cruise/ground";
 import type { Aids, Chassis, Motion } from "../lib/cruise/handling";
 import type { Beam, Headlights } from "../lib/cruise/headlights";
 import { mulberry32 } from "../lib/cruise/noise";
-import { WrongWay } from "../lib/cruise/progress";
-import { LANE_OFFSET, type RoadPoint } from "../lib/cruise/road";
+import type { Progress } from "../lib/cruise/progress";
+import type { Road, RoadPoint } from "../lib/cruise/road";
 import { RoadFeedback } from "../lib/cruise/roadFeel";
 import type { Season } from "../lib/cruise/seasons";
 import { ShadowDirty } from "../lib/cruise/shadowDirty";
@@ -49,60 +50,32 @@ function neutral() {
     pt: roadPoint(),
     seed: 1,
 
-    s: 0,
-    autoSteer: false,
-    autopilotSetting: undefined as boolean | undefined,
-    autopilotRunning: undefined as boolean | undefined,
     y: 0,
     vy: 0,
     airborne: false,
-    glance: null as { yaw: number; t: number } | null,
     probe: {
       at: (x: number, z: number, out: Footing = footing()): Footing => Object.assign(out, footing(), { road: true, s: x, d: z }),
       cameraHeight: () => 0,
       reset() {},
     },
-    fx: 0,
-    fz: 0,
-    yaw: 0,
-    motion: { vy: 0, r: 0, delta: 0 } as Motion,
     pivot: new Vector3(),
     flames: { update() {}, burst() {}, dispose() {} },
     skids: { lay() {} },
     rubberAt: new Vector3(),
-    lastD: NaN,
     cameraRoof: 1.8,
     bonnetEye: new Vector3(1, 1.4, 0),
-    aheadBends: [] as { curvature: number; at: number }[],
-    railPosition: [0, 0] as [number, number],
-    impact: null as { share: number; strength: number } | null,
-    progress: {
-      reached: 0, boundary: 0, line: { x: 0, z: 0, ax: 1, az: 0 },
-      advance: () => false, ahead: () => Infinity, isBehind: () => false, directionAt: (): [number, number] => [1, 0],
-    },
-    wrongWay: new WrongWay(),
-    warning: null as RoadWarning,
-    jolt: 0,
     rubberFwd: new Vector3(),
     puffFwd: new Vector3(),
     puffAt: new Vector3(),
     turned: new Vector3(),
     aids: null as Aids | null,
-    chassis: plainChassis(),
     formula: false,
-    slide: 0,
-    spin: 0,
     tiltP: 0,
     tiltR: 0,
     wheelSpots: [] as WheelSpot[],
     contacts: wheelContacts(0),
-    footing: null as Footing | null,
-    underCar: footing(),
-    lane: LANE_OFFSET,
     puffs: { emit() {}, update() {} },
     puffDue: 0,
-    blocked: false,
-    lastSteerAt: -10,
     camYaw: 0,
     accelSm: 0,
     prevV: 0,
@@ -112,7 +85,6 @@ function neutral() {
     bumpPitch: spring(),
     bumpRoll: spring(),
     roll: 0,
-    distance: 0,
     time: 0,
     lookTime: 0,
     previewHour: false,
@@ -182,7 +154,72 @@ function neutral() {
   };
 }
 
-/** The scene's private methods, for tests that call them directly. */
+/** What the scene has handed over to the car's body, by the names the scene had for it. */
+interface Travel {
+  fx: number;
+  fz: number;
+  yaw: number;
+  s: number;
+  lane: number;
+  motion: Motion;
+  footing: Footing | null;
+  chassis: Chassis;
+  autoSteer: boolean;
+  lastSteerAt: number;
+  glance: { yaw: number; t: number } | null;
+  lastD: number;
+  impact: Impact | null;
+  jolt: number;
+  slide: number;
+  spin: number;
+  blocked: boolean;
+  progress: Pick<Progress, "reached" | "boundary" | "line" | "advance" | "ahead" | "isBehind" | "directionAt">;
+  warning: RoadWarning;
+  distance: number;
+}
+/** The body's own name for each of those. */
+const ON_BODY: Record<keyof Travel, string> = {
+  fx: "x", fz: "z", yaw: "yaw", s: "s", lane: "lane", motion: "motion", footing: "footing", chassis: "chassis",
+  autoSteer: "autoSteer", lastSteerAt: "lastSteerAt", glance: "glance", lastD: "lastD", impact: "impact", jolt: "jolt",
+  slide: "slide", spin: "spin", blocked: "blocked", progress: "progress", warning: "warning", distance: "distance",
+};
+
+/** A level road along x, for tests that bring none of their own. */
+const flatRoad = {
+  at: (s: number, out: RoadPoint = roadPoint()): RoadPoint => Object.assign(out, roadPoint(), { x: s }),
+  curvatureAt: () => 0,
+  ensure() {},
+} as unknown as Road;
+
+/** The parts of a scene its body is built from. */
+interface Around {
+  land?: { road?: Road };
+  probe: { at(x: number, z: number, out: Footing): Footing };
+  world?: { barriers?: { has(s: number, side: 1 | -1): boolean } };
+  car?: { length: number; width: number };
+}
+
+/**
+ * A body for a scene without its constructor, at rest at the start of a level road that is never
+ * closed. It looks up the scene's land, probe, rails and car each time, so a test can change them.
+ */
+function bodyOf(around: Around): CarBody {
+  const body = new CarBody(
+    { get road() { return around.land?.road ?? flatRoad; } },
+    { at: (x, z, out) => around.probe.at(x, z, out) },
+    { has: (s, side) => around.world?.barriers?.has(s, side) ?? false },
+    plainChassis(),
+    { get length() { return around.car?.length ?? 4.5; }, get width() { return around.car?.width ?? 1.9; } },
+    0,
+  );
+  const progress: Travel["progress"] = {
+    reached: 0, boundary: 0, line: { x: 0, z: 0, ax: 1, az: 0 },
+    advance: () => false, ahead: () => Infinity, isBehind: () => false, directionAt: () => [1, 0],
+  };
+  return Object.assign(body, { x: 0, z: 0, progress });
+}
+
+/** The scene's private methods, and the body's rail check, for tests that call them directly. */
 interface Methods {
   drive(drive: Drive, v: number, dt: number): void;
   place(dt: number, drive?: Drive): void;
@@ -190,27 +227,32 @@ interface Methods {
   grip(): number;
   ground(): { name: string; mu: number; loose: boolean };
   railCheck(nx: number, nz: number, wx: number, wz: number, v: number): [number, number] | null;
-  laneAssist(input: number, v: number, dt: number): number;
   updateRoadFeedback(dt: number, speedKmh: number): void;
-  followProgress(dt: number, v: number, direction: number): void;
   updateLights(drive: Drive): void;
   updateRain(rain: number, speed: number, heading: number): void;
   applyLook(look: Look, force: boolean): void;
 }
 
-type Neutral = ReturnType<typeof neutral> & Methods;
+type Neutral = ReturnType<typeof neutral> & Travel & Methods & { body: CarBody };
 /** The scene's private side: neutral values and methods, with the test's own fields in place of theirs. */
 export type SceneState<F> = Omit<Neutral, keyof F> & F;
 
 /**
  * A cruise scene without its constructor (so without a graphics context): the real methods over
  * neutral fields, with the given ones put in place of them. `scene` is the public side of it and
- * `state` the same object with its private fields in reach.
+ * `state` the same object with its private fields in reach, those of its body among them.
  */
 export function sceneStub<F extends object>(fields: F): { scene: CruiseScene; state: SceneState<F> } {
   const scene: CruiseScene = Object.create(CruiseScene.prototype);
   const land = () => (scene as unknown as { land: { hills(x: number, z: number): number; supportHeight(x: number, z: number): number } }).land;
+  const body = bodyOf(scene as unknown as Around);
+  const kept = body as unknown as Record<string, unknown>;
+  for (const [name, own] of Object.entries(ON_BODY)) {
+    Object.defineProperty(scene, name, { configurable: true, enumerable: true, get: () => kept[own], set: (value: unknown) => { kept[own] = value; } });
+  }
   Object.assign(scene, neutral(), {
+    body,
+    railCheck: (...step: Parameters<Methods["railCheck"]>) => (body as unknown as Methods).railCheck(...step),
     feelHills: (x: number, z: number) => land().hills(x, z),
     feelSupport: (x: number, z: number) => land().supportHeight(x, z),
   }, fields);

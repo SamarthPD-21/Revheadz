@@ -21,13 +21,14 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import { easeHour, hourArc, HOURS_PER_S } from "../../lib/cruise/hourTransition";
 import { FIXED_WEATHER, forecastCloud, forecastPace, weatherAt } from "../../lib/cruise/forecast";
 import { mulberry32 } from "../../lib/cruise/noise";
-import { GroundProbe, type Footing } from "../../lib/cruise/ground";
-import { gripUnder, groundUnder, type GripConditions, type Ground } from "../../lib/cruise/grip";
-import { brakeLimit, chassisOf, looseResistance, stepHandling, tractionLimit, type Aids, type Chassis, type Motion } from "../../lib/cruise/handling";
-import { bendsAhead, laneAssist, type Bend } from "../../lib/cruise/laneAssist";
-import { railCheck, railResult, type RailCar, type RailResult } from "../../lib/cruise/railContact";
+import { CarBody, type DriveConditions, type Impact, type Place, type RoadWarning } from "../../lib/cruise/carBody";
+import { GroundProbe } from "../../lib/cruise/ground";
+import type { Ground } from "../../lib/cruise/grip";
+import { brakeLimit, chassisOf, looseResistance, tractionLimit, type Aids } from "../../lib/cruise/handling";
+import type { Bend } from "../../lib/cruise/laneAssist";
+import type { RailResult } from "../../lib/cruise/railContact";
 import { axleSpan, stepPitch, stepStance, wheelContacts, wheelSpots, type StanceCar, type WheelContacts, type WheelSpot } from "../../lib/cruise/stance";
-import { ROAD_VERSION, LANE_OFFSET, roadHalfAt, WATER_Y, rightOf, type RoadPoint } from "../../lib/cruise/road";
+import { roadHalfAt, WATER_Y, type RoadPoint } from "../../lib/cruise/road";
 import { ResolutionGovernor } from "../../lib/cruise/resolution";
 import { Landscape } from "../../lib/cruise/terrain";
 import type { VehicleConfig } from "../../lib/vehicles/types";
@@ -37,13 +38,12 @@ import { CarReflections } from "./carEnvironment";
 import { Puffs } from "./particles";
 import { World, type Range } from "./world";
 import { ExhaustFlames, SkidMarks } from "./effects";
-import { KEEP_BEHIND, Progress, WrongWay } from "../../lib/cruise/progress";
 
 import { graphicsReport } from "./graphicsReport";
 import { type CameraMode } from "./cameraMode";
 import { CAMERA_ANGULAR_SPEED, CameraObstruction, FollowRig, CameraSpring, cameraClearFraction, cameraFloor, cameraShake, cameraSpeedFov, dampCritical, filmDuration, filmShot, orbitRecentering, type FilmShot, clampFollowPitch } from "../../lib/cruise/camera";
 export { CAMERA_MODES, type CameraMode } from "./cameraMode";
-export type { Weather };
+export type { Place, RoadWarning, Weather };
 
 export interface Graphics {
   /** Share of the screen's resolution to draw at, or "auto" to adapt it to hold the frame rate. */
@@ -80,21 +80,6 @@ export interface Drive {
   shiftImpulse?: number;
 }
 
-/** Where the car is in its world: enough to come back to exactly the same place. */
-export interface Place {
-  roadVersion?: number;
-  x: number;
-  z: number;
-  yaw: number;
-  s: number;
-  lane: number;
-  /** The furthest along the road reached (the world behind it is closed). */
-  reached?: number;
-}
-
-/** What to warn the driver about: heading back down the road, or nearing where it's closed. */
-export type RoadWarning = "wrong-way" | "closed" | null;
-
 export interface Look {
   headlights?: Headlights;
   beam?: Beam;
@@ -108,16 +93,13 @@ export interface Look {
 
 const srgbColor = (r: number, g: number, b: number) => new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace);
 const tmpV = new THREE.Vector3();
-/** The car as handed to the rail check, and what came of it: both filled in afresh each step. */
-const railCar: RailCar = { x: 0, z: 0, yaw: 0, width: 0, length: 0, bike: false };
-const railHit = railResult();
 /** The car as handed to the stance, filled in afresh each step. */
 const stanceCar: StanceCar = {
   x: 0, z: 0, yaw: 0, speed: 0, r: 0, spots: [],
   footing: { y: 0, road: false, s: 0, d: 0, dry: 0, depth: 0 }, chassis: { bike: false, wheelbase: 1, track: 1 },
 };
-const gripConditions: GripConditions = { wet: 0, lightWet: 0, winter: false, snowCover: 0 };
-const groundNow: Ground = { name: "Tarmac", mu: 1, loose: false };
+/** What the car is driven in, filled in afresh each time it is asked for. */
+const driveConditions: DriveConditions = { wet: 0, lightWet: 0, winter: false, snowCover: 0, time: 0, speed: 0, accel: 0, aids: null };
 /** Tyre rubber on tarmac, and ruts torn into the ground. */
 const RUBBER = srgbColor(0.03, 0.03, 0.035);
 const RUT = srgbColor(0.16, 0.12, 0.08);
@@ -187,12 +169,8 @@ export class CruiseScene {
   private readonly rainSeeds: Float32Array;
   private readonly pt: RoadPoint = { x: 0, y: 0, z: 0, heading: 0, curvature: 0, grade: 0 };
 
-  /** Distance along the road of the nearest road point (where the world is laid out from), m. */
-  s: number;
-  /** The autopilot is steering (along its lane); otherwise the driver steers, wherever they like. */
-  private autoSteer = false;
-  private autopilotSetting?: boolean;
-  private autopilotRunning?: boolean;
+  /** The car as it travels: where it is, which way it points, and how far along the road. */
+  private readonly body: CarBody;
   /**
    * How the car stands on the ground (see stance, which works these out straight on the scene):
    * its height (m), its vertical speed (m/s) and whether its wheels have left the ground.
@@ -200,57 +178,27 @@ export class CruiseScene {
   y = 0;
   vy = 0;
   airborne = false;
-  /** After glancing off a rail: the heading the car is easing round to, and for how long more. */
-  private glance: { yaw: number; t: number } | null = null;
   private readonly probe: GroundProbe;
-  /** The car: where it is, which way it points, and how it's moving in its own frame. */
-  private fx = 0;
-  private fz = 0;
-  yaw = 0;
-  private readonly motion: Motion = { vy: 0, r: 0, delta: 0 };
   private readonly pivot = new THREE.Vector3();
   private flames!: ExhaustFlames;
   private readonly skids = new SkidMarks();
   private readonly rubberAt = new THREE.Vector3();
-  /** The car's offset across the road last step (to tell which way it crossed a rail line). */
-  private lastD = NaN;
   private cameraRoof = 1.8;
   private readonly bonnetEye = new THREE.Vector3(1, 1.4, 0);
-  private readonly aheadBends: Bend[] = [];
-  private readonly railPosition: [number, number] = [0, 0];
-  private impact: { share: number; strength: number } | null = null;
-  /** How far along the road the car has got: the world behind that is closed. */
-  private progress!: Progress;
-  private readonly wrongWay = new WrongWay();
-  /** What the driver should be told about which way they're going. */
-  warning: RoadWarning = null;
-  /** A knock's jolt through the camera, 0-1, dying away. */
-  private jolt = 0;
   private readonly rubberFwd = new THREE.Vector3();
   private readonly puffFwd = new THREE.Vector3();
   private readonly puffAt = new THREE.Vector3();
   private readonly turned = new THREE.Vector3();
   /** Driver aids in use; null: the car's own. */
   aids: Aids | null = null;
-  private chassis: Chassis;
   private formula: boolean;
-  /** How hard the tyres are sliding, 0-1. */
-  private slide = 0;
-  /** How hard the driven wheels are spinning, 0-1 (from the simulation). */
-  private spin = 0;
   tiltP = 0;
   tiltR = 0;
   /** Where the model's wheels stand, and the ground under each. */
   private wheelSpots!: WheelSpot[];
   private contacts!: WheelContacts;
-  private footing: Footing | null = null;
-  private readonly underCar: Footing = { y: 0, road: false, s: 0, d: 0, dry: 0, depth: 0 };
-  /** Where across the road the lane assist steers for (+ right of the centre line). */
-  lane = LANE_OFFSET;
   private readonly puffs = new Puffs(700);
   private puffDue = 0;
-  private blocked = false;
-  lastSteerAt = -10;
   /** The chase camera's own heading: it follows the way the car is travelling, a moment late. */
   private camYaw = 0;
   private accelSm = 0;
@@ -261,7 +209,6 @@ export class CruiseScene {
   readonly bumpPitch = { value: 0, velocity: 0 };
   readonly bumpRoll = { value: 0, velocity: 0 };
   roll = 0;
-  private distance = 0;
   time = 0;
   private lookTime = 0;
   private previewHour = false;
@@ -363,15 +310,14 @@ export class CruiseScene {
     this.scene.add(this.distantLights.points);
     this.scene.add(this.world.group, this.atmo.group, this.atmo.sun, this.atmo.sun.target, this.atmo.moon, this.atmo.moon.target, this.atmo.hemi);
 
-    this.s = 1500; // the road is laid from 0: start well along it, so it runs out of sight behind too
     this.car = buildCar(cfg);
-    this.chassis = chassisOf(cfg, this.car.length);
+    // the road is laid from 0: start well along it, so it runs out of sight behind too
+    this.body = new CarBody(this.land, this.probe, this.world.barriers, chassisOf(cfg, this.car.length), this.car, 1500);
+    this.camYaw = this.body.yaw;
+    this.world.progress = this.body.progress;
     this.formula = cfg.ui.silhouette === "formula";
     this.mountCar();
     this.scene.add(this.skids.mesh);
-    this.putOnRoad(this.s, LANE_OFFSET);
-    this.progress = new Progress(this.land.road, this.s);
-    this.world.progress = this.progress;
     this.scene.add(this.carRoot);
     this.beamLight.map = this.beamMaps.low;
     this.beamLight.shadow.camera.near = 0.01;
@@ -411,7 +357,7 @@ export class CruiseScene {
   /** Builds the world around the start (slow: do it behind a loading screen). */
   warmUp(look: Look): void {
     this.applyLook(look, true);
-    this.world.warmUp(this.fx, this.fz, this.s);
+    this.world.warmUp(this.body.x, this.body.z, this.body.s);
     this.settle(look);
   }
 
@@ -421,7 +367,7 @@ export class CruiseScene {
    */
   warmStep(look: Look, budgetMs: number, first: boolean): number {
     if (first) this.applyLook(look, true);
-    const left = this.world.warmStep(this.fx, this.fz, this.s, budgetMs) + this.journeyScenery.update(this.s, budgetMs);
+    const left = this.world.warmStep(this.body.x, this.body.z, this.body.s, budgetMs) + this.journeyScenery.update(this.body.s, budgetMs);
     if (left === 0) this.settle(look);
     return left;
   }
@@ -471,38 +417,18 @@ export class CruiseScene {
 
   private settle(look: Look) {
     this.place(0);
-    this.camYaw = this.yaw;
+    this.camYaw = this.body.yaw;
     this.placeCamera(0, look.camera, 0, true);
   }
 
   /** Where the car is now (to save, and come back to with `restore`). */
-  get placeNow(): Place {
-    return { roadVersion: ROAD_VERSION, x: this.fx, z: this.fz, yaw: this.yaw, s: this.s, lane: this.lane, reached: this.progress.reached };
-  }
+  get placeNow(): Place { return this.body.placeNow; }
 
   /** Puts the car back where it was (before `warmUp`). */
   restore(p: Place): void {
-    this.lastD = NaN;
-    this.s = p.s;
-    if (p.roadVersion !== ROAD_VERSION) {
-      const half = roadHalfAt(p.s) - 0.7;
-      this.putOnRoad(p.s, Math.max(-half, Math.min(half, p.lane)));
-    } else {
-      this.fx = p.x;
-      this.fz = p.z;
-      this.yaw = p.yaw;
-      this.lane = p.lane;
-    }
-    this.land.road.ensure(p.s + 2000);
-    // the world stays closed as far as it had been (never ahead of where the car is)
-    this.progress = new Progress(this.land.road, Math.max(p.s, Math.min(p.reached ?? p.s, p.s + KEEP_BEHIND)));
-    this.world.progress = this.progress;
-    Object.assign(this.motion, { vy: 0, r: 0, delta: 0 });
-  }
-
-  /** Carries the trip on from an earlier visit. */
-  set trip(m: number) {
-    this.distance = m;
+    this.body.restore(p);
+    this.camYaw = this.body.yaw;
+    this.world.progress = this.body.progress;
   }
 
   /** Saved map tiles to use instead of building them. */
@@ -515,26 +441,15 @@ export class CruiseScene {
     return this.world.takeFresh();
   }
 
-  /** Puts the car on the road at arc length s, `lane` metres right of the centre, facing along it. */
-  private putOnRoad(s: number, lane: number) {
-    const p = this.land.road.at(s, this.pt);
-    const [rx, rz] = rightOf(p.heading);
-    this.s = s;
-    this.lane = lane;
-    this.fx = p.x + rx * lane;
-    this.fz = p.z + rz * lane;
-    this.yaw = p.heading;
-    this.camYaw = p.heading;
-    Object.assign(this.motion, { vy: 0, r: 0, delta: 0 });
-    this.footing = null;
-  }
-
   /** Back to the nearest bit of road, in the right-hand lane, pointing the way the road goes. */
   resetToRoad(): void {
-    this.lastD = NaN;
-    const f = this.probe.at(this.fx, this.fz);
-    // (never into the closed part of the road behind)
-    this.putOnRoad(Math.max(this.progress.boundary + 60, Number.isFinite(f.s) ? f.s : this.s), LANE_OFFSET);
+    this.body.resetToRoad();
+    this.showReset();
+  }
+
+  /** Stands the car where it was just put back on the road, with the camera straight behind it. */
+  private showReset(): void {
+    this.camYaw = this.body.yaw;
     this.cine = null;
     this.place(0);
     this.placeCamera(0, this.camMode, 0, true);
@@ -544,7 +459,8 @@ export class CruiseScene {
     this.carRoot.clear();
     this.car.dispose();
     this.car = buildCar(cfg);
-    this.chassis = chassisOf(cfg, this.car.length);
+    this.body.chassis = chassisOf(cfg, this.car.length);
+    this.body.size = this.car;
     this.formula = cfg.ui.silhouette === "formula";
     this.mountCar();
   }
@@ -554,6 +470,7 @@ export class CruiseScene {
     this.car.root.removeFromParent();
     this.car.dispose();
     this.car = next;
+    this.body.size = next;
     this.mountCar();
   }
 
@@ -660,47 +577,36 @@ export class CruiseScene {
     this.orbit.at = this.time;
   }
 
-  /** Total distance driven, m. */
-  get trip(): number {
-    return this.distance;
-  }
+  /** Total distance driven, m (set to carry a trip on from an earlier visit). */
+  get trip(): number { return this.body.distance; }
+  set trip(m: number) { this.body.distance = m; }
 
-  /** Where the car is and how fast it's turning. The lane assist reads these, `yaw`, `s` and `time` straight off the scene. */
-  get x(): number { return this.fx; }
-  get z(): number { return this.fz; }
-  get r(): number { return this.motion.r; }
+  /** Where the car is, which way it points and how fast it's turning (see CarBody). */
+  get x(): number { return this.body.x; }
+  get z(): number { return this.body.z; }
+  get yaw(): number { return this.body.yaw; }
+  get r(): number { return this.body.motion.r; }
+  /** Distance along the road of the nearest road point (where the world is laid out from), m. */
+  get s(): number { return this.body.s; }
+  /** Where across the road the lane assist steers for, and when the driver last steered. */
+  get lane(): number { return this.body.lane; }
+  get lastSteerAt(): number { return this.body.lastSteerAt; }
+  /** What the driver should be told about which way they're going. */
+  get warning(): RoadWarning { return this.body.warning; }
 
-  /** Off across country, well clear of the road. */
-  private get offRoad(): boolean {
-    const f = this.footing;
-    return !f || !Number.isFinite(f.d) || Math.abs(f.d) > roadHalfAt(this.s) + 8;
-  }
-
-  /**
-   * The autopilot takes the wheel (on) or hands it back. Taking it, it carries on in the lane the
-   * car is in; if the car is out in the fields it's put back on the road first.
-   */
+  /** Follows the autopilot's setting and whether the engine runs. */
   syncAutoSteer(setting: boolean, running: boolean): void {
-    const changed = setting !== this.autopilotSetting;
-    const ignitionChanged = running !== this.autopilotRunning;
-    this.autopilotSetting = setting;
-    this.autopilotRunning = running;
-    if (changed || (setting && ignitionChanged)) this.setAutoSteer(setting && running);
+    if (this.body.syncAutoSteer(setting, running)) this.showReset();
   }
 
+  /** The autopilot takes the wheel (on) or hands it back. */
   setAutoSteer(on: boolean): void {
-    if (on === this.autoSteer) return;
-    this.autoSteer = on;
-    if (on) {
-      const f = this.probe.at(this.fx, this.fz);
-      if (!Number.isFinite(f.d) || Math.abs(f.d) > roadHalfAt(this.s) + 8) this.resetToRoad();
-      else this.lane = Math.max(-roadHalfAt(this.s) + 1, Math.min(roadHalfAt(this.s) - 1, f.d));
-    }
+    if (this.body.setAutoSteer(on)) this.showReset();
   }
 
   /** The slope along the car (rise per metre), for gravity in the simulation. */
   get lateralAccel(): number {
-    return this.prevV * this.motion.r;
+    return this.prevV * this.body.motion.r;
   }
 
   get grade(): number {
@@ -708,29 +614,27 @@ export class CruiseScene {
   }
 
   get rumbleSurface(): boolean {
-    return (!!this.footing && !this.footing.road) || Math.abs(this.heave.velocity) > 0.65 || this.roadFeedback.rumble > 0.1 || this.roadFeedback.joint > 0;
+    return (!!this.body.footing && !this.body.footing.road) || Math.abs(this.heave.velocity) > 0.65 || this.roadFeedback.rumble > 0.1 || this.roadFeedback.joint > 0;
   }
 
   private readonly acousticSample: AcousticSample = { overhead: Infinity, wall: Infinity, passing: Infinity };
 
   get soundPlace(): AcousticSample {
-    this.world.sampleAcoustics(this.fx, this.y + 0.8, this.fz, this.acousticSample);
+    this.world.sampleAcoustics(this.body.x, this.y + 0.8, this.body.z, this.acousticSample);
     return this.acousticSample;
   }
 
   /** Underfoot in free roam: what slows the car (grass, dirt, water) and whether it's run into deep water. */
   get surface(): { offRoad: boolean; depth: number; blocked: boolean; slide: number } {
-    const f = this.footing;
-    return { offRoad: !!f && !f.road, depth: f ? f.depth : 0, blocked: this.blocked, slide: this.slide };
+    const f = this.body.footing;
+    return { offRoad: !!f && !f.road, depth: f ? f.depth : 0, blocked: this.body.blocked, slide: this.body.slide };
   }
 
-  get journeyOnRoad(): boolean { return !!this.footing?.road && !this.blocked && !this.airborne; }
-  get journeySmooth(): boolean { return this.journeyOnRoad && this.slide < 0.2; }
+  get journeyOnRoad(): boolean { return !!this.body.footing?.road && !this.body.blocked && !this.airborne; }
+  get journeySmooth(): boolean { return this.journeyOnRoad && this.body.slide < 0.2; }
 
   /** The road ahead, for a driver (or the autopilot) choosing a speed: tightest bend within `ahead` m. */
-  bendAhead(ahead: number): Bend[] {
-    return bendsAhead(this.land.road, this.s, this.lane, ahead, this.offRoad, this.aheadBends);
-  }
+  bendAhead(ahead: number): Bend[] { return this.body.bendAhead(ahead); }
 
   get paused(): boolean {
     return this.pauseActive;
@@ -743,7 +647,7 @@ export class CruiseScene {
     if (paused) {
       this.previewHour = false;
       this.pauseCamera = { position: this.camera.position.clone(), quaternion: this.camera.quaternion.clone(), up: this.camera.up.clone(), fov: this.camera.fov };
-      this.pauseAngle = this.yaw + 2.3;
+      this.pauseAngle = this.body.yaw + 2.3;
     } else {
       const saved = this.pauseCamera;
       if (saved) {
@@ -795,9 +699,9 @@ export class CruiseScene {
     this.camera.fov = this.fovBase;
     this.camera.updateProjectionMatrix();
     this.updateLights(drive);
-    this.updateRain(this.weather.snow || this.weather.rain, Math.abs(drive.speedKmh) / 3.6, this.yaw);
+    this.updateRain(this.weather.snow || this.weather.rain, Math.abs(drive.speedKmh) / 3.6, this.body.yaw);
     const worldAt = this.timings.start();
-    this.world.update(this.camera.position.x, this.camera.position.z, this.s);
+    this.world.update(this.camera.position.x, this.camera.position.z, this.body.s);
     this.timings.end("world", worldAt);
     this.atmo.follow(this.camera.position, car, this.time);
     if (this.shadowStale()) this.renderer.shadowMap.needsUpdate = true;
@@ -821,8 +725,7 @@ export class CruiseScene {
     this.lookTime += dt;
     const signedV = drive.speedKmh / 3.6;
     const v = Math.abs(signedV);
-    this.distance += Math.abs(v) * dt;
-    this.spin = drive.wheelspin;
+    this.body.distance += Math.abs(v) * dt;
     this.applyLook(look, false);
     this.prewarmEnvironment(look, dt);
     this.snowCover = this.season === "winter" ? freshSnow(this.snowCover, this.weather.snow ?? 0, dt) : 0;
@@ -835,9 +738,9 @@ export class CruiseScene {
 
     this.place(dt, drive);
     this.updateRoadFeedback(dt, drive.speedKmh);
-    const heading = this.yaw;
+    const heading = this.body.yaw;
     const worldAt = this.timings.start();
-    this.world.update(this.camera.position.x, this.camera.position.z, this.s);
+    this.world.update(this.camera.position.x, this.camera.position.z, this.body.s);
     this.timings.end("world", worldAt);
     this.updateLights(drive);
     this.updateNightAtmosphere(dt);
@@ -850,7 +753,7 @@ export class CruiseScene {
     this.kickUp(dt, v);
     this.flames.update(dt, this.time, Math.abs(v));
     this.layRubber(v, drive);
-    this.followProgress(dt, v, (drive.reverse ? -1 : 1) * (signedV < 0 ? -1 : 1));
+    this.body.followProgress(dt, v, (drive.reverse ? -1 : 1) * (signedV < 0 ? -1 : 1));
     this.puffs.update(dt, 0.3 + 0.7 * (1 - this.atmo.light.night), this.size.h * this.renderer.getPixelRatio(), this.camera.fov);
     this.atmo.follow(this.camera.position, this.carRoot.position, this.time);
     this.shadowDirty.reset();
@@ -871,29 +774,27 @@ export class CruiseScene {
   }
 
   private updateRoadFeedback(dt: number, speedKmh: number): void {
-    const feelPoint = this.land.road.at(this.s, this.pt);
-    this.roadFeedback.step(this.s, bridgeAt(feelPoint, this.feelHills, this.feelSupport), feelPoint.halfWidth ?? roadHalfAt(this.s), feelPoint.curvature, this.footing?.d ?? this.lane, this.car.width, speedKmh, !!this.footing?.road && !this.airborne, dt);
-    this.carRoot.position.y += this.roadFeedback.bump + this.roadFeedback.rumble * 0.002 * Math.sin(this.s * Math.PI * 2 / 0.8);
+    const feelPoint = this.land.road.at(this.body.s, this.pt);
+    this.roadFeedback.step(this.body.s, bridgeAt(feelPoint, this.feelHills, this.feelSupport), feelPoint.halfWidth ?? roadHalfAt(this.body.s), feelPoint.curvature, this.body.footing?.d ?? this.body.lane, this.car.width, speedKmh, !!this.body.footing?.road && !this.airborne, dt);
+    this.carRoot.position.y += this.roadFeedback.bump + this.roadFeedback.rumble * 0.002 * Math.sin(this.body.s * Math.PI * 2 / 0.8);
   }
 
-  /** The weather and season the tyres are in now. Reused: each call writes over the last one's. */
-  private conditions(): GripConditions {
-    gripConditions.wet = this.weather.wet;
-    gripConditions.lightWet = this.atmo.light.wet;
-    gripConditions.winter = this.season === "winter";
-    gripConditions.snowCover = this.snowCover;
-    return gripConditions;
+  /** What the car is driven in now. Reused: each call writes over the last one's. */
+  private conditions(): DriveConditions {
+    driveConditions.wet = this.weather.wet;
+    driveConditions.lightWet = this.atmo.light.wet;
+    driveConditions.winter = this.season === "winter";
+    driveConditions.snowCover = this.snowCover;
+    driveConditions.time = this.time;
+    driveConditions.speed = this.prevV;
+    driveConditions.accel = this.accelSm;
+    driveConditions.aids = this.aids;
+    return driveConditions;
   }
 
-  /** What's under the tyres. Reused: each call writes over the last one's. */
-  private ground(): Ground {
-    return groundUnder(this.footing, this.chassis, this.fx, this.fz, this.conditions(), groundNow);
-  }
-
-  /** Grip under this car's tyres: the surface's, times what its tyres make of it. */
-  private grip(): number {
-    return gripUnder(this.ground(), this.footing, this.chassis, this.fx, this.fz, gripConditions, this.airborne, this.heave.velocity, this.prevV);
-  }
+  /** What's under the tyres, and the grip this car's tyres have on it. */
+  private ground(): Readonly<Ground> { return this.body.ground(this.conditions()); }
+  private grip(): number { return this.body.grip(this.conditions(), this); }
 
   /**
    * The most force the driven wheels can put down before they spin, N: grip times the weight on
@@ -902,28 +803,28 @@ export class CruiseScene {
    */
   get traction(): number {
     // (cornering lifts the inside wheel: an open diff loses drive to it)
-    return tractionLimit(this.chassis, this.grip(), this.accelSm, Math.tan(this.tiltP), this.prevV, this.prevV * this.motion.r);
+    return tractionLimit(this.body.chassis, this.grip(), this.accelSm, Math.tan(this.tiltP), this.prevV, this.prevV * this.body.motion.r);
   }
 
   /** The most braking force the tyres can take here before the wheels lock, N. */
   get brakeGrip(): number {
-    return brakeLimit(this.chassis, this.grip(), this.prevV);
+    return brakeLimit(this.body.chassis, this.grip(), this.prevV);
   }
 
   /** The force the tyres are taking out of the car's speed through bends and slides, N. */
   get scrub(): number {
-    const f = this.footing;
-    return (this.motion.scrub ?? 0) + (f && !f.road ? looseResistance(this.chassis, f.dry, this.prevV) : 0);
+    const f = this.body.footing;
+    return (this.body.motion.scrub ?? 0) + (f && !f.road ? looseResistance(this.body.chassis, f.dry, this.prevV) : 0);
   }
 
   /** Stability control is braking a wheel to keep the car in line. */
   get escActive(): boolean {
-    return Boolean(this.motion.esc);
+    return Boolean(this.body.motion.esc);
   }
 
   /** The car's own driver aids (ABS, traction and stability control). */
   get carAids(): Aids {
-    return this.chassis.aids;
+    return this.body.chassis.aids;
   }
 
   /** The surface under the car and how its grip compares with a road car's on dry tarmac. */
@@ -931,90 +832,13 @@ export class CruiseScene {
     return { name: this.ground().name, factor: this.grip() };
   }
 
-  /**
-   * Moves the car: the tyre model turns steering into yaw and sideways slip, and the car goes
-   * the way it's actually travelling. On autopilot it steers itself along its lane.
-   */
+  /** Moves the car (see CarBody), with sparks flying off any rail it runs into. */
   private drive(drive: Drive, v: number, dt: number) {
-    const direction = drive.reverse ? -1 : 1;
-    const travelDirection = direction * (v < 0 ? -1 : 1);
-    const assisted = this.autoSteer && !drive.reverse;
-    const steer = assisted ? this.laneAssist(drive.steer, v, dt) : drive.steer;
-    this.slide = stepHandling(this.motion, this.chassis, { vx: Math.abs(v), steer, accel: this.accelSm, mu: this.grip(), aids: this.aids ?? undefined, locked: drive.locked, wheelspin: drive.wheelspin, assisted, bank: this.tiltR * travelDirection, loose: this.ground().loose }, dt);
-    this.yaw += this.motion.r * travelDirection * dt;
-    // off a rail, the nose eases round to run along it rather than snapping
-    if (this.glance) {
-      this.yaw += wrapAngle(this.glance.yaw - this.yaw) * (1 - Math.exp(-9 * dt));
-      this.glance.t -= dt;
-      if (this.glance.t <= 0) this.glance = null;
-    }
-    const c = Math.cos(this.yaw);
-    const sn = Math.sin(this.yaw);
-    const vy = this.motion.vy * (v < 0 ? -1 : 1);
-    let nx = this.fx + (c * v * direction - sn * vy * direction) * dt;
-    let nz = this.fz + (sn * v * direction + c * vy * direction) * dt;
-    // the guardrails: run into one and it stops you there
-    const kept = this.railCheck(nx, nz, c * v * direction - sn * vy * direction, sn * v * direction + c * vy * direction, Math.abs(v));
-    if (kept) [nx, nz] = kept;
-    // the closed road behind: you're held short of it (by road still ahead, you never are)
-    const p = this.progress;
-    const was = p.ahead(this.fx, this.fz);
-    const next = p.ahead(nx, nz);
-    if (next < 25 && next < was) {
-      const near = this.probe.at(nx, nz);
-      if (!(Number.isFinite(near.s) && Math.abs(near.d) < 200 && near.s >= p.boundary + 25)) {
-        // slowed hard and held there (no wall to hit, so no bang)
-        nx = this.fx;
-        nz = this.fz;
-        this.motion.vy *= 0.5;
-        this.impact = { share: Math.min(this.impact?.share ?? 1, 0.6), strength: 0 };
-      }
-    }
-    // deep water stops you at the edge; shallows you can splash through
-    const ahead = this.probe.at(nx + c * this.car.length * 0.5, nz + sn * this.car.length * 0.5);
-    this.blocked = ahead.depth > 1.1;
-    if (!this.blocked) {
-      this.fx = nx;
-      this.fz = nz;
-    } else this.motion.vy = 0;
-    // too steep across: the car slides down the hill sideways
-    const over = Math.abs(this.tiltR) - 0.5;
-    if (over > 0 && !this.chassis.bike && !kept) {
-      const down = -Math.sign(this.tiltR);
-      this.fx += -sn * down * over * 9 * dt;
-      this.fz += c * down * over * 9 * dt;
-    }
+    const rail = this.body.move(drive, v, dt, this.conditions(), this);
+    if (rail) this.railSparks(rail);
   }
 
-  /**
-   * Holds this step to the guardrails (see railContact) and takes on what came of it: the car is
-   * turned to glance off, sparks fly, the picture jolts, and the knock is handed to the engine.
-   * Returns where the car ends up, or null if it hit nothing.
-   */
-  private railCheck(nx: number, nz: number, wx: number, wz: number, v: number): [number, number] | null {
-    railCar.x = this.fx;
-    railCar.z = this.fz;
-    railCar.yaw = this.yaw;
-    railCar.width = this.car.width;
-    railCar.length = this.car.length;
-    railCar.bike = this.chassis.bike;
-    const hit = railCheck(railHit, railCar, this.probe, this.land.road, this.world.barriers, nx, nz, wx, wz, v);
-    this.lastD = railHit.lastD;
-    if (!hit) return null;
-    if (railHit.struck) {
-      if (railHit.glance) this.glance = { yaw: railHit.glanceYaw, t: 0.35 };
-      this.motion.vy *= 0.4;
-      this.motion.r *= 0.4;
-      this.impact = { share: Math.min(this.impact?.share ?? 1, railHit.share), strength: Math.max(this.impact?.strength ?? 0, railHit.strength) };
-      this.jolt = Math.max(this.jolt, railHit.jolt);
-      this.railSparks(railHit);
-    }
-    this.railPosition[0] = railHit.x;
-    this.railPosition[1] = railHit.z;
-    return this.railPosition;
-  }
-
-  private railSparks({ sparkX, sparkY, sparkZ, along, dirX, dirZ, sparks }: RailResult): void {
+  private railSparks({ sparkX, sparkY, sparkZ, along, dirX, dirZ, sparks }: Readonly<RailResult>): void {
     const r = () => (this.rand() - 0.5) * 2;
     for (let i = 0; i < sparks; i++) {
       this.puffs.emit(sparkX, sparkY, sparkZ, dirX * along * 0.4 + r() * 2.5, 1.5 + this.rand() * 3, dirZ * along * 0.4 + r() * 2.5, 0.25 + this.rand() * 0.3, 0.06, SPARK, 1);
@@ -1032,8 +856,8 @@ export class CruiseScene {
   route(behind = 200, ahead = 1600): { x: number; z: number; yaw: number; pts: Float32Array; count: number; from: number; s: number } {
     const road = this.land.road;
     // (none of the closed road behind)
-    const from = Math.max(0, this.s - behind, this.progress.boundary);
-    const n = Math.floor((ahead + (this.s - from)) / 10) + 1;
+    const from = Math.max(0, this.body.s - behind, this.body.progress.boundary);
+    const n = Math.floor((ahead + (this.body.s - from)) / 10) + 1;
     const out = this.routeOut;
     if (out.pts.length < n * 4) out.pts = new Float32Array(n * 4);
     const pts = out.pts;
@@ -1045,51 +869,40 @@ export class CruiseScene {
       pts[i * 4 + 2] = p.curvature;
       pts[i * 4 + 3] = this.world.barriers.cell(Math.floor(sAt / 10));
     }
-    out.x = this.fx;
-    out.z = this.fz;
-    out.yaw = this.yaw;
+    out.x = this.body.x;
+    out.z = this.body.z;
+    out.yaw = this.body.yaw;
     out.count = n;
     out.from = from;
-    out.s = this.s;
+    out.s = this.body.s;
     return out;
   }
 
   /** The last knock against a rail since asked: the share of speed left, and how hard it was (m/s). */
-  takeImpact(): { share: number; strength: number } | null {
-    const hit = this.impact;
-    this.impact = null;
-    return hit;
-  }
-
-  /** The steering that keeps the car in its lane, from the driver's input (see laneAssist). */
-  private laneAssist(input: number, v: number, dt: number): number {
-    return laneAssist(this, this.land.road, this.chassis, this.car.width, input, v, dt);
-  }
+  takeImpact(): Impact | null { return this.body.takeImpact(); }
 
   /** Stands the car on whatever is under its wheels (see stance), and shows it standing so. */
   private place(dt: number, drive?: Drive) {
-    const bike = this.chassis.bike;
-    const f = this.probe.at(this.fx, this.fz, this.underCar);
-    this.footing = f;
-    if (Number.isFinite(f.s)) this.s = f.s;
+    const bike = this.body.chassis.bike;
+    const f = this.body.findFooting();
     const v = this.prevV;
     const spots = this.wheelSpots;
-    stanceCar.x = this.fx;
-    stanceCar.z = this.fz;
-    stanceCar.yaw = this.yaw;
+    stanceCar.x = this.body.x;
+    stanceCar.z = this.body.z;
+    stanceCar.yaw = this.body.yaw;
     stanceCar.speed = v;
-    stanceCar.r = this.motion.r;
+    stanceCar.r = this.body.motion.r;
     stanceCar.footing = f;
-    stanceCar.chassis = this.chassis;
+    stanceCar.chassis = this.body.chassis;
     stanceCar.spots = spots;
     const landing = stepStance(this, this.contacts, stanceCar, this.probe, dt);
-    this.jolt = Math.max(this.jolt, landing.jolt);
-    if (landing.strength > 0) this.impact = { share: Math.min(this.impact?.share ?? 1, landing.share), strength: Math.max(this.impact?.strength ?? 0, landing.strength) };
+    this.body.jolt = Math.max(this.body.jolt, landing.jolt);
+    if (landing.strength > 0) this.body.knock(landing.share, landing.strength);
     const sP = Math.sin(this.tiltP);
     const sR = Math.sin(this.tiltR) * Math.cos(this.tiltP);
     this.car.body.position.y = this.heave.value;
-    this.carRoot.position.set(this.fx, this.y, this.fz);
-    this.carRoot.rotation.set(this.tiltR + (bike ? this.roll : 0), -this.yaw, this.tiltP, "YZX");
+    this.carRoot.position.set(this.body.x, this.y, this.body.z);
+    this.carRoot.rotation.set(this.tiltR + (bike ? this.roll : 0), -this.body.yaw, this.tiltP, "YZX");
     // the body pitches and rolls about its middle, at about hub height, not about the road
     const bodyRoll = bike ? 0 : this.roll;
     this.car.body.rotation.set(bodyRoll + this.bumpRoll.value, 0, this.pitch + this.bumpPitch.value);
@@ -1098,8 +911,8 @@ export class CruiseScene {
     this.car.body.position.x = pivot.x - turned.x;
     this.car.body.position.y += pivot.y - turned.y;
     this.car.body.position.z = pivot.z - turned.z;
-    const steering = Math.tan(this.motion.delta);
-    const wheelbase = axleSpan(spots, this.chassis.wheelbase);
+    const steering = Math.tan(this.body.motion.delta);
+    const wheelbase = axleSpan(spots, this.body.chassis.wheelbase);
     const travel = bike || this.formula ? 0.05 : 0.095;
     for (let i = 0; i < this.car.wheels.length; i++) {
       const { node, rotor, r, restY, front: steers } = this.car.wheels[i];
@@ -1110,7 +923,7 @@ export class CruiseScene {
       node.position.y = dt ? Math.max(targetY, damp(node.position.y, targetY, 24, dt)) : targetY;
       // The inside front tyre follows the tighter arc. Bikes use one steered front wheel.
       const turn = steers ? Math.atan2(steering, 1 - spot.z * steering / wheelbase) : 0;
-      const driven = steers ? this.chassis.rearDrive < 1 : this.chassis.rearDrive > 0;
+      const driven = steers ? this.body.chassis.rearDrive < 1 : this.body.chassis.rearDrive > 0;
       const slip = driven ? (drive?.wheelspin ?? 0) * 12 : 0;
       const locked = drive?.locked && (!drive.handbrake || !steers || drive.brake > 0);
       const travelM = locked ? 0 : (Math.abs(v) + slip) * dt * (drive?.reverse ? -1 : 1) * (drive && drive.speedKmh < 0 ? -1 : 1);
@@ -1120,68 +933,38 @@ export class CruiseScene {
   }
 
   /**
-   * Carries the closed line forward as the car gets further than ever along the road, works out
-   * whether to warn the driver (heading back down the road, or nearing the closed road).
-   */
-  private followProgress(dt: number, v: number, direction: number) {
-    const f = this.footing;
-    const p = this.progress;
-    if (f && Number.isFinite(f.s) && Math.abs(f.d) < 60) p.advance(f.s);
-    // which way the car is actually travelling, against the road's own direction here
-    const c = Math.cos(this.yaw);
-    const sn = Math.sin(this.yaw);
-    const tx = (c * v - sn * this.motion.vy) * direction;
-    const tz = (sn * v + c * this.motion.vy) * direction;
-    const speed = Math.hypot(tx, tz);
-    let wrong = false;
-    let closing: boolean;
-    if (f && Number.isFinite(f.s) && Math.abs(f.d) < 40) {
-      const [rx, rz] = p.directionAt(f.s);
-      wrong = this.wrongWay.update(dt, tx, tz, speed, rx, rz);
-      // nearing the closed road, heading back along it (measured along the road: a
-      // winding road can bring the straight closed line close beside you going forward)
-      closing = f.s - p.boundary < 160 && tx * rx + tz * rz < -1;
-    } else {
-      this.wrongWay.update(dt, 0, 0, 0, 1, 0);
-      // off across country: by the line itself
-      closing = p.ahead(this.fx, this.fz) < 160 && tx * p.line.ax + tz * p.line.az < -1;
-    }
-    this.warning = closing ? "closed" : wrong ? "wrong-way" : null;
-  }
-
-  /**
    * Skid marks under any tyre that's sliding: the driven ones when they spin, the rears in a
    * drift, all four when the brakes lock. Black rubber on the road, dark ruts off it.
    */
   private layRubber(v: number, drive: Drive) {
     if (this.airborne) return;
-    const f = this.footing;
+    const f = this.body.footing;
     const onRoad = !f || f.road;
     const ground = onRoad ? RUBBER : RUT;
-    const rearSlide = Math.max(0, this.slide - 0.25) / 0.75;
+    const rearSlide = Math.max(0, this.body.slide - 0.25) / 0.75;
     const at = this.rubberAt;
-    const fwd = this.rubberFwd.set(Math.cos(this.yaw), 0, Math.sin(this.yaw));
+    const fwd = this.rubberFwd.set(Math.cos(this.body.yaw), 0, Math.sin(this.body.yaw));
     this.car.wheels.forEach((w, i) => {
-      const driven = w.front ? this.chassis.rearDrive < 1 : true;
+      const driven = w.front ? this.body.chassis.rearDrive < 1 : true;
       const locked = drive.locked && (!drive.handbrake || !w.front || drive.brake > 0);
-      let amount = Math.max(locked ? 0.9 : 0, w.front ? rearSlide * 0.35 : rearSlide, driven ? Math.max(0, this.spin - 0.15) * 1.4 : 0);
-      if (v < 0.5 && this.spin < 0.2) amount = 0;
+      let amount = Math.max(locked ? 0.9 : 0, w.front ? rearSlide * 0.35 : rearSlide, driven ? Math.max(0, this.body.spin - 0.15) * 1.4 : 0);
+      if (v < 0.5 && this.body.spin < 0.2) amount = 0;
       if (f && f.depth > 0.05) amount = 0; // nothing to mark under water
       w.node.getWorldPosition(at);
       at.y = this.probe.at(at.x, at.z).y;
-      this.skids.lay(i, at, fwd, this.chassis.bike ? 0.12 : 0.22, Math.min(1, amount), ground);
+      this.skids.lay(i, at, fwd, this.body.chassis.bike ? 0.12 : 0.22, Math.min(1, amount), ground);
     });
   }
 
   /** What the rear wheels throw up: dust off the road, spray in water, a mist on wet tarmac. */
   private kickUp(dt: number, v: number) {
     if (this.airborne) return;
-    const f = this.footing;
+    const f = this.body.footing;
     let kind: "dust" | "spray" | "mist" | "smoke" | null = null;
-    const spin = this.spin;
+    const spin = this.body.spin;
     if (f && f.depth > 0.05 && (v > 1 || spin > 0.2)) kind = "spray";
     else if (f && !f.road && (v > 2 || spin > 0.2)) kind = "dust";
-    else if (spin > 0.25 || this.slide > 0.45) kind = "smoke";
+    else if (spin > 0.25 || this.body.slide > 0.45) kind = "smoke";
     else if (this.atmo.light.wet > 0 && v > 12) kind = "mist";
     if (!kind) {
       this.puffDue = 0;
@@ -1189,7 +972,7 @@ export class CruiseScene {
     }
     // spinning wheels throw it up even standing still
     // a drift or a burnout pours out smoke, more the harder and faster the tyres are sliding
-    const rate = kind === "smoke" ? (30 + v * 1.2) * Math.max(spin, this.slide) : (kind === "spray" ? 1.5 : kind === "dust" ? 0.9 : 0.35) * Math.max(v, spin * 20);
+    const rate = kind === "smoke" ? (30 + v * 1.2) * Math.max(spin, this.body.slide) : (kind === "spray" ? 1.5 : kind === "dust" ? 0.9 : 0.35) * Math.max(v, spin * 20);
     this.puffDue += rate * dt * (kind === "mist" ? this.weather.wet : kind === "dust" ? 1 - this.weather.wet * 0.8 : 1);
     if (this.puffDue < 1) return;
     const color =
@@ -1235,7 +1018,7 @@ export class CruiseScene {
 
   private updateNightAtmosphere(dt: number): void {
     const night = this.night;
-    this.distantLights.update(this.s, night, this.journeyScenery.landmarks, this.size.h * this.renderer.getPixelRatio(), this.camera.fov);
+    this.distantLights.update(this.body.s, night, this.journeyScenery.landmarks, this.size.h * this.renderer.getPixelRatio(), this.camera.fov);
     const glare = adaptGlare(this.glare, this.reflections.streetStrength.value, dt);
     if (glare !== this.glare) this.atmo.setGlare(glare);
     this.glare = glare;
@@ -1256,7 +1039,7 @@ export class CruiseScene {
     this.car.head.emissiveIntensity = enabled ? 0.6 + Math.max(0.4, dim) * 4 : 0.05;
     const lamp = this.beamOrigin;
     const projects = enabled && this.atmo.light.elevation <= 0 && lamp !== null;
-    this.nightRoad.update(this.s, night, projects);
+    this.nightRoad.update(this.body.s, night, projects);
     const carPosition = this.carRoot.position;
     this.reflections.streetStrength.value = night > 0
       ? night * this.nightRoad.lampStrength(carPosition, this.reflections.streetDirection.value)
@@ -1268,7 +1051,7 @@ export class CruiseScene {
     if (this.reflections.moonStrength.value > 0 && moon) {
       this.reflections.moonDirection.value.copy(moon.position).sub(moon.target.position).normalize();
     }
-    this.world.roadReflection.updateTail(carPosition, this.yaw, this.car.length,
+    this.world.roadReflection.updateTail(carPosition, this.body.yaw, this.car.length,
       enabled && !this.formula ? night : 0, this.formula ? 0 : night * drive.brake);
     this.setBeamActive(projects);
     if (!projects) {
@@ -1285,7 +1068,7 @@ export class CruiseScene {
     // Follow chassis heading and grade while keeping the cutoff level across the road.
     const level = Math.cos(this.tiltP);
     beam.target.position.copy(beam.position).add(tmpV.set(
-      Math.cos(this.yaw) * level, Math.sin(this.tiltP), Math.sin(this.yaw) * level,
+      Math.cos(this.body.yaw) * level, Math.sin(this.tiltP), Math.sin(this.body.yaw) * level,
     ));
     this.world.roadReflection.update(this.beamMaps[this.beam], this.beam, beam.position, beam.target.position, Math.max(0.45, dim));
   }
@@ -1415,15 +1198,15 @@ export class CruiseScene {
     }
     this.cameraAnchor.copy(carPos);
     this.cameraAnchor.y += Math.max(1.5, this.cameraRoof + 0.2);
-    const road = this.land.road.at(this.s + Math.max(8, Math.abs(v) * 0.3), this.cameraRoad);
+    const road = this.land.road.at(this.body.s + Math.max(8, Math.abs(v) * 0.3), this.cameraRoad);
     const rig = this.followRig;
     const input = rig.input;
     input.x = carPos.x; input.y = carPos.y; input.z = carPos.z;
-    input.yaw = this.yaw;
-    input.slip = mode === "hood" ? 0 : Math.atan2(this.motion.vy, v);
+    input.yaw = this.body.yaw;
+    input.slip = mode === "hood" ? 0 : Math.atan2(this.body.motion.vy, v);
     input.speed = v; input.length = this.car.length; input.roof = this.cameraRoof;
-    input.grade = this.offRoad ? Math.tan(this.tiltP || 0) : road.grade;
-    input.turn = this.motion.r;
+    input.grade = this.body.offRoad ? Math.tan(this.tiltP || 0) : road.grade;
+    input.turn = this.body.motion.r;
     input.aspect = cam.aspect; input.far = mode === "far";
     input.orbitYaw = this.orbit.yaw; input.orbitPitch = this.orbit.pitch;
     rig.step(dt, snap);
@@ -1438,7 +1221,7 @@ export class CruiseScene {
         dampCritical(this.bonnetRoll, this.tiltR || 0, 4, dt);
       }
       const pitch = this.gradeSpring.value;
-      const yaw = this.yaw;
+      const yaw = this.body.yaw;
       const nose = this.bonnetEye.x;
       const height = this.bonnetEye.y * Math.cos(this.tiltR);
       const across = this.bonnetEye.y * Math.sin(this.tiltR);
@@ -1467,20 +1250,20 @@ export class CruiseScene {
       if (!this.cine || this.time >= this.cine.until) {
         const shot = filmShot(road.curvature, road.y - this.land.hills(road.x, road.z) > 12, this.rand());
         const duration = filmDuration(this.rand());
-        const future = this.land.road.at(this.s + Math.max(12, Math.abs(v) * duration * 0.5), this.cameraRoad);
+        const future = this.land.road.at(this.body.s + Math.max(12, Math.abs(v) * duration * 0.5), this.cameraRoad);
         const side = future.curvature > 0 ? -1 : 1;
         const offset = side * ((future.halfWidth ?? 4.2) + (shot === "helicopter" ? 20 : 4));
         const pos = this.cinePosition;
-        if (this.offRoad) {
-          pos.set(carPos.x + Math.cos(this.yaw) * 30 - Math.sin(this.yaw) * offset, carPos.y,
-            carPos.z + Math.sin(this.yaw) * 30 + Math.cos(this.yaw) * offset);
+        if (this.body.offRoad) {
+          pos.set(carPos.x + Math.cos(this.body.yaw) * 30 - Math.sin(this.body.yaw) * offset, carPos.y,
+            carPos.z + Math.sin(this.body.yaw) * 30 + Math.cos(this.body.yaw) * offset);
         } else {
           pos.set(future.x - Math.sin(future.heading) * offset, future.y, future.z + Math.cos(future.heading) * offset);
         }
         if (shot === "helicopter") {
-          pos.set(carPos.x - Math.sin(this.yaw) * offset, carPos.y + 16, carPos.z + Math.cos(this.yaw) * offset);
+          pos.set(carPos.x - Math.sin(this.body.yaw) * offset, carPos.y + 16, carPos.z + Math.cos(this.body.yaw) * offset);
         } else if (shot === "orbit") {
-          pos.set(carPos.x - Math.cos(this.yaw + 0.6) * 18, carPos.y + 7, carPos.z - Math.sin(this.yaw + 0.6) * 18);
+          pos.set(carPos.x - Math.cos(this.body.yaw + 0.6) * 18, carPos.y + 7, carPos.z - Math.sin(this.body.yaw + 0.6) * 18);
         }
         pos.y = cameraFloor(pos.y, this.cameraHeight(pos.x, pos.z), WATER_Y, shot === "helicopter" ? 12 : shot === "low" ? 0.85 : 3);
         this.cineState.side = offset;
@@ -1538,7 +1321,7 @@ export class CruiseScene {
       const radius = Math.hypot(up, back);
       const want = this.cameraPosition.set(carPos.x - Math.cos(yaw) * Math.cos(pitch) * radius,
         carPos.y + Math.sin(pitch) * radius, carPos.z - Math.sin(yaw) * Math.cos(pitch) * radius);
-      const crest = this.land.road.at(this.s + Math.max(20, Math.abs(v) * 0.7), this.cameraRoad);
+      const crest = this.land.road.at(this.body.s + Math.max(20, Math.abs(v) * 0.7), this.cameraRoad);
       want.y = Math.max(want.y, crest.y + up * 0.8);
       want.y = cameraFloor(want.y, this.cameraHeight(want.x, want.z), WATER_Y, 2);
       this.clearCamera(want, dt, snap);
@@ -1547,7 +1330,7 @@ export class CruiseScene {
       this.clearCamera(cam.position, dt, snap, true);
       this.camLook.copy(this.cameraAnchor);
       if (snap) { this.droneBank.value = 0; this.droneBank.velocity = 0; }
-      else dampCritical(this.droneBank, THREE.MathUtils.clamp(this.motion.r * 0.18, -0.08, 0.08), 2, dt);
+      else dampCritical(this.droneBank, THREE.MathUtils.clamp(this.body.motion.r * 0.18, -0.08, 0.08), 2, dt);
       cam.up.set(-Math.sin(yaw) * Math.sin(this.droneBank.value), Math.cos(this.droneBank.value), Math.cos(yaw) * Math.sin(this.droneBank.value));
       this.frameCamera(cam.position, this.camLook);
       cam.lookAt(this.camLook);
@@ -1590,9 +1373,9 @@ export class CruiseScene {
       this.camera.rotateX(buffet);
       this.camera.rotateY(buffet * 0.45);
     }
-    if (snap) this.jolt = 0;
-    else this.jolt *= Math.exp(-12 * dt);
-    if (this.shakeAllowed) this.camera.rotateX(this.jolt * 0.006 * Math.sin(this.time * 32));
+    if (snap) this.body.jolt = 0;
+    else this.body.jolt *= Math.exp(-12 * dt);
+    if (this.shakeAllowed) this.camera.rotateX(this.body.jolt * 0.006 * Math.sin(this.time * 32));
     const desiredDistance = this.camera.position.distanceTo(this.camLook);
     if (!snap) {
       this.previousCameraRotation.rotateTowards(this.camera.quaternion, CAMERA_ANGULAR_SPEED * Math.max(0, dt));
@@ -1640,7 +1423,7 @@ export class CruiseScene {
     const floor = cameraFloor(position.y, this.cameraHeight(position.x, position.z), WATER_Y);
     if (distance < this.car.length * 1.3 || (this.camMode !== "cinematic" && floor - centreY > distance * 0.55) || centreY - floor > distance * 0.12) {
       let radius = Math.max(this.car.length * 2.2, distance);
-      const heading = distance > 0.1 ? Math.atan2(dz, dx) : this.yaw + Math.PI;
+      const heading = distance > 0.1 ? Math.atan2(dz, dx) : this.body.yaw + Math.PI;
       let best = Infinity, bestX = position.x, bestY = floor, bestZ = position.z;
       for (let ring = 0; ring < 6; ring++, radius *= 1.6) {
         for (let i = 0; i < 16; i++) {
@@ -1684,8 +1467,8 @@ export class CruiseScene {
     }
     const dx = position.x - this.carRoot.position.x;
     const dz = position.z - this.carRoot.position.z;
-    const along = dx * Math.cos(this.yaw) + dz * Math.sin(this.yaw);
-    const across = -dx * Math.sin(this.yaw) + dz * Math.cos(this.yaw);
+    const along = dx * Math.cos(this.body.yaw) + dz * Math.sin(this.body.yaw);
+    const across = -dx * Math.sin(this.body.yaw) + dz * Math.cos(this.body.yaw);
     if (Math.abs(along) < this.car.length * 0.6 + 0.5 && Math.abs(across) < this.car.width * 0.5 + 0.5) {
       position.y = Math.max(position.y, this.carRoot.position.y + this.cameraRoof);
     }

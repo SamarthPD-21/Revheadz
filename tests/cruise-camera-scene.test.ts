@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial, PerspectiveCamera, Quaternion, Vector3 } from "three";
-import { CruiseScene, type CameraMode } from "../components/cruise/scene";
+import type { CameraMode } from "../components/cruise/scene";
 import { FollowRig, CameraSpring, CameraObstruction } from "../lib/cruise/camera";
 import { GroundProbe } from "../lib/cruise/ground";
 import { Landscape } from "../lib/cruise/terrain";
@@ -8,11 +8,11 @@ import { Barriers, barrierAt } from "../lib/cruise/barriers";
 import { mulberry32 } from "../lib/cruise/noise";
 import { chassisOf, stepHandling } from "../lib/cruise/handling";
 import { loadConfig } from "./helpers";
+import { sceneStub } from "./sceneStub";
 import { angleDelta, CAMERA_ANGULAR_SPEED } from "../lib/cruise/camera";
 import { surfaceY } from "../lib/cruise/road";
 
 function fixture(height: (x: number, z: number) => number = () => 0) {
-  const scene: CruiseScene = Object.create(CruiseScene.prototype);
   const state = {
     camera: new PerspectiveCamera(58, 16 / 9, 0.1, 9000),
     carRoot: new Group(), car: { length: 4.5, width: 1.9, root: new Group() },
@@ -32,7 +32,7 @@ function fixture(height: (x: number, z: number) => number = () => 0) {
   };
   const { placeCamera: omitted, ...fields } = state;
   void omitted;
-  Object.assign(scene, fields, { cineState: { pos: fields.cinePosition, until: 0, side: 1, shot: "trackside" } });
+  const { scene } = sceneStub({ ...fields, cineState: { pos: fields.cinePosition, until: 0, side: 1, shot: "trackside" } });
   return { scene, state: scene as unknown as typeof state };
 }
 
@@ -477,7 +477,7 @@ describe("camera collision sequences", () => {
       Object.assign(scene, {
         land, probe, world: { barriers }, chassis, motion, pt: { ...p },
         fx: p.x - Math.sin(p.heading) * d, fz: p.z + Math.cos(p.heading) * d,
-        railPosition: [0, 0], lastD: d, impact: null, glance: null,
+        lastD: d, impact: null, glance: null,
         puffs: { emit() {} },
       });
       state.yaw = p.heading + (script === "head-on" ? Math.PI / 2 : 0.3);

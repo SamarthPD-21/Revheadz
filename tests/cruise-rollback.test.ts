@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { Simulation, STEP } from "../lib/sim/Simulation";
 import { roadModel } from "../lib/cruise/specs";
-import { CruiseScene, type Drive } from "../components/cruise/scene";
 import { chassisOf } from "../lib/cruise/handling";
 import { vehicles } from "../lib/vehicles";
+import { sceneStub } from "./sceneStub";
 
 function hill(id: string, gear: number, grade: number, running = false) {
   const cfg = vehicles.find((v) => v.id === id)!;
@@ -63,14 +63,7 @@ describe("hill rollback", () => {
         const sim = hill(cfg.id, gear, grade);
         sim.input.clutch = 1;
         advance(sim, 1);
-        const scene = Object.create(CruiseScene.prototype);
-        Object.assign(scene, {
-          fx: 0, fz: 0, yaw: 0, autoSteer: false, motion: { vy: 0, r: 0, delta: 0 },
-          chassis: chassisOf(cfg, 4.5), accelSm: 0, tiltR: 0,
-          grip: () => 1, ground: () => ({ loose: false }), railCheck: () => null,
-          progress: { ahead: () => 100 }, probe: { at: () => ({ depth: 0 }) }, car: { length: 4.5 },
-        });
-        const moving = scene as unknown as { fx: number; drive: (drive: Drive, v: number, dt: number) => void };
+        const { state: moving } = sceneStub({ chassis: chassisOf(cfg, 4.5), atmo: { light: { wet: 0 } } });
         moving.drive({ speedKmh: sim.state.speedKmh, reverse: gear === -1, throttle: 0, brake: 0, wheelspin: 0, locked: false, steer: 0, ignition: false }, sim.state.speedKmh / 3.6, STEP);
         expect(moving.fx * grade).toBeLessThan(0);
       }

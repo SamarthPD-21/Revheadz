@@ -88,7 +88,7 @@ describe("cruise controller", () => {
 
   it("signals rough suspension travel and off-road surfaces for rumble", () => {
     const scene = Object.assign(Object.create(CruiseScene.prototype), {
-      roadFeedback: new RoadFeedback(), footing: { road: true }, heave: { value: 0, velocity: 0.2 },
+      roadFeedback: new RoadFeedback(), body: { footing: { road: true } }, heave: { value: 0, velocity: 0.2 },
     });
     expect(scene.rumbleSurface).toBe(false);
     scene.roadFeedback.rumble = 0.5;
@@ -97,7 +97,7 @@ describe("cruise controller", () => {
     scene.heave.velocity = -0.8;
     expect(scene.rumbleSurface).toBe(true);
     scene.heave.velocity = 0;
-    scene.footing.road = false;
+    scene.body.footing.road = false;
     expect(scene.rumbleSurface).toBe(true);
   });
 

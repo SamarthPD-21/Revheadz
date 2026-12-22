@@ -2,16 +2,16 @@ import { FrameTimings } from "../components/cruise/frameTimings";
 import { CameraFade } from "../components/cruise/cameraFade";
 import { describe, expect, it, vi } from "vitest";
 import { Color, Group, PerspectiveCamera, Scene } from "three";
-import { CruiseScene, type Drive, type Look } from "../components/cruise/scene";
+import type { Drive, Look } from "../components/cruise/scene";
 import { ShadowDirty } from "../lib/cruise/shadowDirty";
 import { Simulation } from "../lib/sim/Simulation";
 import { vehicles } from "../lib/vehicles";
+import { sceneStub } from "./sceneStub";
 
 const drive: Drive = { speedKmh: 72, reverse: false, throttle: 0.5, brake: 0, wheelspin: 0, locked: false, handbrake: false, steer: 0, ignition: true };
 const look: Look = { hour: 12.5, weather: "changing", camera: "chase", season: "summer", seasonCycle: true };
 
 function fixture() {
-  const scene: CruiseScene = Object.create(CruiseScene.prototype);
   const camera = new PerspectiveCamera(58, 2, 0.1, 1000);
   camera.position.set(12, 4, -6);
   camera.lookAt(0, 1, 0);
@@ -33,9 +33,9 @@ function fixture() {
     composer: { render: vi.fn() }, size: { w: 844, h: 390 },
     prevV: 20, accelSm: 0, pitch: 0, pitchVel: 0,
     drive: vi.fn(), place: vi.fn(), updateLights: vi.fn(), updateNightAtmosphere: vi.fn(), placeCamera: vi.fn(), updateRain: vi.fn(),
-    kickUp: vi.fn(), layRubber: vi.fn(), followProgress: vi.fn(), flames: { update: vi.fn() }, puffs: { update: vi.fn() },
+    kickUp: vi.fn(), layRubber: vi.fn(), flames: { update: vi.fn() }, puffs: { update: vi.fn() },
   };
-  Object.assign(scene, state);
+  const { scene } = sceneStub(state);
   return { scene, state: scene as unknown as typeof state };
 }
 

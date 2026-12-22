@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { CruiseScene } from "../components/cruise/scene";
 import { Barriers, barrierAt } from "../lib/cruise/barriers";
 import { GroundProbe } from "../lib/cruise/ground";
 import { chassisOf, stepHandling } from "../lib/cruise/handling";
@@ -9,21 +8,18 @@ import { Landscape } from "../lib/cruise/terrain";
 import { surfaceY } from "../lib/cruise/road";
 import { bridgeAt } from "../lib/cruise/verge";
 import { loadConfig } from "./helpers";
+import { sceneStub } from "./sceneStub";
 
 function driving(seed: number, s: number, d = 1.9) {
   const land = new Landscape(seed);
   land.road.ensure(s + 1600);
   const p = land.road.at(s);
-  const scene = Object.create(CruiseScene.prototype);
-  Object.assign(scene, {
+  return sceneStub({
     land, s, fx: p.x - Math.sin(p.heading) * d, fz: p.z + Math.cos(p.heading) * d,
-    yaw: p.heading, pt: { ...p }, footing: { d, road: true }, probe: new GroundProbe(land),
+    yaw: p.heading, probe: new GroundProbe(land),
     world: { barriers: new Barriers(land) }, car: { width: 1.9, length: 4.6 },
-    chassis: chassisOf(loadConfig("supra_mk4"), 4.6), motion: { vy: 0, r: 0, delta: 0 },
-    railPosition: [0, 0], impact: null, jolt: 0,
-    airborne: true, y: p.y + 3, puffs: { emit() {} }, rand: () => 0.5,
-  });
-  return scene;
+    chassis: chassisOf(loadConfig("supra_mk4"), 4.6), airborne: true, y: p.y + 3,
+  }).state;
 }
 
 describe("road safety", () => {
@@ -54,10 +50,24 @@ describe("road safety", () => {
       c.yaw += side * 0.4;
       const hit = c.railCheck(c.fx + rx * side * speed * 0.1, c.fz + rz * side * speed * 0.1, rx * side * speed, rz * side * speed, speed);
       expect(hit).not.toBeNull();
-      const f = c.probe.at(hit[0], hit[1]);
+      const f = c.probe.at(hit![0], hit![1]);
       expect(Math.abs(f.d)).toBeLessThan(barrierAt(f.s) - 0.9);
-      expect(c.impact.share).toBeLessThan(0.2);
+      expect(c.impact!.share).toBeLessThan(0.2);
     }
+  });
+
+  it("throws sparks only on the step that runs into the rail", () => {
+    const c = driving(7, 7200, barrierAt(7200) - 3);
+    let sparks = 0;
+    c.puffs.emit = () => { sparks++; };
+    Object.assign(c, { airborne: false, atmo: { light: { wet: 0 } } });
+    const drive = { speedKmh: 108, throttle: 0, brake: 0, wheelspin: 0, locked: false, steer: 0, ignition: true };
+    c.drive(drive, 30, 1 / 60);
+    expect(sparks).toBe(0);
+    c.yaw += 0.5;
+    for (let i = 0; i < 60 && !c.impact; i++) c.drive(drive, 30, 1 / 60);
+    expect(c.impact).not.toBeNull();
+    expect(sparks).toBeGreaterThan(2);
   });
 
   it("tracks mountain curves at the advised speed and reads the tighter inside lane ahead", () => {

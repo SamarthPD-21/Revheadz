@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { CruiseScene, type Place } from "../components/cruise/scene";
+import type { Place } from "../components/cruise/scene";
 import { Landscape } from "../lib/cruise/terrain";
 import { ROAD_VERSION, rightOf } from "../lib/cruise/road";
+import { sceneStub } from "./sceneStub";
 
 function restore(place: Place) {
-  const scene: CruiseScene = Object.create(CruiseScene.prototype);
   const land = new Landscape(21);
-  Object.assign(scene, { land, world: {}, motion: {}, pt: {} });
+  const { scene } = sceneStub({ land, world: {} });
   scene.restore(place);
   return { place: scene.placeNow, road: land.road.at(place.s) };
 }
