@@ -39,9 +39,18 @@
   top: calc(var(--top-edge, 8px) + var(--hud-top, 3.6rem) + 6rem);
 }
 
+/* Phones held upright: clear the journey line under the header; pedals, arrows and the dash stay below. */
 @media (pointer: coarse) and (orientation: portrait) {
+  .hint {
+    top: calc(var(--top-edge, 8px) + var(--hud-top, 3.6rem) + 1.5rem);
+  }
+
   .stack:has(.hint) > .hintNotice[data-notice="autopilot"] {
     top: auto;
+  }
+
+  .stack:has(.hint) > .hintNotice[data-notice="beta"] {
+    top: calc(var(--top-edge, 8px) + var(--hud-top, 3.6rem) + 4.25rem);
   }
 }
 

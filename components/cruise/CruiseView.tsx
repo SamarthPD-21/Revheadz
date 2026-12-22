@@ -44,7 +44,7 @@ import { forgetRoad, loadTiles, saveTiles } from "../../lib/cruise/tileCache";
 import { hasAuthoredModel, loadCarModel } from "./carGltf";
 import { createLoadTracker, createLoadWatch, loadView, pickDifferentSeed, type LoadFailure, type LoadParts, type LoadView } from "./loadProgress";
 import { CruiseScene, type Place, type Weather } from "./scene";
-import { DriveHintMachine, DriveHintRouter, hintForDriveMode, type HintGate, type HintId } from "./driveHints";
+import { DriveHintMachine, DriveHintRouter, hintForDriveMode, type HintDevice, type HintGate, type HintId } from "./driveHints";
 import { DriveHintControls, DriveHints } from "./DriveHints";
 import hintStyles from "./DriveHints.module.css";
 import { isPlainEscape, SettingsPanel } from "./SettingsPanel";
@@ -397,9 +397,14 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   const noteHint = (id: HintId) => {
     hintRouter.action(id, hintGateRef.current);
   };
+  /** The device to teach when nothing else has been used: the touch controls on phones, the keyboard elsewhere. */
+  const restingDevice = (): HintDevice => (window.matchMedia("(pointer: coarse)").matches ? "touch" : "keyboard");
   useEffect(() => {
-    if (!window.matchMedia("(pointer: coarse)").matches && !navigator.maxTouchPoints) hintRouter.setDevice("keyboard");
+    hintRouter.setDevice(restingDevice());
   }, [hintRouter]);
+  useEffect(() => {
+    hintRouter.setTilt(settings.steering === "tilt");
+  }, [hintRouter, settings.steering]);
 
   const update = (patch: Partial<Settings>) => {
     const next = { ...settingsRef.current, ...patch };
@@ -484,10 +489,14 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       controllerUsedRef.current = false;
       setControllerUsed(false);
       rig.input.setController(0, 0, false);
-      if (e?.type === "keydown") hintRouter.setDevice("keyboard");
-      else if (e?.type === "pointerdown" && (e as PointerEvent).pointerType === "touch") {
-        const target = e.target instanceof Element ? e.target : null;
-        if (!target?.closest("[data-drive-hint-controls]")) hintRouter.setDevice(null);
+      if (!e?.isTrusted) return;
+      if (e.type === "keydown") {
+        const target = e.target instanceof HTMLElement ? e.target : null;
+        const typing = target && (target.isContentEditable || target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && target.type !== "range"));
+        if (!typing) hintRouter.setDevice("keyboard");
+      } else if (e.type === "pointerdown") {
+        const type = (e as PointerEvent).pointerType;
+        if (type === "touch" || type === "pen") hintRouter.setDevice("touch");
       }
     };
     const connected = (e: GamepadEvent) => {
@@ -500,6 +509,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       if (e.gamepad.index !== padState.current.index) return;
       readPad(null, padState.current);
       otherInput();
+      hintRouter.deviceLost("controller", restingDevice());
     };
     window.addEventListener("keydown", otherInput, true);
     window.addEventListener("pointerdown", otherInput, true);
@@ -545,6 +555,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         if (previousIndex >= 0) {
           controllerUsedRef.current = false;
           setControllerUsed(false);
+          if (document.hasFocus() && document.visibilityState === "visible") hintRouter.deviceLost("controller", restingDevice());
         }
         return null;
       }
@@ -556,13 +567,14 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
           touchSteer.current = 0;
           rig.input.setTouchThrottle(0);
           rig.input.setTouchBrake(false);
-          hintRouter.setDevice(null);
         }
         setIdle(false);
       }
+      if (!settingsOpen) hintRouter.pad(state, hintGateRef.current, settingsRef.current.autopilot);
       if (!controllerUsedRef.current) return null;
       const pressed = state.pressed;
       if (pressed & PAD.menu) {
+        if (!settingsOpen) hintRouter.action("pause", hintGateRef.current);
         sceneRef.current?.setPaused(!settingsOpen);
         setSettingsOpen(!settingsOpen);
       } else if (settingsOpen && pressed) {
@@ -986,6 +998,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
           ambience.update(sim.state.speedKmh, scene.weather.rain, tyreSound, scene.weather.wet, scene.weather.snow ?? 0, s.camera === "hood", place.passing);
         }
         const keys = steerKeys.current;
+        if (tiltSteerRef.current) hintRouter.tiltSteer(tiltSteerRef.current, hintGateRef.current, s.autopilot);
         const targetSteer = clampUnit((STEER_RIGHT.some((k) => keys.has(k)) ? 1 : 0) - (STEER_LEFT.some((k) => keys.has(k)) ? 1 : 0) + (controllerUsedRef.current ? padState.current.steer : touchSteer.current + tiltSteerRef.current));
         filteredSteer = filterSteering(filteredSteer, targetSteer, sim.state.speedKmh / 3.6, dt);
       }
@@ -1210,7 +1223,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       }
       if (sceneRef.current === scene) sceneRef.current = null;
     };
-  }, [rig, vehicle, seed, maxKmh, attempt]);
+  }, [rig, vehicle, seed, maxKmh, attempt, hintRouter]);
 
   useGestureResume(() => {
     if (rig.audio.unlocked) rig.audio.unlock();
@@ -1267,7 +1280,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       )}
 
       {controllerNote && <p className="cruise-controller-note" role="status">Controller connected</p>}
-      <DriveHints hint={controllerNote ? null : hintForDriveMode(hintState.hint, settings.autopilot)} loaded={driveReady} paused={settingsOpen} hidden={hidden} failed={failed} device={hintState.device} />
+      <DriveHints hint={controllerNote ? null : hintForDriveMode(hintState.hint, settings.autopilot)} loaded={driveReady} paused={settingsOpen} hidden={hidden} failed={failed} device={hintState.device} tilt={settings.steering === "tilt"} />
 
       <header className="drive-header cruise-fade flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1 sm:gap-2">
@@ -1408,7 +1421,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
               </div>
             ))}
           </dl>
-          {hintState.device === "keyboard" && <DriveHintControls status={hintState.status} onSkip={() => hintRouter.skip()} onReplay={() => hintRouter.replay(sim.state.ignition === "running", hintGateRef.current)} />}
+          {hintState.device && <DriveHintControls status={hintState.status} onSkip={() => hintRouter.skip()} onReplay={() => hintRouter.replay(sim.state.ignition === "running", hintGateRef.current)} />}
           </details>
         </>}
       />}
@@ -1422,7 +1435,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         <div className="drive-start cruise-start" data-ignition={ignition}>
           {!overlayOn && ignition === "off" && stalled && <p className="drive-start-warning cruise-stalled">Stalled</p>}
           <IgnitionButton store={sim.store} onPress={startPress} pending={pending} disabled={ignition === "off" && startBlocked} subscribe={subscribe} state={sim.state} />
-          {!overlayOn && ignition === "off" && (stalled || hintState.device !== "keyboard" || hintState.status !== "active") && <p className="text-xs text-zinc-300">
+          {!overlayOn && ignition === "off" && (stalled || hintState.hint !== "ignition") && <p className="text-xs text-zinc-300">
             {stalled ? <>
               <span className="cruise-key-hint">Knock it into neutral (N) or 1st, then start it again (I)</span>
               <span className="cruise-touch-hint">Shift to neutral or 1st, then tap Start again</span>
@@ -1489,14 +1502,19 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
                 steerPressure.current[dir < 0 ? "left" : "right"] = 1;
                 steerHeld.current = steerHold(steerHeld.current, dir, true);
                 touchSteer.current = (steerHeld.current.right ? steerPressure.current.right : 0) - (steerHeld.current.left ? steerPressure.current.left : 0);
+                if (e.isTrusted) hintRouter.action("steering", hintGateRef.current, settingsRef.current.autopilot ? "autopilot" : "player");
               }}
               onPointerMove={(e) => {
                 if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
                 const side = dir < 0 ? "left" : "right";
                 steerPressure.current[side] = steeringPressure(steerStart.current[side], e.clientY, e.currentTarget.clientHeight);
                 touchSteer.current = (steerHeld.current.right ? steerPressure.current.right : 0) - (steerHeld.current.left ? steerPressure.current.left : 0);
+                if (e.isTrusted) hintRouter.softSteer(steerPressure.current[side], hintGateRef.current);
               }}
-              onPointerUp={() => releaseSteer(dir)}
+              onPointerUp={(e) => {
+                releaseSteer(dir);
+                if (e.isTrusted) hintRouter.steerReleased(hintGateRef.current, settingsRef.current.autopilot);
+              }}
               onPointerCancel={() => releaseSteer(dir)}
               onLostPointerCapture={() => releaseSteer(dir)}
             >
@@ -1508,7 +1526,9 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         </div>
         <div className="cruise-pedals">
           <ShiftButtons onUp={rig.shiftUp} onDown={rig.shiftDown} onNeutral={rig.neutral} onReverse={() => rig.sim.reverse()} subscribe={subscribe} gear={rig.gear} phoneReverse={false} />
-          <div className="cruise-pedal-row">
+          <div className="cruise-pedal-row" onPointerDownCapture={(e) => {
+            if (e.isTrusted && (e.target as Element).closest(".drive-touch-brake, .drive-touch-gas")) hintRouter.action("pedals", hintGateRef.current, settingsRef.current.autopilot ? "autopilot" : "player");
+          }}>
             <div className="drive-touch-brake">
               <BrakePad input={input} />
             </div>

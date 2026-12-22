@@ -1,23 +1,25 @@
 "use client";
 
-import { hintLabel, visibleHint, type HintDevice, type HintId, type HintStatus } from "./driveHints";
+import { hintLabel, visibleHint, type HintDevice, type HintStatus, type ShownHint } from "./driveHints";
 import styles from "./DriveHints.module.css";
 
 interface DriveHintsProps {
-  hint: HintId | null;
+  hint: ShownHint | null;
   loaded: boolean;
   paused: boolean;
   hidden: boolean;
   failed?: boolean;
   device?: HintDevice | null;
+  /** Touch steering comes from tilting the phone. */
+  tilt?: boolean;
 }
 
-export function DriveHints({ hint, loaded, paused, hidden, failed = false, device = "keyboard" }: DriveHintsProps) {
+export function DriveHints({ hint, loaded, paused, hidden, failed = false, device = "keyboard", tilt = false }: DriveHintsProps) {
   const shown = device ? visibleHint(hint, { loaded, paused, hidden, failed }) : null;
-  if (!shown) return null;
-  const copy = hintLabel(shown, device ?? "keyboard");
+  if (!shown || !device) return null;
+  const copy = hintLabel(shown, device, tilt);
   return (
-    <aside className={styles.hint} role="status" aria-live="polite" aria-atomic="true" data-hint={shown}>
+    <aside className={styles.hint} role="status" aria-live="polite" aria-atomic="true" data-hint={shown} data-device={device}>
       <kbd className={styles.key}>{copy.keys}</kbd>
       <span className={styles.action}>{copy.action}</span>
     </aside>

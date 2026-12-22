@@ -217,40 +217,42 @@ describe("input routing", () => {
     expect(router.getSnapshot()).toEqual({ status: "done", hint: null, device: "keyboard" });
   });
 
-  it("keeps all guidance and progress away from touch and controller users until keyboard input", () => {
+  it("guides and progresses touch and controller players with their own controls", () => {
     for (const device of ["touch", "controller"] as const) {
       const { machine, router } = routed(device);
-      expect(router.getSnapshot()).toEqual({ status: "active", hint: null, device: null });
-      expect(router.keyDown({ code: "KeyW" }, gate)).toBe(false);
-      expect(router.action("camera", gate)).toBe(false);
-      expect(router.ignition(true, gate)).toBe(false);
-      expect(machine.getSnapshot()).toEqual({ status: "active", hint: "ignition" });
-      expect(router.setDevice("keyboard")).toBe(true);
+      expect(router.getSnapshot()).toEqual({ status: "active", hint: "ignition", device });
       expect(router.ignition(true, gate)).toBe(true);
+      expect(router.action("pedals", gate)).toBe(true);
+      expect(router.action("camera", gate)).toBe(true);
+      expect(machine.completed("ignition")).toBe(true);
+      expect(router.getSnapshot().hint).toBe("steering");
     }
   });
 
-  it("credits an already running engine once the keyboard becomes the active device", () => {
-    const { machine, router } = routed("touch");
+  it("holds all guidance and progress while no device is known", () => {
+    const { machine, router } = routed(null);
+    expect(router.getSnapshot()).toEqual({ status: "active", hint: null, device: null });
+    expect(router.keyDown({ code: "KeyW" }, gate)).toBe(false);
+    expect(router.action("camera", gate)).toBe(false);
     expect(router.ignition(true, gate)).toBe(false);
+    expect(machine.getSnapshot()).toEqual({ status: "active", hint: "ignition" });
     expect(router.setDevice("keyboard")).toBe(true);
-    expect(router.getSnapshot().hint).toBe("ignition");
     expect(router.ignition(true, gate)).toBe(true);
-    expect(machine.completed("ignition")).toBe(true);
   });
 
-  it("stops routing when a touch or controller device takes over", () => {
+  it("keeps routing and finished lessons when another device takes over", () => {
     const { machine, router } = routed();
     expect(router.ignition(true, gate)).toBe(true);
-    for (const [device, changed] of [["touch", true], ["controller", false]] as const) {
+    for (const [device, changed] of [["touch", true], ["touch", false], ["controller", true]] as const) {
       expect(router.setDevice(device)).toBe(changed);
-      expect(router.getSnapshot().hint).toBeNull();
-      expect(router.keyDown({ code: "KeyW" }, gate)).toBe(false);
-      expect(router.ignition(true, gate)).toBe(false);
+      expect(router.getSnapshot().hint).toBe("pedals");
+      expect(router.getSnapshot().device).toBe(device);
     }
-    expect(machine.completed("pedals")).toBe(false);
+    expect(machine.completed("ignition")).toBe(true);
+    expect(router.action("pedals", gate)).toBe(true);
     expect(router.setDevice("keyboard")).toBe(true);
-    expect(router.keyDown({ code: "KeyW" }, gate)).toBe(true);
+    expect(router.keyDown({ code: "KeyA" }, gate)).toBe(true);
+    expect(router.getSnapshot().hint).toBe("camera");
   });
 
   it("blocks routed input while loading, paused, hidden or failed", () => {
@@ -274,7 +276,7 @@ describe("input routing", () => {
     const { machine, router } = routed("keyboard", storage);
     expect(router.skip()).toBe(true);
     expect(router.getSnapshot()).toEqual({ status: "skipped", hint: null, device: "keyboard" });
-    expect(router.setDevice("touch")).toBe(true);
+    expect(router.setDevice(null)).toBe(true);
     expect(router.replay()).toBe(false);
     expect(router.skip()).toBe(false);
     expect(router.setDevice("keyboard")).toBe(true);
@@ -453,8 +455,9 @@ describe("hint display", () => {
 
   it("renders ready-made touch and controller labels", () => {
     const touch = renderToStaticMarkup(createElement(DriveHints, { hint: "pedals", loaded: true, paused: false, hidden: false, device: "touch" }));
-    expect(touch).toContain("Pedals");
-    expect(touch).toContain("Gas / brake");
+    expect(touch).toContain("Gas / Brake");
+    expect(touch).toContain("Press a pedal");
+    expect(touch).toContain('data-device="touch"');
     const controller = renderToStaticMarkup(createElement(DriveHints, { hint: "camera", loaded: true, paused: false, hidden: false, device: "controller" }));
     expect(controller).toContain("Y / Triangle");
   });
