@@ -1,0 +1,110 @@
+/* Ignition: one visual sequence for off, waiting for sound, cranking, running and a cut-short start. */
+
+.button {
+  --ignition-progress: 0;
+  --ignition-glow: var(--accent-line, var(--accent, #fb923c));
+}
+
+.ring {
+  position: absolute;
+  inset: -6px;
+  border-radius: 999px;
+  pointer-events: none;
+  opacity: 0;
+  background: conic-gradient(var(--ignition-glow) calc(var(--ignition-progress) * 360deg), rgb(255 255 255 / 10%) 0);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+  transition: opacity 120ms ease-out;
+}
+
+.main[data-phase="pending"] .ring,
+.main[data-phase="cranking"] .ring {
+  opacity: 1;
+}
+
+.main[data-phase="pending"] {
+  border-color: var(--ignition-glow);
+  animation: ignitionWait 0.9s ease-in-out infinite;
+}
+
+.main[data-phase="cranking"] {
+  border-color: var(--ignition-glow);
+  box-shadow: 0 0 34px -4px var(--ignition-glow);
+}
+
+.main[data-phase="interrupted"] {
+  border-color: rgb(251 191 36 / 70%);
+}
+
+.mini[data-phase="pending"],
+.mini[data-phase="cranking"] {
+  border-color: var(--ignition-glow);
+  color: #fff;
+  box-shadow: 0 0 12px -4px var(--ignition-glow);
+}
+
+.mini[data-phase="cranking"] {
+  background: rgb(255 255 255 / 14%);
+}
+
+.mini[data-phase="interrupted"] {
+  border-color: rgb(251 191 36 / 60%);
+  color: #fcd34d;
+}
+
+.mini[data-caught="1"] {
+  animation: ignitionCaught 0.7s ease-out;
+}
+
+@keyframes ignitionWait {
+  0%,
+  100% {
+    box-shadow: 0 0 14px -8px var(--ignition-glow);
+  }
+  50% {
+    box-shadow: 0 0 30px -4px var(--ignition-glow);
+  }
+}
+
+@keyframes ignitionCaught {
+  0% {
+    box-shadow: 0 0 0 0 rgb(239 68 68 / 90%);
+  }
+  100% {
+    box-shadow: 0 0 0 12px rgb(239 68 68 / 0%);
+  }
+}
+
+/* The cluster sits dark with the engine off and lights up the moment it cranks. */
+.dash {
+  transition: opacity 160ms ease-out;
+}
+
+.dash[data-ignition="off"] {
+  opacity: 0.6;
+}
+
+.dash[data-ignition="cranking"] {
+  opacity: 1;
+}
+
+.dash[data-ignition="cranking"] :global(.phone-dash-revs) {
+  box-shadow: 0 0 10px -2px var(--accent-line, var(--accent));
+}
+
+.dash[data-ignition="cranking"] :global(.phone-dash-gear),
+.dash[data-ignition="cranking"] :global(.phone-dash-speed) b {
+  text-shadow: 0 0 12px var(--accent-line, var(--accent));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ring,
+  .dash {
+    transition: none;
+  }
+
+  .main[data-phase="pending"],
+  .mini[data-caught="1"] {
+    animation: none;
+  }
+}

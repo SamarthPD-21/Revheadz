@@ -1282,7 +1282,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
           />
         </div>
         <div className="flex items-center gap-1.5 sm:gap-2">
-          <IgnitionButton store={sim.store} onPress={startPress} pending={pending} disabled={ignition === "off" && startBlocked} subscribe={subscribe} compact />
+          <IgnitionButton store={sim.store} onPress={startPress} pending={pending} disabled={ignition === "off" && startBlocked} subscribe={subscribe} state={sim.state} compact />
         </div>
       </header>
 
@@ -1418,11 +1418,11 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         </p>
       )}
 
-      {ignition === "off" && !failed && (
-        <div className="drive-start cruise-start">
-          {!overlayOn && stalled && <p className="drive-start-warning cruise-stalled">Stalled</p>}
-          <IgnitionButton store={sim.store} onPress={startPress} pending={pending} disabled={startBlocked} subscribe={subscribe} />
-          {!overlayOn && (stalled || hintState.device !== "keyboard" || hintState.status !== "active") && <p className="text-xs text-zinc-300">
+      {ignition !== "running" && !failed && (
+        <div className="drive-start cruise-start" data-ignition={ignition}>
+          {!overlayOn && ignition === "off" && stalled && <p className="drive-start-warning cruise-stalled">Stalled</p>}
+          <IgnitionButton store={sim.store} onPress={startPress} pending={pending} disabled={ignition === "off" && startBlocked} subscribe={subscribe} state={sim.state} />
+          {!overlayOn && ignition === "off" && (stalled || hintState.device !== "keyboard" || hintState.status !== "active") && <p className="text-xs text-zinc-300">
             {stalled ? <>
               <span className="cruise-key-hint">Knock it into neutral (N) or 1st, then start it again (I)</span>
               <span className="cruise-touch-hint">Shift to neutral or 1st, then tap Start again</span>
