@@ -1589,3 +1589,41 @@ a.mode-card:hover, a.mode-card:focus-visible { border-color: #a1a1aa; }
   .cruise-journey { display: none; }
   .cruise-menu .journey-stats.cruise-menu-live-stats { display: grid; }
 }
+
+/* ---- Garage layout: compact two-column browsing on phones ---------------------- */
+.garage-status-row { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.garage-layout-toggle { display: none; gap: 0.4rem; }
+.vehicle-body { display: flex; flex: 1 1 auto; flex-direction: column; }
+.vehicle-key-spec { display: none; }
+@media (max-width: 639px) {
+  .garage-layout-toggle { display: flex; }
+  .garage-layout-toggle .chip,
+  .garage-toolbar .chip,
+  .garage-empty-reset { min-height: 44px; min-width: 44px; justify-content: center; }
+  .garage-toolbar .search { height: 44px; }
+  .garage-toolbar .search button { display: inline-grid; place-items: center; min-width: 44px; min-height: 44px; }
+  .garage-toolbar .garage-controls-summary { min-height: 44px; }
+  .garage-toolbar .garage-sort select { height: 44px; }
+  .garage-filter-list .chip { min-height: 44px; }
+  .recent-pill { min-height: 44px; }
+  .garage-grid[data-layout="compact"] { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.625rem; align-items: start; }
+  .garage-grid[data-layout="compact"] .vehicle-card { height: auto; padding: 0.55rem 0.55rem 0.65rem; }
+  .garage-grid .card-btn { min-width: 44px; min-height: 44px; height: 44px; }
+  .garage-grid[data-layout="compact"] .vehicle-meta { font-size: 0.68rem; min-width: 0; }
+  .garage-grid[data-layout="compact"] .vehicle-art { aspect-ratio: 3 / 2; margin-inline: -0.2rem; }
+  .garage-grid[data-layout="compact"] .vehicle-render { padding: 3% 5% 9%; }
+  .garage-grid[data-layout="compact"] .preview-btn { padding: 0; min-width: 44px; width: 44px; right: -0.1rem; bottom: -0.1rem; }
+  .garage-grid[data-layout="compact"] .preview-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .garage-grid[data-layout="compact"] .preview-btn[data-status="loading"]::after { content: "…"; font-weight: 700; }
+  .garage-grid[data-layout="compact"] .vehicle-name { font-size: 0.95rem; line-height: 1.2; overflow-wrap: anywhere; }
+  .garage-grid[data-layout="compact"] .vehicle-name .card-link { min-height: 44px; }
+  .garage-grid[data-layout="compact"] .card-go { display: none; }
+  .garage-grid[data-layout="compact"] .vehicle-body[data-expanded="false"] .vehicle-character,
+  .garage-grid[data-layout="compact"] .vehicle-body[data-expanded="false"] .vehicle-specs { display: none; }
+  .garage-grid[data-layout="compact"] .vehicle-body[data-expanded="false"] .vehicle-key-spec { display: block; margin-top: 0.25rem; font-size: 0.8rem; color: #e4e4e7; font-variant-numeric: tabular-nums; }
+  .garage-grid[data-layout="compact"] .vehicle-body[data-expanded="true"] .vehicle-character,
+  .garage-grid[data-layout="compact"] .vehicle-body[data-expanded="true"] .vehicle-specs { position: relative; z-index: 2; cursor: auto; }
+  .garage-grid[data-layout="compact"] .spec-row { grid-template-columns: minmax(0, 1fr)!important; gap: 0.5rem!important; }
+  .garage-grid[data-layout="compact"] .vehicle-detail-specs { grid-template-columns: minmax(0, 1fr); gap: 0.5rem; }
+  .garage-grid[data-layout="compact"] .vehicle-detail-specs > div { min-width: 0; overflow-wrap: anywhere; }
+}

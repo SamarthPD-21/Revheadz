@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { trackEvent } from "../lib/analytics";
 import { playPreview, stopPreview, type PreviewSounds, type PreviewState } from "../lib/audio/preview";
 import { toggleFavourite, useStoredList } from "../lib/garageStore";
@@ -114,30 +114,146 @@ export function readQuarterMileBest(id: string): number | null {
   }
 }
 
-function GarageDetails({ vehicle: v }: { vehicle: GarageVehicle }) {
+export type GarageLayout = "compact" | "detailed";
+export const GARAGE_LAYOUT_KEY = "revheadz:garage-layout";
+export const DEFAULT_GARAGE_LAYOUT: GarageLayout = "compact";
+export const GARAGE_LAYOUTS: readonly { id: GarageLayout; label: string }[] = [
+  { id: "compact", label: "Compact" },
+  { id: "detailed", label: "Detailed" },
+];
+
+export function parseGarageLayout(raw: string | null | undefined): GarageLayout {
+  if (typeof raw !== "string") return DEFAULT_GARAGE_LAYOUT;
+  const text = raw.trim();
+  if (text === "compact" || text === "detailed") return text;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return parsed === "compact" || parsed === "detailed" ? parsed : DEFAULT_GARAGE_LAYOUT;
+  } catch {
+    return DEFAULT_GARAGE_LAYOUT;
+  }
+}
+
+type LayoutStorage = Pick<Storage, "getItem" | "setItem">;
+
+function defaultStorage(): LayoutStorage | null {
+  try {
+    return typeof localStorage === "undefined" ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+
+export function readGarageLayout(storage: LayoutStorage | null = defaultStorage()): GarageLayout {
+  try {
+    return parseGarageLayout(storage?.getItem(GARAGE_LAYOUT_KEY));
+  } catch {
+    return DEFAULT_GARAGE_LAYOUT;
+  }
+}
+
+export function writeGarageLayout(layout: GarageLayout, storage: LayoutStorage | null = defaultStorage()): boolean {
+  try {
+    if (!storage) return false;
+    storage.setItem(GARAGE_LAYOUT_KEY, layout);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+let layoutCache: GarageLayout | null = null;
+const layoutListeners = new Set<() => void>();
+
+function layoutSnapshot(): GarageLayout {
+  if (layoutCache === null) layoutCache = readGarageLayout();
+  return layoutCache;
+}
+
+export function setGarageLayout(layout: GarageLayout): void {
+  layoutCache = layout;
+  writeGarageLayout(layout);
+  layoutListeners.forEach((l) => l());
+}
+
+export function resetGarageLayoutCache(): void {
+  layoutCache = null;
+}
+
+function subscribeLayout(fn: () => void) {
+  layoutListeners.add(fn);
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === GARAGE_LAYOUT_KEY || e.key === null) {
+      layoutCache = null;
+      fn();
+    }
+  };
+  window.addEventListener("storage", onStorage);
+  return () => {
+    layoutListeners.delete(fn);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+function useGarageLayout(): GarageLayout {
+  return useSyncExternalStore(subscribeLayout, layoutSnapshot, () => DEFAULT_GARAGE_LAYOUT);
+}
+
+function GarageLayoutToggle() {
+  const layout = useGarageLayout();
+  return (
+    <div className="garage-layout-toggle" role="group" aria-label="Garage layout">
+      {GARAGE_LAYOUTS.map((l) => (
+        <button key={l.id} type="button" className={`chip ${layout === l.id ? "chip-on" : ""}`} aria-pressed={layout === l.id} onClick={() => setGarageLayout(l.id)}>
+          {l.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function GarageLayoutList({ children }: { children: React.ReactNode }) {
+  const layout = useGarageLayout();
+  return (
+    <ul className="garage-grid grid gap-4 sm:grid-cols-2 lg:grid-cols-3" aria-label="Vehicles" data-layout={layout}>
+      {children}
+    </ul>
+  );
+}
+
+function GarageCardBody({ vehicle: v, cruise, best }: { vehicle: GarageVehicle; cruise: boolean; best: number | null }) {
   const [expanded, setExpanded] = useState(false);
   const panelId = `garage-details-${v.id}`;
   return (
-    <div className="mt-3">
-      <button
-        type="button"
-        className="card-btn w-full justify-between border border-white/10 text-xs font-medium"
-        aria-label={`Details for ${v.name}`}
-        aria-expanded={expanded}
-        aria-controls={panelId}
-        onClick={() => setExpanded((open) => !open)}
-      >
-        Details
-        <span aria-hidden>{expanded ? "−" : "+"}</span>
-      </button>
-      <div id={panelId} hidden={!expanded} className="relative z-2 cursor-auto pt-3 text-sm text-zinc-400">
-        <p>{v.description}</p>
-        <dl className="mt-3 grid grid-cols-2 gap-3 text-xs">
-          <div><dt className="text-zinc-500">Engine</dt><dd className="text-zinc-200">{v.layout}</dd></div>
-          <div><dt className="text-zinc-500">Displacement</dt><dd className="text-zinc-200">{v.displacement}</dd></div>
-          <div><dt className="text-zinc-500">Power</dt><dd className="text-zinc-200">{v.powerHp.toLocaleString("en-US")} hp</dd></div>
-          <div><dt className="text-zinc-500">Redline</dt><dd className="text-zinc-200">{v.redlineRpm.toLocaleString("en-US")} rpm</dd></div>
-        </dl>
+    <div className="vehicle-body" data-expanded={expanded ? "true" : "false"}>
+      <p className="vehicle-character mt-1 text-sm text-zinc-400">{v.character}</p>
+      <p className="vehicle-key-spec">{v.powerHp.toLocaleString("en-US")} hp</p>
+      <div className="mt-auto">
+        <div className="vehicle-specs">
+          <GarageSpecRow vehicle={v} cruise={cruise} best={best} />
+        </div>
+        <div className="mt-3">
+          <button
+            type="button"
+            className="card-btn w-full justify-between border border-white/10 text-xs font-medium"
+            aria-label={`Details for ${v.name}`}
+            aria-expanded={expanded}
+            aria-controls={panelId}
+            onClick={() => setExpanded((open) => !open)}
+          >
+            Details
+            <span aria-hidden>{expanded ? "−" : "+"}</span>
+          </button>
+          <div id={panelId} hidden={!expanded} className="relative z-2 cursor-auto pt-3 text-sm text-zinc-400">
+            <p>{v.description}</p>
+            <dl className="vehicle-detail-specs mt-3 grid grid-cols-1 gap-2 text-xs sm:grid-cols-2 sm:gap-3">
+              <div className="min-w-0"><dt className="text-zinc-500">Engine</dt><dd className="break-words text-zinc-200">{v.layout}</dd></div>
+              <div className="min-w-0"><dt className="text-zinc-500">Displacement</dt><dd className="break-words text-zinc-200">{v.displacement}</dd></div>
+              <div className="min-w-0"><dt className="text-zinc-500">Power</dt><dd className="text-zinc-200">{v.powerHp.toLocaleString("en-US")} hp</dd></div>
+              <div className="min-w-0"><dt className="text-zinc-500">Redline</dt><dd className="text-zinc-200">{v.redlineRpm.toLocaleString("en-US")} rpm</dd></div>
+            </dl>
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -324,9 +440,12 @@ export function GarageGrid({ vehicles, base = "/drive", betaBikes = false }: { v
             </label>
           </div>
         </div>
-        <p className="garage-count" role="status" aria-live="polite" data-testid="garage-count">
-          {resultCountLabel(shown.length, vehicles.length)}
-        </p>
+        <div className="garage-status-row">
+          <p className="garage-count" role="status" aria-live="polite" data-testid="garage-count">
+            {resultCountLabel(shown.length, vehicles.length)}
+          </p>
+          <GarageLayoutToggle />
+        </div>
       </div>
 
       {shown.length === 0 ? (
@@ -343,7 +462,7 @@ export function GarageGrid({ vehicles, base = "/drive", betaBikes = false }: { v
           )}
           <button
             type="button"
-            className="chip mt-4"
+            className="chip garage-empty-reset mt-4"
             onClick={() => {
               setQuery("");
               setFilter("all");
@@ -353,7 +472,7 @@ export function GarageGrid({ vehicles, base = "/drive", betaBikes = false }: { v
           </button>
         </div>
       ) : (
-        <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" aria-label="Vehicles">
+        <GarageLayoutList>
           {shown.map((v, i) => {
             const fav = favourites.includes(v.id);
             const status = previewState?.id === v.id ? previewState.state.status : "ready";
@@ -372,7 +491,7 @@ export function GarageGrid({ vehicles, base = "/drive", betaBikes = false }: { v
                   data-playing={isPlaying ? "1" : undefined}
                 >
                   <div className="relative flex items-center gap-2">
-                    <span className="truncate text-xs text-zinc-500">{[v.year, v.make ?? v.category].filter(Boolean).join(" ")}</span>
+                    <span className="vehicle-meta truncate text-xs text-zinc-500">{[v.year, v.make ?? v.category].filter(Boolean).join(" ")}</span>
                     <span className="ml-auto flex shrink-0 items-center gap-1.5">
                       <button
                         type="button"
@@ -408,17 +527,18 @@ export function GarageGrid({ vehicles, base = "/drive", betaBikes = false }: { v
                       <button
                         type="button"
                         className="card-btn preview-btn"
+                        data-status={status}
                         aria-pressed={isPlaying || isLoading}
                         aria-label={action}
                         title={action}
                         onClick={() => preview(v)}
                       >
                         {isPlaying ? <Bars /> : !isLoading && <PlayIcon />}
-                        <span className="text-[11px] font-semibold">{label}</span>
+                        <span className="preview-label text-[11px] font-semibold">{label}</span>
                       </button>
                     )}
                   </div>
-                  <h2 className="text-lg font-semibold text-white">
+                  <h2 className="vehicle-name text-lg font-semibold text-white">
                     <Link
                       href={vehicleHref(base, v.id)}
                       onClick={() => {
@@ -438,16 +558,12 @@ export function GarageGrid({ vehicles, base = "/drive", betaBikes = false }: { v
                       </svg>
                     </Link>
                   </h2>
-                  <p className="mt-1 text-sm text-zinc-400">{v.character}</p>
-                  <div className="mt-auto">
-                    <GarageSpecRow vehicle={v} cruise={cruise} best={quarterMileBests[v.id] ?? null} />
-                    <GarageDetails vehicle={v} />
-                  </div>
+                  <GarageCardBody vehicle={v} cruise={cruise} best={quarterMileBests[v.id] ?? null} />
                 </article>
               </li>
             );
           })}
-        </ul>
+        </GarageLayoutList>
       )}
     </>
   );
