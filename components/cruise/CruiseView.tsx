@@ -55,6 +55,7 @@ import { DEFAULTS, graphicsOf, presetOf, type Settings } from "./settings";
 import { NO_STEER, steerHold, type SteerHeld } from "./touchSteer";
 import { useGestureResume } from "../useGestureResume";
 import { blockTouchMenu } from "../press";
+import { accentVars } from "../../lib/ui/accentContrast";
 import { RANGES, World, type TileData } from "./world";
 
 export interface Neighbour {
@@ -1201,7 +1202,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       if (!link || failed || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || link.target === "_blank" || driveRef.current.metres < 5000) return;
       e.preventDefault(); e.stopPropagation();
       requestLeave(() => router.push(link.getAttribute("href")!));
-    }} ref={mainRef} className={`drive cruise ${hintStyles.stack}`} onContextMenu={blockTouchMenu} data-controller={controllerUsed ? "1" : undefined} data-night={nightHud ? "1" : undefined} data-idle={idle && !settingsOpen ? "1" : undefined} data-live={clusterLive ? "1" : undefined} data-hidden={hidden ? "1" : undefined} data-paused={settingsOpen ? "1" : undefined} style={{ "--accent": accent } as React.CSSProperties}>
+    }} ref={mainRef} className={`drive cruise ${hintStyles.stack}`} onContextMenu={blockTouchMenu} data-controller={controllerUsed ? "1" : undefined} data-night={nightHud ? "1" : undefined} data-idle={idle && !settingsOpen ? "1" : undefined} data-live={clusterLive ? "1" : undefined} data-hidden={hidden ? "1" : undefined} data-paused={settingsOpen ? "1" : undefined} style={accentVars(accent, "cruise") as React.CSSProperties}>
       <canvas ref={canvasRef} className="cruise-canvas" aria-label={`Driving the ${vehicle.name} down an endless road`} />
       <div className="cruise-vignette" aria-hidden />
 

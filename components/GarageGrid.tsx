@@ -8,6 +8,7 @@ import { playPreview, stopPreview, type PreviewSounds, type PreviewState } from 
 import { toggleFavourite, useStoredList } from "../lib/garageStore";
 import type { Spec } from "../lib/cruise/specs";
 import type { Silhouette as Kind } from "../lib/vehicles/types";
+import { accentVars } from "../lib/ui/accentContrast";
 import { VehicleArtImage } from "./CarArt";
 import { Silhouette } from "./Silhouette";
 
@@ -247,10 +248,10 @@ function GarageCardBody({ vehicle: v, cruise, best }: { vehicle: GarageVehicle; 
           <div id={panelId} hidden={!expanded} className="relative z-2 cursor-auto pt-3 text-sm text-zinc-400">
             <p>{v.description}</p>
             <dl className="vehicle-detail-specs mt-3 grid grid-cols-1 gap-2 text-xs sm:grid-cols-2 sm:gap-3">
-              <div className="min-w-0"><dt className="text-zinc-500">Engine</dt><dd className="break-words text-zinc-200">{v.layout}</dd></div>
-              <div className="min-w-0"><dt className="text-zinc-500">Displacement</dt><dd className="break-words text-zinc-200">{v.displacement}</dd></div>
-              <div className="min-w-0"><dt className="text-zinc-500">Power</dt><dd className="text-zinc-200">{v.powerHp.toLocaleString("en-US")} hp</dd></div>
-              <div className="min-w-0"><dt className="text-zinc-500">Redline</dt><dd className="text-zinc-200">{v.redlineRpm.toLocaleString("en-US")} rpm</dd></div>
+              <div className="min-w-0"><dt className="text-[var(--text-muted)]">Engine</dt><dd className="break-words text-zinc-200">{v.layout}</dd></div>
+              <div className="min-w-0"><dt className="text-[var(--text-muted)]">Displacement</dt><dd className="break-words text-zinc-200">{v.displacement}</dd></div>
+              <div className="min-w-0"><dt className="text-[var(--text-muted)]">Power</dt><dd className="text-zinc-200">{v.powerHp.toLocaleString("en-US")} hp</dd></div>
+              <div className="min-w-0"><dt className="text-[var(--text-muted)]">Redline</dt><dd className="text-zinc-200">{v.redlineRpm.toLocaleString("en-US")} rpm</dd></div>
             </dl>
           </div>
         </div>
@@ -390,7 +391,7 @@ export function GarageGrid({ vehicles, base = "/drive", betaBikes = false }: { v
               }}
               placeholder="Search Ferrari, V12, turbo, 1998…"
               aria-label="Search vehicles"
-              className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-zinc-500"
+              className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-[var(--text-muted)]"
             />
             {query ? (
               <button type="button" onClick={() => setQuery("")} className="text-zinc-400 hover:text-white" aria-label="Clear search">
@@ -423,7 +424,7 @@ export function GarageGrid({ vehicles, base = "/drive", betaBikes = false }: { v
                 return (
                   <button key={f.id} type="button" aria-pressed={on} onClick={() => setFilter(f.id)} className={`chip shrink-0 ${on ? "chip-on" : ""}`}>
                     {f.label}
-                    <span className={`chip-count ${on ? "text-black/60" : "text-zinc-500"}`}>{f.n}</span>
+                    <span className={`chip-count ${on ? "text-black/60" : "text-[var(--text-muted)]"}`}>{f.n}</span>
                   </button>
                 );
               })}
@@ -453,7 +454,7 @@ export function GarageGrid({ vehicles, base = "/drive", betaBikes = false }: { v
           {filter === "favourites" && !favourites.length && !query.trim() ? (
             <>
               <p>No favourites yet.</p>
-              <p className="mt-1 text-sm text-zinc-500">Tap the heart on a card to keep it here.</p>
+              <p className="mt-1 text-sm text-[var(--text-muted)]">Tap the heart on a card to keep it here.</p>
             </>
           ) : query.trim() ? (
             <p>No machines match “{query}”.</p>
@@ -486,12 +487,12 @@ export function GarageGrid({ vehicles, base = "/drive", betaBikes = false }: { v
             return (
               <li key={v.id} className="card-enter" style={{ animationDelay: `${Math.min(i, 12) * 30}ms` }}>
                 <article
-                  style={{ "--accent": v.accent } as React.CSSProperties}
+                  style={accentVars(v.accent, "garage") as React.CSSProperties}
                   className="vehicle-card group"
                   data-playing={isPlaying ? "1" : undefined}
                 >
                   <div className="relative flex items-center gap-2">
-                    <span className="vehicle-meta truncate text-xs text-zinc-500">{[v.year, v.make ?? v.category].filter(Boolean).join(" ")}</span>
+                    <span className="vehicle-meta truncate text-xs text-[var(--text-muted)]">{[v.year, v.make ?? v.category].filter(Boolean).join(" ")}</span>
                     <span className="ml-auto flex shrink-0 items-center gap-1.5">
                       <button
                         type="button"

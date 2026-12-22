@@ -22,6 +22,7 @@ import { flash } from "./useFrame";
 import { VehiclePicker, type PickerVehicle } from "./VehiclePicker";
 import { DriveMore } from "./DriveMore";
 import { useGestureResume } from "./useGestureResume";
+import { accentPalette, accentVars } from "../lib/ui/accentContrast";
 import { markDriven } from "../lib/garageStore";
 import { loadTrackTime, saveTrackTime, type TimeOfDay } from "../lib/ui/trackTime";
 
@@ -246,13 +247,14 @@ export default function Simulator({ vehicle, prev, next, maxKmh, garage }: Props
   const canFullscreen = Boolean(document.fullscreenEnabled);
 
   const accent = vehicle.ui.accent;
+  const accentLine = accentPalette(accent, "drive").line;
   const navLink =
     "hidden h-9 w-9 shrink-0 place-items-center rounded-full text-zinc-400 transition hover:bg-white/10 hover:text-white active:scale-90 sm:grid";
   const iconBtn =
     "grid h-9 w-9 shrink-0 place-items-center rounded-full border border-white/10 bg-white/5 text-zinc-300 transition hover:border-white/25 hover:text-white active:scale-90";
 
   return (
-    <main ref={mainRef} className="drive" onContextMenu={blockTouchMenu} style={{ "--accent": accent } as React.CSSProperties}>
+    <main ref={mainRef} className="drive" onContextMenu={blockTouchMenu} style={accentVars(accent, "drive") as React.CSSProperties}>
       {/* the strip fills the screen; everything else floats over it */}
       <section className="drive-stage" aria-label="Drag strip">
         <TrackView sim={sim} vehicle={vehicle} subscribe={rig.subscribe} maxKmh={maxKmh} timeOfDay={timeOfDay} />
@@ -329,7 +331,7 @@ export default function Simulator({ vehicle, prev, next, maxKmh, garage }: Props
               value={muted ? 0 : volume}
               aria-label="Master volume"
               className="hidden w-28 sm:block"
-              style={{ accentColor: accent }}
+              style={{ accentColor: accentLine }}
               onChange={(e) => {
                 const v = Number(e.target.value);
                 setVolume(v);

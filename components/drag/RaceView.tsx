@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { AudioEngine } from "../../lib/audio/AudioEngine";
 import { driveWithCpu, type CpuSkill } from "../../lib/drag/cpu";
 import { rateLaunch, rateShift, type Tone } from "../../lib/drag/rating";
@@ -13,6 +13,7 @@ import type { SceneCar } from "./scene";
 import { FrameBudget } from "./frameBudget";
 import { DragScene25D, type FrameIn } from "./scene25d";
 import { loadTrackTime } from "../../lib/ui/trackTime";
+import { accentPalette, accentVars } from "../../lib/ui/accentContrast";
 import "./race-touch.css";
 import type { Sfx } from "./sfx";
 
@@ -98,6 +99,19 @@ export function RaceView({ me, opp, startAt, opponent, audio, oppAudio, sfx, onI
   const myLaneRef = useRef<HTMLSpanElement>(null);
   const oppLaneRef = useRef<HTMLSpanElement>(null);
   const [touch] = useState(() => typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches);
+  const meAccent = me.cfg.ui.accent;
+  const oppAccent = opp.cfg.ui.accent;
+  const colours = useMemo(() => {
+    const mine = accentPalette(meAccent, "drag");
+    const theirs = accentPalette(oppAccent, "drag");
+    return {
+      root: { ...accentVars(meAccent, "drag"), ...accentVars(oppAccent, "drag", "opp") } as React.CSSProperties,
+      meDot: { background: mine.line },
+      oppDot: { background: theirs.line },
+      meIntro: { "--c": meAccent, "--c-line": mine.line } as React.CSSProperties,
+      oppIntro: { "--c": oppAccent, "--c-line": theirs.line } as React.CSSProperties,
+    };
+  }, [meAccent, oppAccent]);
 
   const myGreen = startAt + STAGE_TOTAL(me.offsetMs);
   const oppGreen = startAt + STAGE_TOTAL(opp.offsetMs);
@@ -462,7 +476,7 @@ export function RaceView({ me, opp, startAt, opponent, audio, oppAudio, sfx, onI
   );
 
   return (
-    <div className="drag-race" data-cue={cue ? "1" : undefined} style={{ "--accent": me.cfg.ui.accent, "--opp": opp.cfg.ui.accent } as React.CSSProperties}>
+    <div className="drag-race" data-cue={cue ? "1" : undefined} style={colours.root}>
       <canvas ref={canvasRef} className="drag-canvas" aria-label="Drag strip" />
       <div className="drag-vignette" aria-hidden />
 
@@ -483,21 +497,21 @@ export function RaceView({ me, opp, startAt, opponent, audio, oppAudio, sfx, onI
           </div>
           <div className="drag-progress" aria-label="Race progress">
             <span ref={oppLaneRef} className="drag-progress-lane">
-              <span className="drag-progress-car" style={{ background: opp.cfg.ui.accent }} title={opp.name} />
+              <span className="drag-progress-car" style={colours.oppDot} title={opp.name} />
             </span>
             <span ref={myLaneRef} className="drag-progress-lane">
-              <span className="drag-progress-car drag-progress-me" style={{ background: me.cfg.ui.accent }} title="You" />
+              <span className="drag-progress-car drag-progress-me" style={colours.meDot} title="You" />
             </span>
           </div>
           <div className="drag-names">
             <span>
-              <i style={{ background: opp.cfg.ui.accent }} />
+              <i style={colours.oppDot} />
               <b>{opp.name}</b>
               <small>{opp.cfg.name}</small>
               {opp.offsetMs > 0 && !run.launched && <em>+{(opp.offsetMs / 1000).toFixed(3)} s</em>}
             </span>
             <span>
-              <i style={{ background: me.cfg.ui.accent }} />
+              <i style={colours.meDot} />
               <b>You</b>
               <small>{me.cfg.name}</small>
               {me.offsetMs > 0 && !run.launched && <em>+{(me.offsetMs / 1000).toFixed(3)} s</em>}
@@ -506,8 +520,8 @@ export function RaceView({ me, opp, startAt, opponent, audio, oppAudio, sfx, onI
         </div>
 
         <div className={`drag-hud-tree ${!run.launched && !intro ? "" : "drag-hud-tree-hidden"}`} aria-label="Christmas tree">
-          <TreeColumn label={opp.name} lights={oppLights} accent="var(--opp)" />
-          <TreeColumn label="You" lights={myLights} accent="var(--accent)" />
+          <TreeColumn label={opp.name} lights={oppLights} accent="var(--opp-text)" />
+          <TreeColumn label="You" lights={myLights} accent="var(--accent-text)" />
         </div>
 
         <div className="drag-popups" aria-live="polite">
@@ -580,13 +594,13 @@ export function RaceView({ me, opp, startAt, opponent, audio, oppAudio, sfx, onI
 
       {intro && (
         <div className="drag-intro" aria-live="polite">
-          <div className="drag-intro-side drag-intro-opp" style={{ "--c": opp.cfg.ui.accent } as React.CSSProperties}>
+          <div className="drag-intro-side drag-intro-opp" style={colours.oppIntro}>
             <CarArt v={opp.cfg} className="h-20 w-56" flip />
             <b>{opp.name}</b>
             <span>{opp.cfg.name}</span>
           </div>
           <div className="drag-intro-vs">VS</div>
-          <div className="drag-intro-side drag-intro-me" style={{ "--c": me.cfg.ui.accent } as React.CSSProperties}>
+          <div className="drag-intro-side drag-intro-me" style={colours.meIntro}>
             <CarArt v={me.cfg} className="h-20 w-56" flip />
             <b>You</b>
             <span>{me.cfg.name}</span>
