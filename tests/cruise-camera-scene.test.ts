@@ -432,9 +432,14 @@ it("measures the bonnet surface in car space when a model loads on a slope", () 
   const cabin = new Mesh(new BoxGeometry(1.5, 0.9, 1.6), material);
   cabin.position.set(1.8, 1.35, 0);
   body.add(bonnet, cabin);
-  Object.assign(state.car, { body, exhausts: [], headlights: [] });
+  const wheels = [[3.6, true], [0.9, false]].map(([x, front]) => {
+    const node = new Group();
+    node.position.set(x as number, 0.3, 0.8);
+    return { node, front };
+  });
+  Object.assign(state.car, { body, wheels, exhausts: [], headlights: [] });
   Object.assign(scene, { reflections: { attach() {} } });
-  const mount = scene as unknown as { mountCar(): void; flames: { dispose(): void } };
+  const mount = scene as unknown as { mountCar(): void; flames: { dispose(): void }; wheelSpots: { x: number; z: number; front: boolean }[]; contacts: { height: Float64Array } };
   for (const tilt of [0, 0.8, -0.8]) {
     state.carRoot.position.set(1000, 40, -800);
     state.carRoot.rotation.set(0.2, -1.3, tilt, "YZX");
@@ -442,6 +447,12 @@ it("measures the bonnet surface in car space when a model loads on a slope", () 
     expect(state.cameraRoof).toBeCloseTo(1.8, 6);
     expect(state.bonnetEye.x).toBeCloseTo(4.5 * 0.22, 6);
     expect(state.bonnetEye.y).toBeCloseTo(0.9 + 0.36, 6);
+    // the wheels are found where this model has them, whichever way the car stands
+    expect(mount.wheelSpots.map((w) => w.front)).toEqual([true, false]);
+    expect(mount.wheelSpots[0].x).toBeCloseTo(1.35, 9);
+    expect(mount.wheelSpots[1].x).toBeCloseTo(-1.35, 9);
+    expect(mount.wheelSpots.every((w) => w.z === 0.8)).toBe(true);
+    expect(mount.contacts.height.length).toBe(2);
   }
   mount.flames.dispose();
   bonnet.geometry.dispose(); cabin.geometry.dispose(); material.dispose();

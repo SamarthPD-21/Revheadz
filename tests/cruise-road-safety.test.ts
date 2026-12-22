@@ -21,7 +21,7 @@ function driving(seed: number, s: number, d = 1.9) {
     world: { barriers: new Barriers(land) }, car: { width: 1.9, length: 4.6 },
     chassis: chassisOf(loadConfig("supra_mk4"), 4.6), motion: { vy: 0, r: 0, delta: 0 },
     railPosition: [0, 0], impact: null, jolt: 0,
-    airborne: true, carY: p.y + 3, puffs: { emit() {} }, rand: () => 0.5,
+    airborne: true, y: p.y + 3, puffs: { emit() {} }, rand: () => 0.5,
   });
   return scene;
 }

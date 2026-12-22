@@ -18,7 +18,6 @@ import { compileInSceneTarget, dropPostDepth, pinSceneTarget, setSceneSamples } 
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
-import { roughHeight, stepSpring } from "../../lib/cruise/suspension";
 import { easeHour, hourArc, HOURS_PER_S } from "../../lib/cruise/hourTransition";
 import { FIXED_WEATHER, forecastCloud, forecastPace, weatherAt } from "../../lib/cruise/forecast";
 import { mulberry32 } from "../../lib/cruise/noise";
@@ -27,6 +26,7 @@ import { gripUnder, groundUnder, type GripConditions, type Ground } from "../../
 import { brakeLimit, chassisOf, looseResistance, stepHandling, tractionLimit, type Aids, type Chassis, type Motion } from "../../lib/cruise/handling";
 import { bendsAhead, laneAssist, type Bend } from "../../lib/cruise/laneAssist";
 import { railCheck, railResult, type RailCar, type RailResult } from "../../lib/cruise/railContact";
+import { axleSpan, stepPitch, stepStance, wheelContacts, wheelSpots, type StanceCar, type WheelContacts, type WheelSpot } from "../../lib/cruise/stance";
 import { ROAD_VERSION, LANE_OFFSET, roadHalfAt, WATER_Y, rightOf, type RoadPoint } from "../../lib/cruise/road";
 import { ResolutionGovernor } from "../../lib/cruise/resolution";
 import { Landscape } from "../../lib/cruise/terrain";
@@ -106,12 +106,16 @@ export interface Look {
   camera: CameraMode;
 }
 
-const G = 9.81;
 const srgbColor = (r: number, g: number, b: number) => new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace);
 const tmpV = new THREE.Vector3();
 /** The car as handed to the rail check, and what came of it: both filled in afresh each step. */
 const railCar: RailCar = { x: 0, z: 0, yaw: 0, width: 0, length: 0, bike: false };
 const railHit = railResult();
+/** The car as handed to the stance, filled in afresh each step. */
+const stanceCar: StanceCar = {
+  x: 0, z: 0, yaw: 0, speed: 0, r: 0, spots: [],
+  footing: { y: 0, road: false, s: 0, d: 0, dry: 0, depth: 0 }, chassis: { bike: false, wheelbase: 1, track: 1 },
+};
 const gripConditions: GripConditions = { wet: 0, lightWet: 0, winter: false, snowCover: 0 };
 const groundNow: Ground = { name: "Tarmac", mu: 1, loose: false };
 /** Tyre rubber on tarmac, and ruts torn into the ground. */
@@ -189,9 +193,13 @@ export class CruiseScene {
   private autoSteer = false;
   private autopilotSetting?: boolean;
   private autopilotRunning?: boolean;
-  /** Up-and-down: the car's vertical speed (m/s) and whether its wheels have left the ground. */
-  private carVy = 0;
-  private airborne = false;
+  /**
+   * How the car stands on the ground (see stance, which works these out straight on the scene):
+   * its height (m), its vertical speed (m/s) and whether its wheels have left the ground.
+   */
+  y = 0;
+  vy = 0;
+  airborne = false;
   /** After glancing off a rail: the heading the car is easing round to, and for how long more. */
   private glance: { yaw: number; t: number } | null = null;
   private readonly probe: GroundProbe;
@@ -230,10 +238,13 @@ export class CruiseScene {
   private slide = 0;
   /** How hard the driven wheels are spinning, 0-1 (from the simulation). */
   private spin = 0;
-  private carY = 0;
-  private tiltP = 0;
-  private tiltR = 0;
+  tiltP = 0;
+  tiltR = 0;
+  /** Where the model's wheels stand, and the ground under each. */
+  private wheelSpots!: WheelSpot[];
+  private contacts!: WheelContacts;
   private footing: Footing | null = null;
+  private readonly underCar: Footing = { y: 0, road: false, s: 0, d: 0, dry: 0, depth: 0 };
   /** Where across the road the lane assist steers for (+ right of the centre line). */
   lane = LANE_OFFSET;
   private readonly puffs = new Puffs(700);
@@ -244,12 +255,12 @@ export class CruiseScene {
   private camYaw = 0;
   private accelSm = 0;
   private prevV = 0;
-  private pitch = 0;
-  private pitchVel = 0;
-  private readonly heave = { value: 0, velocity: 0 };
-  private readonly bumpPitch = { value: 0, velocity: 0 };
-  private readonly bumpRoll = { value: 0, velocity: 0 };
-  private roll = 0;
+  pitch = 0;
+  pitchVel = 0;
+  readonly heave = { value: 0, velocity: 0 };
+  readonly bumpPitch = { value: 0, velocity: 0 };
+  readonly bumpRoll = { value: 0, velocity: 0 };
+  roll = 0;
   private distance = 0;
   time = 0;
   private lookTime = 0;
@@ -550,6 +561,8 @@ export class CruiseScene {
     const inner = this.car.root;
     inner.position.x = -this.car.length / 2; // the car's middle sits on the road point
     this.carRoot.add(inner);
+    this.wheelSpots = wheelSpots(this.car.wheels, this.car.length);
+    this.contacts = wheelContacts(this.wheelSpots.length);
     this.carRoot.updateWorldMatrix(true, true);
     const inverse = this.carRoot.matrixWorld.clone().invert();
     const bounds = new THREE.Box3();
@@ -701,7 +714,7 @@ export class CruiseScene {
   private readonly acousticSample: AcousticSample = { overhead: Infinity, wall: Infinity, passing: Infinity };
 
   get soundPlace(): AcousticSample {
-    this.world.sampleAcoustics(this.fx, this.carY + 0.8, this.fz, this.acousticSample);
+    this.world.sampleAcoustics(this.fx, this.y + 0.8, this.fz, this.acousticSample);
     return this.acousticSample;
   }
 
@@ -818,11 +831,7 @@ export class CruiseScene {
     const accel = dt > 0 ? (v - this.prevV) / dt : 0;
     this.accelSm = damp(this.accelSm, accel, 3, dt);
     this.prevV = v;
-    // the body on its springs: squats under power, dives on the brakes
-    // (about a degree and a half nose-down under hard braking: a real car's dive)
-    const pitchTarget = THREE.MathUtils.clamp(accel * (drive.reverse ? -0.0028 : 0.0028) + (drive.shiftImpulse ?? 0) * 0.012, -0.026, 0.018);
-    this.pitchVel += ((pitchTarget - this.pitch) * 140 - this.pitchVel * 14) * dt;
-    this.pitch += this.pitchVel * dt;
+    stepPitch(this, accel, !!drive.reverse, drive.shiftImpulse ?? 0, dt);
 
     this.place(dt, drive);
     this.updateRoadFeedback(dt, drive.speedKmh);
@@ -1057,96 +1066,29 @@ export class CruiseScene {
     return laneAssist(this, this.land.road, this.chassis, this.car.width, input, v, dt);
   }
 
-  /** Stands the car on whatever is under its four corners, tilting with the slope, and rolls the body. */
+  /** Stands the car on whatever is under its wheels (see stance), and shows it standing so. */
   private place(dt: number, drive?: Drive) {
     const bike = this.chassis.bike;
-    const c = Math.cos(this.yaw);
-    const sn = Math.sin(this.yaw);
-    const f = this.probe.at(this.fx, this.fz);
+    const f = this.probe.at(this.fx, this.fz, this.underCar);
     this.footing = f;
     if (Number.isFinite(f.s)) this.s = f.s;
-    // the ground under each tyre, where the tyres actually are
-    const spots = this.car.wheels.map((w) => {
-      const x = w.node.position.x - this.car.length / 2;
-      const z = w.node.position.z;
-      const wx = this.fx + c * x - sn * z;
-      const wz = this.fz + sn * x + c * z;
-      const ground = this.probe.at(wx, wz);
-      return { x, z, front: w.front, h: ground.y, rough: ground.road ? 0 : roughHeight(wx, wz, ground.dry) };
-    });
-    const avg = (pick: (p: (typeof spots)[number]) => boolean) => {
-      const ps = spots.filter(pick);
-      if (!ps.length) return null;
-      const mean = (get: (p: (typeof spots)[number]) => number) => ps.reduce((a, p) => a + get(p), 0) / ps.length;
-      return { h: mean((p) => p.h), rough: mean((p) => p.rough), at: mean((p) => p.x), z: mean((p) => p.z) };
-    };
-    const front = avg((p) => p.front);
-    const rear = avg((p) => !p.front);
-    const left = avg((p) => p.z < -0.01);
-    const right = avg((p) => p.z > 0.01);
-    const pitch = front && rear ? Math.atan2(front.h - rear.h, front.at - rear.at) : 0;
-    const roll = !bike && left && right ? Math.atan2(left.h - right.h, right.z - left.z) : 0;
-    if (!dt) {
-      this.tiltP = pitch;
-      this.tiltR = roll;
-    } else if (this.airborne) {
-      // in the air the car keeps its attitude, the nose dropping slowly as it falls
-      this.tiltP = damp(this.tiltP, Math.atan2(this.carVy, Math.max(5, this.prevV)) * 0.7, 1.6, dt);
-      this.tiltR = damp(this.tiltR, 0, 1, dt);
-    } else {
-      this.tiltP = damp(this.tiltP, pitch, 18, dt);
-      this.tiltR = damp(this.tiltR, roll, 18, dt);
-    }
-    // stood so no tyre is below the ground at the tilt it has now (a contact point at (x, z) on
-    // the car sits x·sin(pitch) - z·sin(roll)·cos(pitch) above the car's origin)
+    const v = this.prevV;
+    const spots = this.wheelSpots;
+    stanceCar.x = this.fx;
+    stanceCar.z = this.fz;
+    stanceCar.yaw = this.yaw;
+    stanceCar.speed = v;
+    stanceCar.r = this.motion.r;
+    stanceCar.footing = f;
+    stanceCar.chassis = this.chassis;
+    stanceCar.spots = spots;
+    const landing = stepStance(this, this.contacts, stanceCar, this.probe, dt);
+    this.jolt = Math.max(this.jolt, landing.jolt);
+    if (landing.strength > 0) this.impact = { share: Math.min(this.impact?.share ?? 1, landing.share), strength: Math.max(this.impact?.strength ?? 0, landing.strength) };
     const sP = Math.sin(this.tiltP);
     const sR = Math.sin(this.tiltR) * Math.cos(this.tiltP);
-    let y = spots.length ? Math.max(...spots.map((p) => p.h - (p.x * sP - p.z * sR))) : f.y;
-    // in the shallows the wheels stay on the bed
-    if (f.depth > 0) y = Math.max(y, WATER_Y - 0.5);
-    if (!dt) {
-      this.carY = y;
-      this.carVy = 0;
-      this.airborne = false;
-    } else {
-      // where the car would be on its own momentum: if the ground falls away faster than that
-      // (over a crest at speed, off a ledge), the wheels leave it and the car flies
-      const free = this.carY + this.carVy * dt - 0.5 * G * dt * dt;
-      if (y < free - (this.airborne ? 0 : 0.06)) {
-        this.airborne = true;
-        this.carY = free;
-        this.carVy -= G * dt;
-      } else {
-        if (this.airborne) {
-          // touchdown: the springs take it, the picture thumps with how hard it came down
-          const hit = -this.carVy;
-          this.jolt = Math.max(this.jolt, Math.min(1, hit / 9));
-          this.pitchVel -= Math.min(0.6, hit * 0.04);
-          if (hit > 6) this.impact = { share: Math.min(this.impact?.share ?? 1, Math.max(0.75, 1 - (hit - 6) * 0.03)), strength: Math.max(this.impact?.strength ?? 0, hit - 4) };
-          this.airborne = false;
-        }
-        // on the ground it rides the ground, and carries the ground's rise as its vertical speed
-        // (rising never lags: that's what put cars into hillsides)
-        const vy = (y - this.carY) / dt;
-        this.carVy = THREE.MathUtils.clamp(damp(this.carVy, vy, 25, dt), -40, 40);
-        this.carY = y;
-      }
-    }
-    const v = this.prevV;
-    const latAccel = v * this.motion.r;
-    // cars roll out of a bend on their springs; bikes lean into it
-    // (a real car rolls 2-3 degrees at 1 g)
-    const rollTarget = bike ? Math.atan(latAccel / G) : THREE.MathUtils.clamp(-latAccel * 0.0045, -0.04, 0.04);
-    this.roll = dt ? damp(this.roll, rollTarget, 6, dt) : rollTarget;
-    const moving = Math.min(1, v / 4);
-    const rough = spots.reduce((sum, p) => sum + p.rough, 0) / Math.max(1, spots.length);
-    const pitchBump = front && rear ? (front.rough - rear.rough) / this.chassis.wheelbase : 0;
-    const rollBump = !bike && left && right ? (left.rough - right.rough) / Math.max(1, this.chassis.track) : 0;
-    stepSpring(this.heave, rough * moving, dt, 0.075);
-    stepSpring(this.bumpPitch, (pitchBump + (f.road ? 0 : (pitch - this.tiltP) * 0.4)) * moving, dt, 0.055);
-    stepSpring(this.bumpRoll, rollBump * moving, dt, 0.045);
     this.car.body.position.y = this.heave.value;
-    this.carRoot.position.set(this.fx, this.carY, this.fz);
+    this.carRoot.position.set(this.fx, this.y, this.fz);
     this.carRoot.rotation.set(this.tiltR + (bike ? this.roll : 0), -this.yaw, this.tiltP, "YZX");
     // the body pitches and rolls about its middle, at about hub height, not about the road
     const bodyRoll = bike ? 0 : this.roll;
@@ -1157,12 +1099,12 @@ export class CruiseScene {
     this.car.body.position.y += pivot.y - turned.y;
     this.car.body.position.z = pivot.z - turned.z;
     const steering = Math.tan(this.motion.delta);
-    const wheelbase = front && rear ? front.at - rear.at : this.chassis.wheelbase;
+    const wheelbase = axleSpan(spots, this.chassis.wheelbase);
     const travel = bike || this.formula ? 0.05 : 0.095;
     for (let i = 0; i < this.car.wheels.length; i++) {
       const { node, rotor, r, restY, front: steers } = this.car.wheels[i];
       const spot = spots[i];
-      const groundGap = this.carY + spot.x * sP - spot.z * sR - spot.h;
+      const groundGap = this.y + spot.x * sP - spot.z * sR - this.contacts.height[i];
       const drop = this.airborne ? -travel * 0.65 : THREE.MathUtils.clamp(-groundGap, -travel, 0);
       const targetY = restY + drop;
       node.position.y = dt ? Math.max(targetY, damp(node.position.y, targetY, 24, dt)) : targetY;

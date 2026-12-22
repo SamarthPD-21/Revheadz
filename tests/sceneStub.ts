@@ -13,6 +13,7 @@ import { LANE_OFFSET, type RoadPoint } from "../lib/cruise/road";
 import { RoadFeedback } from "../lib/cruise/roadFeel";
 import type { Season } from "../lib/cruise/seasons";
 import { ShadowDirty } from "../lib/cruise/shadowDirty";
+import { wheelContacts, type WheelSpot } from "../lib/cruise/stance";
 
 const spring = () => ({ value: 0, velocity: 0 });
 const roadPoint = (): RoadPoint => ({ x: 0, y: 0, z: 0, heading: 0, curvature: 0, grade: 0 });
@@ -52,7 +53,8 @@ function neutral() {
     autoSteer: false,
     autopilotSetting: undefined as boolean | undefined,
     autopilotRunning: undefined as boolean | undefined,
-    carVy: 0,
+    y: 0,
+    vy: 0,
     airborne: false,
     glance: null as { yaw: number; t: number } | null,
     probe: {
@@ -90,10 +92,12 @@ function neutral() {
     formula: false,
     slide: 0,
     spin: 0,
-    carY: 0,
     tiltP: 0,
     tiltR: 0,
+    wheelSpots: [] as WheelSpot[],
+    contacts: wheelContacts(0),
     footing: null as Footing | null,
+    underCar: footing(),
     lane: LANE_OFFSET,
     puffs: { emit() {}, update() {} },
     puffDue: 0,

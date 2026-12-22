@@ -11,6 +11,7 @@ import { chassisOf } from "../lib/cruise/handling";
 import { Progress } from "../lib/cruise/progress";
 import { LANE_OFFSET, rightOf } from "../lib/cruise/road";
 import { roadModel } from "../lib/cruise/specs";
+import { wheelContacts, wheelSpots } from "../lib/cruise/stance";
 import { Landscape } from "../lib/cruise/terrain";
 import { filterSteering } from "../lib/input/steering";
 import { STEP, Simulation } from "../lib/sim/Simulation";
@@ -107,6 +108,7 @@ export function driveRig({ car: id, seed, hz, startS, settings, lane = LANE_OFFS
 
   const { scene, state } = sceneStub({
     land, car, carRoot, seed, lane,
+    wheelSpots: wheelSpots(car.wheels, car.length), contacts: wheelContacts(car.wheels.length),
     s: startS, fx: start.x + rx * lane, fz: start.z + rz * lane, yaw: start.heading + turned,
     probe: new GroundProbe(land),
     chassis: chassisOf(cfg, car.length),
