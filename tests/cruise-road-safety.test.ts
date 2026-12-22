@@ -4,6 +4,7 @@ import { Barriers, barrierAt } from "../lib/cruise/barriers";
 import { GroundProbe } from "../lib/cruise/ground";
 import { chassisOf, stepHandling } from "../lib/cruise/handling";
 import { safeSpeedKmh } from "../lib/cruise/autopilot";
+import { bendsAhead, laneAssist, type Bend, type LaneCar } from "../lib/cruise/laneAssist";
 import { Landscape } from "../lib/cruise/terrain";
 import { surfaceY } from "../lib/cruise/road";
 import { bridgeAt } from "../lib/cruise/verge";
@@ -16,8 +17,7 @@ function driving(seed: number, s: number, d = 1.9) {
   const scene = Object.create(CruiseScene.prototype);
   Object.assign(scene, {
     land, s, fx: p.x - Math.sin(p.heading) * d, fz: p.z + Math.cos(p.heading) * d,
-    yaw: p.heading, lane: d, lastSteerAt: -10, time: 0, aheadBends: [],
-    pt: { ...p }, footing: { d, road: true }, probe: new GroundProbe(land),
+    yaw: p.heading, pt: { ...p }, footing: { d, road: true }, probe: new GroundProbe(land),
     world: { barriers: new Barriers(land) }, car: { width: 1.9, length: 4.6 },
     chassis: chassisOf(loadConfig("supra_mk4"), 4.6), motion: { vy: 0, r: 0, delta: 0 },
     railPosition: [0, 0], impact: null, jolt: 0,
@@ -62,28 +62,31 @@ describe("road safety", () => {
 
   it("tracks mountain curves at the advised speed and reads the tighter inside lane ahead", () => {
     for (const seed of [7, 21]) {
-      const c = driving(seed, 4600);
-      c.setAutoSteer(true);
+      const land = new Landscape(seed), road = land.road, probe = new GroundProbe(land), start = 4600;
+      road.ensure(start + 1600);
+      const p = road.at(start), lane = 1.9;
+      const c: LaneCar = { x: p.x - Math.sin(p.heading) * lane, z: p.z + Math.cos(p.heading) * lane, yaw: p.heading, r: 0, s: start, lane, lastSteerAt: -10, time: 0 };
+      const chassis = chassisOf(loadConfig("supra_mk4"), 4.6), motion = { vy: 0, r: 0, delta: 0 }, out: Bend[] = [];
       let maxError = 0;
       for (let frame = 0; frame < 6000; frame++) {
-        const bends = c.bendAhead(260);
+        const bends = bendsAhead(road, c.s, c.lane, 260, false, out);
         const v = safeSpeedKmh(bends, 110) / 3.6;
-        const steer = c.laneAssist(0, v, 1 / 60);
-        stepHandling(c.motion, c.chassis, { vx: v, steer, accel: 0, mu: 1, assisted: true, bank: 0 }, 1 / 60);
-        c.yaw += c.motion.r / 60;
-        c.fx += (Math.cos(c.yaw) * v - Math.sin(c.yaw) * c.motion.vy) / 60;
-        c.fz += (Math.sin(c.yaw) * v + Math.cos(c.yaw) * c.motion.vy) / 60;
-        const f = c.probe.at(c.fx, c.fz);
-        c.s = f.s; c.time += 1 / 60;
+        const steer = laneAssist(c, road, chassis, 1.9, 0, v, 1 / 60);
+        stepHandling(motion, chassis, { vx: v, steer, accel: 0, mu: 1, assisted: true, bank: 0 }, 1 / 60);
+        const yaw = c.yaw + motion.r / 60;
+        const x = c.x + (Math.cos(yaw) * v - Math.sin(yaw) * motion.vy) / 60;
+        const z = c.z + (Math.sin(yaw) * v + Math.cos(yaw) * motion.vy) / 60;
+        const f = probe.at(x, z);
+        Object.assign(c, { x, z, yaw, r: motion.r, s: f.s, time: c.time + 1 / 60 });
         maxError = Math.max(maxError, Math.abs(f.d - c.lane));
       }
       expect(c.s).toBeGreaterThan(6000);
       expect(maxError).toBeLessThan(0.7);
-      const bends = c.bendAhead(260), point = bends[0];
-      expect(c.bendAhead(260)).toBe(bends);
-      expect(c.bendAhead(260)[0]).toBe(point);
+      const bends = bendsAhead(road, c.s, c.lane, 260, false, out), point = bends[0];
+      expect(bendsAhead(road, c.s, c.lane, 260, false, out)).toBe(bends);
+      expect(bendsAhead(road, c.s, c.lane, 260, false, out)[0]).toBe(point);
       for (const b of bends) {
-        const k = c.land.road.curvatureAt(c.s + b.at);
+        const k = road.curvatureAt(c.s + b.at);
         expect(b.curvature).toBeCloseTo(Math.abs(k / (1 - k * c.lane)), 9);
       }
     }

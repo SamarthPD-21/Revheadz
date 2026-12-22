@@ -24,7 +24,8 @@ import { FIXED_WEATHER, forecastCloud, forecastPace, weatherAt } from "../../lib
 import { mulberry32 } from "../../lib/cruise/noise";
 import { GroundProbe, type Footing } from "../../lib/cruise/ground";
 import { gripUnder, groundUnder, type GripConditions, type Ground } from "../../lib/cruise/grip";
-import { UNDERSTEER, brakeLimit, chassisOf, looseResistance, stepHandling, steerLock, tractionLimit, type Aids, type Chassis, type Motion } from "../../lib/cruise/handling";
+import { brakeLimit, chassisOf, looseResistance, stepHandling, tractionLimit, type Aids, type Chassis, type Motion } from "../../lib/cruise/handling";
+import { bendsAhead, laneAssist, type Bend } from "../../lib/cruise/laneAssist";
 import { railCheck, railResult, type RailCar, type RailResult } from "../../lib/cruise/railContact";
 import { ROAD_VERSION, LANE_OFFSET, roadHalfAt, WATER_Y, rightOf, type RoadPoint } from "../../lib/cruise/road";
 import { ResolutionGovernor } from "../../lib/cruise/resolution";
@@ -197,7 +198,7 @@ export class CruiseScene {
   /** The car: where it is, which way it points, and how it's moving in its own frame. */
   private fx = 0;
   private fz = 0;
-  private yaw = 0;
+  yaw = 0;
   private readonly motion: Motion = { vy: 0, r: 0, delta: 0 };
   private readonly pivot = new THREE.Vector3();
   private flames!: ExhaustFlames;
@@ -207,7 +208,7 @@ export class CruiseScene {
   private lastD = NaN;
   private cameraRoof = 1.8;
   private readonly bonnetEye = new THREE.Vector3(1, 1.4, 0);
-  private readonly aheadBends: { curvature: number; at: number }[] = [];
+  private readonly aheadBends: Bend[] = [];
   private readonly railPosition: [number, number] = [0, 0];
   private impact: { share: number; strength: number } | null = null;
   /** How far along the road the car has got: the world behind that is closed. */
@@ -234,11 +235,11 @@ export class CruiseScene {
   private tiltR = 0;
   private footing: Footing | null = null;
   /** Where across the road the lane assist steers for (+ right of the centre line). */
-  private lane = LANE_OFFSET;
+  lane = LANE_OFFSET;
   private readonly puffs = new Puffs(700);
   private puffDue = 0;
   private blocked = false;
-  private lastSteerAt = -10;
+  lastSteerAt = -10;
   /** The chase camera's own heading: it follows the way the car is travelling, a moment late. */
   private camYaw = 0;
   private accelSm = 0;
@@ -250,7 +251,7 @@ export class CruiseScene {
   private readonly bumpRoll = { value: 0, velocity: 0 };
   private roll = 0;
   private distance = 0;
-  private time = 0;
+  time = 0;
   private lookTime = 0;
   private previewHour = false;
   private pauseActive = false;
@@ -651,6 +652,11 @@ export class CruiseScene {
     return this.distance;
   }
 
+  /** Where the car is and how fast it's turning. The lane assist reads these, `yaw`, `s` and `time` straight off the scene. */
+  get x(): number { return this.fx; }
+  get z(): number { return this.fz; }
+  get r(): number { return this.motion.r; }
+
   /** Off across country, well clear of the road. */
   private get offRoad(): boolean {
     const f = this.footing;
@@ -709,18 +715,8 @@ export class CruiseScene {
   get journeySmooth(): boolean { return this.journeyOnRoad && this.slide < 0.2; }
 
   /** The road ahead, for a driver (or the autopilot) choosing a speed: tightest bend within `ahead` m. */
-  bendAhead(ahead: number): { curvature: number; at: number }[] {
-    const out = this.aheadBends;
-    const count = this.offRoad ? 0 : Math.ceil(ahead / 2) + 1;
-    for (let i = 0; i < count; i++) {
-      const at = Math.min(ahead, i * 2);
-      const k = this.land.road.curvatureAt(this.s + at);
-      const curvature = Math.abs(k / Math.max(0.5, 1 - k * this.lane));
-      if (i < out.length) { out[i].curvature = curvature; out[i].at = at; }
-      else out.push({ curvature, at });
-    }
-    out.length = count;
-    return out;
+  bendAhead(ahead: number): Bend[] {
+    return bendsAhead(this.land.road, this.s, this.lane, ahead, this.offRoad, this.aheadBends);
   }
 
   get paused(): boolean {
@@ -1056,35 +1052,9 @@ export class CruiseScene {
     return hit;
   }
 
-  /**
-   * Lane assist: steers for a point on the lane a little way ahead (further at speed), the way
-   * a driver looks up the road. A and D move that point across the road; let go and it drifts
-   * back to the middle of the lane you're in. It always heads on along the road, never back.
-   */
+  /** The steering that keeps the car in its lane, from the driver's input (see laneAssist). */
   private laneAssist(input: number, v: number, dt: number): number {
-    const limit = roadHalfAt(this.s) - Math.min(1.05, this.car.width / 2 + 0.15);
-    if (Math.abs(input) > 0.05) {
-      this.lastSteerAt = this.time;
-      this.lane += input * THREE.MathUtils.clamp(v * 0.12, 1.2, 3.5) * dt;
-    } else if (this.time - this.lastSteerAt > 1.2) {
-      this.lane = damp(this.lane, this.lane >= 0 ? LANE_OFFSET : -LANE_OFFSET, 1.4, dt);
-    }
-    this.lane = THREE.MathUtils.clamp(this.lane, -limit, limit);
-    const look = 7 + v * 0.5;
-    const p = this.land.road.at(this.s + look, this.pt);
-    const [rx, rz] = rightOf(p.heading);
-    const dx = p.x + rx * this.lane - this.fx;
-    const dz = p.z + rz * this.lane - this.fz;
-    const c = Math.cos(this.yaw);
-    const sn = Math.sin(this.yaw);
-    const ahead = dx * c + dz * sn;
-    const side = -dx * sn + dz * c;
-    const alpha = Math.atan2(side, ahead);
-    // pure pursuit, less the yaw we already have (damps any sway)
-    // the arc to that point, plus the extra lock the car's understeer needs to hold it
-    const curv = (2 * Math.sin(alpha)) / Math.max(4, Math.hypot(dx, dz));
-    const delta = Math.atan(this.chassis.wheelbase * curv) + (UNDERSTEER + this.chassis.compliance) * v * v * curv - this.motion.r * 0.04;
-    return THREE.MathUtils.clamp(delta / steerLock(v), -1, 1);
+    return laneAssist(this, this.land.road, this.chassis, this.car.width, input, v, dt);
   }
 
   /** Stands the car on whatever is under its four corners, tilting with the slope, and rolls the body. */
