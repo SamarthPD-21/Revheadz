@@ -137,19 +137,22 @@ it("records debug timing without growing collections", () => {
 });
 
 it("keeps a working context behind loading until slow shader compilation finishes", async () => {
-  vi.useFakeTimers();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   try {
-    const { finishWarmup } = await import("../components/cruise/loadProgress");
+    const { createLoadWatch } = await import("../components/cruise/loadProgress");
     let complete!: () => void;
     const work = new Promise<void>(resolve => { complete = resolve; });
+    const onFail = vi.fn();
+    const watch = createLoadWatch({ isLost: () => false, onFail });
     const ready = vi.fn();
-    const gate = finishWarmup(work, () => false, 4000).then(ready);
+    const gate = watch.wait(work).then(ready);
     await vi.advanceTimersByTimeAsync(5000);
     expect(ready).not.toHaveBeenCalled();
     complete();
     await gate;
-    expect(ready).toHaveBeenCalledOnce();
-    await finishWarmup(Promise.resolve(), () => false, 4000);
+    expect(ready).toHaveBeenCalledWith(true);
+    watch.finish();
+    expect(onFail).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
   } finally { vi.useRealTimers(); }
 });
@@ -448,15 +451,19 @@ it("does not complete loading after cancellation during pending compilation", as
   }
 });
 
-it("releases loading after the timeout if the graphics context is lost", async () => {
-  vi.useFakeTimers();
+it("gives the start up, rather than releasing loading, if the graphics context stays lost", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   try {
-    const { finishWarmup } = await import("../components/cruise/loadProgress");
+    const { createLoadWatch, LOAD_LOST_MS } = await import("../components/cruise/loadProgress");
+    const onFail = vi.fn();
+    const watch = createLoadWatch({ isLost: () => true, onFail });
     const ready = vi.fn();
-    const gate = finishWarmup(new Promise<void>(() => {}), () => true, 4000).then(ready);
-    await vi.advanceTimersByTimeAsync(4000);
+    const gate = watch.wait(new Promise<void>(() => {})).then(ready);
+    await vi.advanceTimersByTimeAsync(LOAD_LOST_MS + 500);
     await gate;
-    expect(ready).toHaveBeenCalledOnce();
+    expect(ready).toHaveBeenCalledWith(false);
+    expect(onFail).toHaveBeenCalledWith("lost");
+    expect(vi.getTimerCount()).toBe(0);
   } finally { vi.useRealTimers(); }
 });
 

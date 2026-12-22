@@ -78,18 +78,171 @@ export function createLoadTracker() {
   };
 }
 
-export async function finishWarmup(work: Promise<unknown>, unavailable: () => boolean, timeoutMs: number): Promise<void> {
+/**
+ * Why a start was given up: no WebGL at all, the graphics context was lost and stayed lost, a
+ * preparation step failed, or nothing moved for far longer than any healthy start takes.
+ */
+export type LoadFailure = "unsupported" | "lost" | "rejected" | "stalled";
+
+/** Longest a shown page may go without any preparation moving before the start is given up. */
+export const LOAD_STALL_MS = 60_000;
+/** How long the graphics context may stay lost on a shown page before the start is given up. */
+export const LOAD_LOST_MS = 3_000;
+/** Without progress for this long the loading screen says it is still working. */
+export const LOAD_SLOW_MS = 8_000;
+const WATCH_POLL_MS = 500;
+/** One check never counts more than this: a busy, throttled or sleeping page isn't a stalled one. */
+const WATCH_STEP_MAX_MS = 2_000;
+
+export type LoadWatchState = "watching" | "done" | "failed" | "cancelled";
+
+export interface LoadWatchOptions {
+  /** True while the renderer's context is lost. */
+  isLost: () => boolean;
+  /** Whether the page starts out hidden. */
+  hidden?: boolean;
+  /** Called once, when the start is given up. */
+  onFail: (kind: LoadFailure) => void;
+  /** Called when the wait turns slow, and again when something moves. */
+  onSlow?: (slow: boolean) => void;
+  stallMs?: number;
+  lostMs?: number;
+  slowMs?: number;
+  now?: () => number;
+}
+
+export interface LoadWatch {
+  readonly state: LoadWatchState;
+  readonly failure: LoadFailure | null;
+  /** Something real moved: a road slice, a download, a finished step or a drawn frame. */
+  progress(): void;
+  /** Time while the page is hidden never counts towards a stall or a lost context. */
+  setHidden(hidden: boolean): void;
+  /**
+   * Waits for one preparation step. True once it finishes while the attempt is still live; false
+   * if the attempt ended first or the step was rejected (which gives the start up).
+   */
+  wait(work: Promise<unknown>): Promise<boolean>;
+  fail(kind: LoadFailure): void;
+  /** The first frame is up: stop watching. */
+  finish(): void;
+  /** This attempt was replaced or left: stop watching without a failure. */
+  cancel(): void;
+}
+
+/**
+ * Watches one attempt at starting the cruise. Slow work is fine for as long as anything moves or
+ * the context is merely busy; only a lost context that stays lost, a rejected step, or a long
+ * silence on a shown page ends the attempt. One timer at a time, and none once the attempt ends.
+ */
+export function createLoadWatch(options: LoadWatchOptions): LoadWatch {
+  const now = options.now ?? (() => performance.now());
+  const stallMs = options.stallMs ?? LOAD_STALL_MS;
+  const lostMs = options.lostMs ?? LOAD_LOST_MS;
+  const slowMs = options.slowMs ?? LOAD_SLOW_MS;
+  let state: LoadWatchState = "watching";
+  let failure: LoadFailure | null = null;
+  let hidden = Boolean(options.hidden);
+  let idle = 0;
+  let lostFor = 0;
+  let last = now();
+  let slow = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const fallback = new Promise<void>(resolve => {
-      const check = () => {
-        if (unavailable()) resolve();
-        else timer = setTimeout(check, timeoutMs);
-      };
-      timer = setTimeout(check, timeoutMs);
-    });
-    await Promise.race([work, fallback]);
-  } finally {
+  const enders = new Set<() => void>();
+
+  const end = (next: LoadWatchState) => {
+    state = next;
     clearTimeout(timer);
-  }
+    timer = undefined;
+    for (const e of [...enders]) e();
+    enders.clear();
+  };
+  const step = () => {
+    const t = now();
+    const ms = Math.min(WATCH_STEP_MAX_MS, Math.max(0, t - last));
+    last = t;
+    return ms;
+  };
+  const poll = () => {
+    timer = undefined;
+    if (state !== "watching") return;
+    const ms = step();
+    if (!hidden) {
+      idle += ms;
+      lostFor = options.isLost() ? lostFor + ms : 0;
+    }
+    if (lostFor >= lostMs) return watch.fail("lost");
+    if (idle >= stallMs) return watch.fail("stalled");
+    if (!slow && idle >= slowMs) {
+      slow = true;
+      options.onSlow?.(true);
+    }
+    timer = setTimeout(poll, WATCH_POLL_MS);
+  };
+
+  const watch: LoadWatch = {
+    get state() { return state; },
+    get failure() { return failure; },
+    progress() {
+      if (state !== "watching") return;
+      idle = 0;
+      if (slow) {
+        slow = false;
+        options.onSlow?.(false);
+      }
+    },
+    setHidden(next) {
+      if (next === hidden || state !== "watching") return;
+      if (next) idle += step();
+      else {
+        last = now();
+        lostFor = 0;
+      }
+      hidden = next;
+    },
+    wait(work) {
+      if (state !== "watching") return Promise.resolve(false);
+      return new Promise<boolean>(resolve => {
+        let settled = false;
+        const abandon = () => {
+          if (settled) return;
+          settled = true;
+          resolve(false);
+        };
+        enders.add(abandon);
+        work.then(
+          () => {
+            if (settled) return;
+            settled = true;
+            enders.delete(abandon);
+            const live = state === "watching";
+            if (live) watch.progress();
+            resolve(live);
+          },
+          (err: unknown) => {
+            if (settled) return;
+            settled = true;
+            enders.delete(abandon);
+            if (state === "watching") console.error(err);
+            watch.fail("rejected");
+            resolve(false);
+          },
+        );
+      });
+    },
+    fail(kind) {
+      if (state !== "watching") return;
+      failure = kind;
+      end("failed");
+      options.onFail(kind);
+    },
+    finish() {
+      if (state === "watching") end("done");
+    },
+    cancel() {
+      if (state === "watching") end("cancelled");
+    },
+  };
+  timer = setTimeout(poll, WATCH_POLL_MS);
+  return watch;
 }
