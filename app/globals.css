@@ -1149,6 +1149,41 @@ a.mode-card:hover, a.mode-card:focus-visible { border-color: #a1a1aa; }
   .cruise-load[data-out] { animation: none; opacity: 0; }
   .cruise-load-bar span { transition: none; }
 }
+/* the selected car on a quiet studio floor, in a fixed box between the header and Start, so the
+   art and the Start button stay put while the loaders hand over */
+.stage-loading { --stage-start-top: 32%; background: radial-gradient(ellipse at 50% 60%, #141824, #07060d 70%); }
+.cruise-load { --stage-start-top: var(--cruise-start-top); }
+.stage-art {
+  position: absolute; z-index: 1; pointer-events: none;
+  top: calc(max(0.6rem, env(safe-area-inset-top)) + var(--hud-top));
+  bottom: calc(100% - var(--stage-start-top) + var(--start-size) / 2 + 12px);
+  left: 0; right: 0; margin-inline: auto; width: min(36rem, calc(100% - var(--edge) - var(--edge-r)));
+}
+.stage-art::before {
+  content: ""; position: absolute; left: 8%; right: 8%; bottom: 4%; height: 18%; border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--accent, #f97316) 14%, rgba(255, 255, 255, 0.06)), transparent);
+}
+.stage-art-shape, .stage-art-image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; transition: opacity 150ms ease-out; }
+.stage-art-image { opacity: 0; }
+.stage-art-image[data-art-state="ready"] { opacity: 1; }
+.stage-art-image[data-art-state="error"] { display: none; }
+.stage-meta { color: #a1a1aa; font-size: 0.75rem; line-height: 1rem; font-variant-numeric: tabular-nums; }
+.cruise-load-car + .stage-meta { margin-top: -6px; }
+.stage-hint { color: #8b8b96; font-size: 0.75rem; line-height: 1rem; }
+.stage-hint-touch { display: none; }
+@media (pointer: coarse) {
+  .stage-hint-key { display: none; }
+  .stage-hint-touch { display: inline; }
+}
+/* short landscape screens: the car sits beside Start instead of squeezed above it */
+@media (orientation: landscape) and (max-height: 520px) {
+  .stage-art {
+    top: calc(max(0.6rem, env(safe-area-inset-top)) + var(--hud-top));
+    bottom: calc(100% - var(--stage-start-top) - var(--start-size) / 2);
+    left: var(--edge); right: calc(50% + var(--start-size) / 2 + 1.5rem); width: auto; margin-inline: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) { .stage-art-shape, .stage-art-image { transition: none; } }
 /* the HUD steps aside when nothing has moved for a while; U hides it all */
 .cruise-fade { transition: opacity 600ms ease; }
 .cruise[data-night="1"] :is(.cruise-fade, .cruise-cluster) { opacity: 0.88; }

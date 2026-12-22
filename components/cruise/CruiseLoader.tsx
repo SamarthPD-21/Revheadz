@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 import { preload } from "react-dom";
 import type { VehicleConfig } from "../../lib/vehicles/types";
-import { CruiseLoading, LoadingCar } from "../LoadingStage";
+import { CruiseLoading, LoadingCar, loadingCarOf } from "../LoadingStage";
 import type { PickerVehicle } from "../VehiclePicker";
 import type { Neighbour } from "./CruiseView";
 
@@ -20,7 +20,7 @@ export function CruiseLoader(props: { vehicle: VehicleConfig; prev: Neighbour; n
     preload("/draco/draco_decoder.wasm", { as: "fetch", crossOrigin: "anonymous" });
   }
   return (
-    <LoadingCar.Provider value={{ name: props.vehicle.name, accent: props.vehicle.ui.accent }}>
+    <LoadingCar.Provider value={loadingCarOf(props.vehicle)}>
       <CruiseView key={props.vehicle.id} {...props} />
     </LoadingCar.Provider>
   );
