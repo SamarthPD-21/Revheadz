@@ -1,0 +1,48 @@
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  checks:
+    name: Types, tests, lint and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # next-env.d.ts and the route types are not in git, and tsc needs them.
+      - name: Generate the Next types
+        run: npx next typegen
+
+      - name: Check types
+        run: npx tsc --noEmit
+
+      - name: Run the tests
+        run: npx vitest run
+
+      - name: Lint
+        run: npx eslint .
+
+      # Not "npm run build": its prebuild script would run the tests again.
+      - name: Build
+        run: npx next build
