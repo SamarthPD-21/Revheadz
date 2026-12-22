@@ -7,6 +7,8 @@ import { trackEvent } from "../lib/analytics";
 import { playPreview, stopPreview, type PreviewSounds, type PreviewState } from "../lib/audio/preview";
 import { toggleFavourite, useStoredList } from "../lib/garageStore";
 import type { Spec } from "../lib/cruise/specs";
+import { readSlot } from "../lib/save/store";
+import { parseTrackBests, trackBestSlot } from "../lib/save/track";
 import type { Silhouette as Kind } from "../lib/vehicles/types";
 import { accentVars } from "../lib/ui/accentContrast";
 import { VehicleArtImage } from "./CarArt";
@@ -98,21 +100,17 @@ export function surpriseTarget<T>(shown: readonly T[], all: readonly T[]): T | n
   return pool[Math.floor(Math.random() * pool.length)];
 }
 
+/** The quarter-mile time in a record as it was stored before the save store. */
 export function parseQuarterMileBest(raw: string | null): number | null {
   try {
-    const ms: unknown = JSON.parse(raw ?? "null")?.["1/4"]?.ms;
-    return typeof ms === "number" && Number.isFinite(ms) && ms > 0 ? ms : null;
+    return parseTrackBests(JSON.parse(raw ?? "null"))?.["1/4"]?.ms ?? null;
   } catch {
     return null;
   }
 }
 
 export function readQuarterMileBest(id: string): number | null {
-  try {
-    return parseQuarterMileBest(localStorage.getItem(`revheadz:pb:${id}`));
-  } catch {
-    return null;
-  }
+  return readSlot(trackBestSlot(id)).value["1/4"]?.ms ?? null;
 }
 
 export type GarageLayout = "compact" | "detailed";

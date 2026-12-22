@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { shiftLightRpm } from "../lib/drag/race";
 import type { Tone } from "../lib/drag/rating";
+import { readSlot, writeSlot } from "../lib/save/store";
+import { recordTrackBests, shiftLogSlot, trackBestSlot, type TrackBests } from "../lib/save/track";
 import type { Simulation } from "../lib/sim/Simulation";
 import { DISTANCE_SPLITS, RunTimer, SPEED_SPLITS, type SplitResult } from "../lib/track/runTimer";
 import { ShiftLog, type LogEntry } from "../lib/track/shiftLog";
@@ -16,8 +18,6 @@ import { ShiftLights } from "./ShiftLights";
 import { Speedometer } from "./Speedometer";
 import { Tachometer } from "./Tachometer";
 
-type Bests = Record<string, SplitResult> & { top?: { ms: 0; kmh: number } };
-
 const LIGHTS_OFF: SceneCar["lights"] = { stage: false, ambers: [false, false, false, false], green: false, red: false, win: false };
 /** The splits a phone shows without expanding the panel. */
 const HEADLINE = new Set(["0-100", "1/4"]);
@@ -25,22 +25,6 @@ const GATES = DISTANCE_SPLITS.map((d) => ({ m: d.m, label: d.label.toUpperCase()
 /** Splits that go on the time slip (100-200 is a rolling split, not a step of the run). */
 const SLIP_SPLITS = new Set(["0-100", "0-200", "0-300", ...DISTANCE_SPLITS.map((d) => d.id)]);
 const LABELS: Record<string, string> = Object.fromEntries([...SPEED_SPLITS, ...DISTANCE_SPLITS].map((s) => [s.id, s.label]));
-const LOG_KEY = "revheadz:shiftlog";
-
-const loadBests = (id: string): Bests => {
-  try {
-    return JSON.parse(localStorage.getItem(`revheadz:pb:${id}`) ?? "{}") as Bests;
-  } catch {
-    return {};
-  }
-};
-const saveBests = (id: string, b: Bests) => {
-  try {
-    localStorage.setItem(`revheadz:pb:${id}`, JSON.stringify(b));
-  } catch {
-    /* private mode */
-  }
-};
 const secs = (ms: number | undefined) => (ms === undefined ? "–" : (ms / 1000).toFixed(ms < 10000 ? 3 : 2));
 
 interface Panel {
@@ -79,7 +63,9 @@ export function TrackView({ sim, vehicle, subscribe, maxKmh, timeOfDay }: Props)
     timeRef.current = timeOfDay;
   }, [timeOfDay]);
   const [panel, setPanel] = useState<Panel>({ results: {}, top: 0, running: false, armed: true, fresh: [] });
-  const [bests, setBests] = useState<Bests>({});
+  const [bests, setBests] = useState<TrackBests>({});
+  // the draw loop adds to these, so a save never happens inside a state update
+  const bestsRef = useRef<TrackBests>({});
   // the headline splits by default; the rest on request
   const [all, setAll] = useState(false);
   const [slip, setSlip] = useState<LogEntry[]>([]);
@@ -89,16 +75,15 @@ export function TrackView({ sim, vehicle, subscribe, maxKmh, timeOfDay }: Props)
   const [cue] = useState(() => shiftLightRpm(vehicle));
 
   useEffect(() => {
-    /* eslint-disable react-hooks/set-state-in-effect -- one-time restore from storage */
-    setBests(loadBests(vehicle.id));
-    try {
-      const on = localStorage.getItem(LOG_KEY) !== "0";
-      setLogOn(on);
-      logOnRef.current = on;
-    } catch {
-      /* private mode */
+    // one-time restore from storage
+    bestsRef.current = readSlot(trackBestSlot(vehicle.id)).value;
+    setBests(bestsRef.current);
+    const log = readSlot(shiftLogSlot);
+    // without storage, keep what was chosen on this visit
+    if (log.status !== "blocked") {
+      setLogOn(log.value);
+      logOnRef.current = log.value;
     }
-    /* eslint-enable react-hooks/set-state-in-effect */
   }, [vehicle.id]);
 
   const toggleLog = () => {
@@ -106,11 +91,7 @@ export function TrackView({ sim, vehicle, subscribe, maxKmh, timeOfDay }: Props)
     setLogOn(on);
     logOnRef.current = on;
     if (!on) setPops([]);
-    try {
-      localStorage.setItem(LOG_KEY, on ? "1" : "0");
-    } catch {
-      /* private mode */
-    }
+    writeSlot(shiftLogSlot, on);
   };
 
   useEffect(() => {
@@ -135,6 +116,11 @@ export function TrackView({ sim, vehicle, subscribe, maxKmh, timeOfDay }: Props)
       const id = ++popId;
       setPops((ps) => [...ps.slice(-2), { ...p, id }]);
       timers.add(window.setTimeout(() => setPops((ps) => ps.filter((q) => q.id !== id)), 1700));
+    };
+
+    const record = (run: Record<string, SplitResult>) => {
+      bestsRef.current = recordTrackBests(vehicle.id, bestsRef.current, run);
+      setBests(bestsRef.current);
     };
 
     const off = subscribe((e) => {
@@ -164,15 +150,7 @@ export function TrackView({ sim, vehicle, subscribe, maxKmh, timeOfDay }: Props)
       if (done.length || timer.running !== wasRunning || timer.armed !== wasArmed) {
         if (timer.running && !wasRunning) fresh = [];
         // the run just ended: its top speed is settled now
-        if (wasRunning && !timer.running) {
-          const top = timer.topKmh;
-          setBests((b) => {
-            if ((b.top?.kmh ?? 0) >= top) return b;
-            const next: Bests = { ...b, top: { ms: 0, kmh: top } };
-            saveBests(vehicle.id, next);
-            return next;
-          });
-        }
+        if (wasRunning && !timer.running) record({ top: { ms: 0, kmh: timer.topKmh } });
         for (const id of done) {
           if (!SLIP_SPLITS.has(id)) continue;
           const r = timer.results[id];
@@ -185,21 +163,7 @@ export function TrackView({ sim, vehicle, subscribe, maxKmh, timeOfDay }: Props)
         setPanel({ results: { ...timer.results }, top: timer.topKmh, running: timer.running, armed: timer.armed, fresh });
         if (timer.running) setSlip([...log.entries]);
         // a finished split may be a personal best
-        if (done.length) {
-          setBests((b) => {
-            const next: Bests = { ...b };
-            let changed = false;
-            for (const id of done) {
-              const r = timer.results[id];
-              if (!next[id] || r.ms < next[id].ms) {
-                next[id] = r;
-                changed = true;
-              }
-            }
-            if (changed) saveBests(vehicle.id, next);
-            return changed ? next : b;
-          });
-        }
+        if (done.length) record(timer.results);
       }
       const w = canvas.clientWidth;
       const ht = canvas.clientHeight;
