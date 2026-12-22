@@ -1,5 +1,7 @@
 import { roadPuddle, weatherAt } from "../lib/cruise/forecast";
 import * as THREE from "three";
+import { gripUnder, groundUnder, type GripConditions } from "../lib/cruise/grip";
+import type { Footing } from "../lib/cruise/ground";
 import { surfaceGrip } from "../lib/cruise/handling";
 import { describe, expect, it } from "vitest";
 import { drivingSeason, freshSnow, snowfallGrip, SEASONS, winterGrip } from "../lib/cruise/seasons";
@@ -9,6 +11,14 @@ import { DEFAULTS } from "../components/cruise/settings";
 import { treeGeometry } from "../components/cruise/trees";
 import { chassisOf, tractionLimit } from "../lib/cruise/handling";
 import { loadConfig } from "./helpers";
+
+/** The surface and grip at (100, 40) for a car on decent road tyres. */
+const chassis = { ...chassisOf(loadConfig("supra_mk4"), 4.5), tyre: 1.1, offRoad: 0.7 };
+function under(footing: Footing, conditions: GripConditions) {
+  const ground = groundUnder(footing, chassis, 100, 40, conditions, { name: "", mu: 0, loose: false });
+  return { ...ground, grip: gripUnder(ground, footing, chassis, 100, 40, conditions, false, 0, 0) };
+}
+const onRoad = (): Footing => ({ y: 0, road: true, s: 0, d: 0, dry: 0.2, depth: 0 });
 
 describe("Cruise seasons", () => {
   it("turns fixed and changing winter precipitation into dry snowfall", () => {
@@ -89,14 +99,9 @@ describe("Cruise seasons", () => {
       expect(packed * snowfallGrip(cover)).toBeLessThan(packed);
       expect(packed * snowfallGrip(cover)).toBeGreaterThan(packed * 0.9);
     }
-    const scene = Object.assign(Object.create(CruiseScene.prototype), {
-      footing: { road: true, depth: 0, dry: 0.2 }, chassis: { tyre: 1.1, offRoad: 0.7 },
-      atmo: { light: { wet: 0 } }, weather: weatherAt("rain", 42, 600, "winter"),
-      season: "winter", snowCover: 0, fx: 100, fz: 40, heave: { velocity: 0 }, prevV: 0, airborne: false,
-    });
-    const packed = scene.grip();
-    scene.snowCover = cover;
-    expect(scene.grip()).toBeLessThan(packed);
+    const winter = { wet: weatherAt("rain", 42, 600, "winter").wet, lightWet: 0, winter: true, snowCover: 0 };
+    const packed = under(onRoad(), winter).grip;
+    expect(under(onRoad(), { ...winter, snowCover: cover }).grip).toBeLessThan(packed);
   });
 
   it("starts in summer and keeps the chosen season until cycling is enabled", () => {
@@ -120,20 +125,17 @@ describe("Cruise seasons", () => {
   });
 
   it("feeds snow through the live surface and loose-ground grip path", () => {
-    const scene = Object.assign(Object.create(CruiseScene.prototype), {
-      footing: { road: true, depth: 0, dry: 0.2 },
-      chassis: { tyre: 1.1, offRoad: 0.7 }, atmo: { light: { wet: 0 } }, weather: { wet: 0 }, heave: { velocity: 0 }, prevV: 0,
-      season: "summer", fx: 100, fz: 40, airborne: false,
-    });
-    const summer = scene.grip();
-    scene.season = "winter";
-    expect(scene.grip()).toBeLessThan(summer);
-    expect(scene.ground().name).toBe("Packed snow / ice");
-    scene.footing.road = false;
-    expect(scene.ground().loose).toBe(true);
-    expect(scene.grip()).toBeCloseTo(surfaceGrip(scene.chassis, winterGrip(0.7, false, 100, 40), true));
-    scene.footing.depth = 0.4;
-    expect(scene.ground().name).toBe("Water");
+    const footing = onRoad();
+    const conditions = { wet: 0, lightWet: 0, winter: false, snowCover: 0 };
+    const summer = under(footing, conditions).grip;
+    conditions.winter = true;
+    expect(under(footing, conditions).grip).toBeLessThan(summer);
+    expect(under(footing, conditions).name).toBe("Packed snow / ice");
+    footing.road = false;
+    expect(under(footing, conditions).loose).toBe(true);
+    expect(under(footing, conditions).grip).toBeCloseTo(surfaceGrip(chassis, winterGrip(0.7, false, 100, 40), true));
+    footing.depth = 0.4;
+    expect(under(footing, conditions).name).toBe("Water");
   });
 
   it("lets rally tyres and all-wheel drive retain more winter traction than slicks", () => {

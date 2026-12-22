@@ -13,17 +13,18 @@ import { BEAM_ANGLE, BEAM_DECAY, BEAM_PENUMBRA, BEAM_PROFILES, adaptGlare, headl
 import { NightRoad } from "./nightRoad";
 import { DistantLights } from "./distantLights";
 import * as THREE from "three";
-import { drivingSeason, freshSnow, snowfallGrip, winterGrip, type Season } from "../../lib/cruise/seasons";
+import { drivingSeason, freshSnow, type Season } from "../../lib/cruise/seasons";
 import { compileInSceneTarget, dropPostDepth, pinSceneTarget, setSceneSamples } from "./composerTargets";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
-import { bumpContact, roughHeight, stepSpring } from "../../lib/cruise/suspension";
+import { roughHeight, stepSpring } from "../../lib/cruise/suspension";
 import { easeHour, hourArc, HOURS_PER_S } from "../../lib/cruise/hourTransition";
-import { FIXED_WEATHER, forecastCloud, forecastPace, roadPuddle, weatherAt, wetGrip } from "../../lib/cruise/forecast";
+import { FIXED_WEATHER, forecastCloud, forecastPace, weatherAt } from "../../lib/cruise/forecast";
 import { mulberry32 } from "../../lib/cruise/noise";
 import { GroundProbe, type Footing } from "../../lib/cruise/ground";
-import { UNDERSTEER, brakeLimit, chassisOf, looseResistance, stepHandling, surfaceGrip, steerLock, tractionLimit, type Aids, type Chassis, type Motion } from "../../lib/cruise/handling";
+import { gripUnder, groundUnder, type GripConditions, type Ground } from "../../lib/cruise/grip";
+import { UNDERSTEER, brakeLimit, chassisOf, looseResistance, stepHandling, steerLock, tractionLimit, type Aids, type Chassis, type Motion } from "../../lib/cruise/handling";
 import { railCheck, railResult, type RailCar, type RailResult } from "../../lib/cruise/railContact";
 import { ROAD_VERSION, LANE_OFFSET, roadHalfAt, WATER_Y, rightOf, type RoadPoint } from "../../lib/cruise/road";
 import { ResolutionGovernor } from "../../lib/cruise/resolution";
@@ -110,6 +111,8 @@ const tmpV = new THREE.Vector3();
 /** The car as handed to the rail check, and what came of it: both filled in afresh each step. */
 const railCar: RailCar = { x: 0, z: 0, yaw: 0, width: 0, length: 0, bike: false };
 const railHit = railResult();
+const gripConditions: GripConditions = { wet: 0, lightWet: 0, winter: false, snowCover: 0 };
+const groundNow: Ground = { name: "Tarmac", mu: 1, loose: false };
 /** Tyre rubber on tarmac, and ruts torn into the ground. */
 const RUBBER = srgbColor(0.03, 0.03, 0.035);
 const RUT = srgbColor(0.16, 0.12, 0.08);
@@ -868,23 +871,23 @@ export class CruiseScene {
     this.carRoot.position.y += this.roadFeedback.bump + this.roadFeedback.rumble * 0.002 * Math.sin(this.s * Math.PI * 2 / 0.8);
   }
 
-  /** What's under the tyres, and its grip for an ordinary road tyre. */
-  private ground(): { name: string; mu: number; loose: boolean } {
-    const f = this.footing;
-    if (!f) return { name: "Tarmac", mu: 1, loose: false };
-    if (f.depth > 0.05) return { name: "Water", mu: 0.35, loose: true };
-    if (this.season === "winter") return { name: f.road ? "Packed snow / ice" : "Loose snow", mu: winterGrip(this.chassis.offRoad, f.road, this.fx, this.fz) * snowfallGrip(this.snowCover ?? 0), loose: !f.road };
-    if (f.road) return this.atmo.light.wet > 0.05 ? { name: "Wet tarmac", mu: 1, loose: false } : { name: "Tarmac", mu: 1, loose: false };
-    // grass grips better than loose dry dirt and sand
-    return f.dry > 0.6 ? { name: "Dirt", mu: 0.55, loose: true } : { name: "Grass", mu: 0.64 - 0.1 * f.dry, loose: true };
+  /** The weather and season the tyres are in now. Reused: each call writes over the last one's. */
+  private conditions(): GripConditions {
+    gripConditions.wet = this.weather.wet;
+    gripConditions.lightWet = this.atmo.light.wet;
+    gripConditions.winter = this.season === "winter";
+    gripConditions.snowCover = this.snowCover;
+    return gripConditions;
+  }
+
+  /** What's under the tyres. Reused: each call writes over the last one's. */
+  private ground(): Ground {
+    return groundUnder(this.footing, this.chassis, this.fx, this.fz, this.conditions(), groundNow);
   }
 
   /** Grip under this car's tyres: the surface's, times what its tyres make of it. */
   private grip(): number {
-    if (this.airborne) return 0.02; // nothing to grip in the air: the wheels spin free
-    const g = this.ground();
-    const standing = this.footing?.road ? roadPuddle(this.weather.wet, this.fx, this.fz) : this.footing?.depth ?? 0;
-    return surfaceGrip(this.chassis, g.mu, g.loose) * wetGrip(this.weather.wet, g.loose, standing) * bumpContact(this.heave.velocity, this.prevV);
+    return gripUnder(this.ground(), this.footing, this.chassis, this.fx, this.fz, gripConditions, this.airborne, this.heave.velocity, this.prevV);
   }
 
   /**
