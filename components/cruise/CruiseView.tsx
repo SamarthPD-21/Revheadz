@@ -49,7 +49,7 @@ import { DriveHintControls, DriveHints } from "./DriveHints";
 import hintStyles from "./DriveHints.module.css";
 import { isPlainEscape, SettingsPanel } from "./SettingsPanel";
 import { CAMERA_LABEL, cameraModeOf, nextCameraMode } from "./cameraMode";
-import { drawMinimap, minimapScratch } from "./minimap";
+import { HudWriter, type ClusterSample, type GripSample, type MapOptions } from "./hudWriter";
 import { Odometer } from "./Odometer";
 import { DEFAULTS, graphicsOf, presetOf, type Settings } from "./settings";
 import { NO_STEER, steerHold, type SteerHeld } from "./touchSteer";
@@ -194,45 +194,7 @@ function createRig(vehicle: VehicleConfig, onPending: (p: boolean) => void) {
   return { sim, audio, ambience, input, press, subscribe, shiftUp, shiftDown, neutral, gear, carAids, setStartBlocked };
 }
 
-/** How long speed, gear and RPM stay at full strength after the last sign the car is being driven. */
-export const CLUSTER_HOLD_MS = 3500;
-/** A slide, an impact or the limiter keeps them bright a little longer than plain input does. */
-export const CLUSTER_WARNING_HOLD_MS = 2500;
-
-export interface ClusterSample {
-  running: boolean;
-  throttle: number;
-  brake: number;
-  speedKmh: number;
-  rpm: number;
-  limiterRpm: number;
-  slide: number;
-  wheelspin: number;
-  locked: boolean;
-  stability: boolean;
-}
-
-/** Keyboard, touch, controller and autopilot all end up as throttle or brake on the sim input. */
-export function clusterInputHeld(s: ClusterSample): boolean {
-  return Math.abs(s.speedKmh) > 3 || (s.running && (s.throttle > 0.05 || s.brake > 0.05));
-}
-
-export function clusterWarning(s: ClusterSample): boolean {
-  return s.running && (s.locked || s.stability || s.slide > 0.35 || s.wheelspin > 0.2 ||
-    (s.limiterRpm > 0 && s.rpm >= s.limiterRpm * 0.97));
-}
-
-/** The moment up to which the cluster stays at full strength; an impact or limiter event passes `forced`. */
-export function clusterHoldUntil(now: number, until: number, s: ClusterSample, forced = false): number {
-  if (forced || clusterWarning(s)) return Math.max(until, now + CLUSTER_WARNING_HOLD_MS);
-  if (clusterInputHeld(s)) return Math.max(until, now + CLUSTER_HOLD_MS);
-  return until;
-}
-
-/** The cluster may dim with the rest of the HUD only once nothing has asked for it. */
-export function clusterIdleEligible(now: number, until: number): boolean {
-  return now >= until;
-}
+export { CLUSTER_HOLD_MS, CLUSTER_WARNING_HOLD_MS, clusterHoldUntil, clusterIdleEligible, clusterInputHeld, clusterWarning, type ClusterSample } from "./hudWriter";
 
 /**
  * Cruise: drive one of the garage's machines down an endless road through changing country,
@@ -299,7 +261,6 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   const [renderScale, setRenderScale] = useState(1);
   const [idle, setIdle] = useState(false);
   const [clusterLive, setClusterLive] = useState(true);
-  const clusterUntil = useRef(0);
   const clusterForce = useRef(false);
   const clusterLiveRef = useRef(true);
   const [hidden, setHidden] = useState(false);
@@ -376,6 +337,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   const mapRef = useRef<HTMLCanvasElement>(null);
   /** The "turn around" banner (set straight from the frame loop, not through React). */
   const warnRef = useRef<HTMLDivElement>(null);
+  const hudRef = useRef<HudWriter | null>(null);
   /** This car's distance in the journey, km (counted every frame, shown a few times a second). */
   const [odo, setOdo] = useState(0);
   const [stalled, setStalled] = useState(false);
@@ -749,6 +711,18 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       running: false, throttle: 0, brake: 0, speedKmh: 0, rpm: 0, limiterRpm: vehicle.engine.limiterRpm,
       slide: 0, wheelspin: 0, locked: false, stability: false,
     };
+    const mapOptions: MapOptions = { accent: journeyAccentRef.current, reverse: false, previousS: 0 };
+    const gripSample: GripSample = {
+      get surface() { return scene.gripInfo; },
+      get wheelspin() { return sim.state.wheelspin ?? 0; },
+      get slide() { return scene.surface.slide; },
+      get locked() { return Boolean(sim.state.locked); },
+      get abs() { return Boolean(sim.state.abs); },
+      get tc() { return (settingsRef.current.aidsAsBuilt ? scene.carAids : settingsRef.current.aids).tc; },
+      get stability() { return scene.escActive; },
+    };
+    const hud = (hudRef.current ??= new HudWriter({ warning: () => warnRef.current, map: () => mapRef.current, grip: () => gripRef.current }));
+    hud.restart();
     const hold = new SpeedHold();
     // back where you left off, on the same road
     const bench = benchOf();
@@ -765,13 +739,11 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     flowRef.current = new Flow();
     const drive = driveRef.current;
     const flow = flowRef.current;
-    const mapScratch = minimapScratch();
     let advice = 100;
     let lastAdvice = -Infinity;
     const initialKm = totalKm(journey);
     let previousKm = initialKm;
     let rewardLevel = ACCENTS.filter((a) => journey.bestFlow >= a.seconds).length;
-    let lastMap = 0;
     let suppressed = false;
     let presentationAt = Infinity;
     const toast = toastRef.current;
@@ -822,7 +794,6 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     const gate = new FrameGate();
     let frames = 0;
     let fpsAt = performance.now();
-    let lastGrip = 0;
     let filteredSteer = 0;
     let lastRumble = 0;
     const rumbleOptions = { duration: 90, startDelay: 0, weakMagnitude: 0.18, strongMagnitude: 0.08 };
@@ -926,21 +897,11 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         presentationAt = now + OVERLAY_SETTLE_MS;
       }
       if (!scene.paused && !reverse && scene.s + 100 < previousS) announcements.reset();
-      // heading back down the road, or up to where it's closed: tell them to turn round
-      const warnEl = warnRef.current;
-      if (warnEl && warnEl.dataset.kind !== (scene.warning ?? "")) {
-        warnEl.dataset.kind = scene.warning ?? "";
-        warnEl.lastElementChild!.textContent = scene.warning === "closed" ? "Road closed behind you. Turn around" : scene.warning === "wrong-way" ? "Wrong way. Turn around" : "";
-      }
-      // the map, fifteen times a second
-      if (mapRef.current && now - lastMap > 66) {
-        lastMap = now;
-        const landmarkAt = scene.timings.start();
-        scene.journeyScenery.update(scene.s, 0.5);
-        scene.timings.end("landmarks", landmarkAt);
-        const forward = !scene.paused && !reverse && scene.journeyOnRoad && scene.s > previousS;
-        drawMinimap(mapRef.current, scene.route(), journeyAccentRef.current, scene.journeyScenery.landmarks, forward, mapScratch);
-      }
+      hud.warning(scene.warning);
+      mapOptions.accent = journeyAccentRef.current;
+      mapOptions.reverse = reverse;
+      mapOptions.previousS = previousS;
+      hud.map(now, scene, mapOptions);
       // a knock against a guardrail costs the speed it cost, and sounds like it
       const hit = scene.takeImpact();
       if (hit) {
@@ -958,10 +919,9 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         clusterSample.wheelspin = sim.state.wheelspin ?? 0;
         clusterSample.locked = Boolean(sim.state.locked);
         clusterSample.stability = scene.escActive;
-        clusterUntil.current = clusterHoldUntil(now, clusterUntil.current, clusterSample, Boolean(hit) || clusterForce.current);
-        clusterForce.current = false;
       }
-      const live = !clusterIdleEligible(now, clusterUntil.current);
+      const live = hud.cluster(now, scene.paused ? null : clusterSample, Boolean(hit) || clusterForce.current);
+      if (!scene.paused) clusterForce.current = false;
       if (live !== clusterLiveRef.current) {
         clusterLiveRef.current = live;
         setClusterLive(live);
@@ -1014,28 +974,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         journey.bestFlow = Math.max(journey.bestFlow, drive.bestFlow);
       }
       if (earned) saveJourney(undefined, journey);
-      // grip readout: what's underfoot, how grippy it is for this car, and any wheelspin or slide
-      const gripEl = gripRef.current;
-      if (gripEl && now - lastGrip > 120) {
-        lastGrip = now;
-        const g = scene.gripInfo;
-        const spin = (sim.state.wheelspin ?? 0) > 0.2;
-        const slide = scene.surface.slide > 0.35;
-        const text = `${g.name} grip ×${g.factor.toFixed(2)}`;
-        if (gripEl.dataset.text !== text) {
-          gripEl.dataset.text = text;
-          gripEl.firstChild!.textContent = text;
-        }
-        const warn = sim.state.locked ? "Wheels locked" : spin ? "Wheelspin" : slide ? "Sliding" : "";
-        if (gripEl.dataset.warn !== warn) {
-          gripEl.dataset.warn = warn;
-          (gripEl.children[1] as HTMLElement).textContent = warn;
-        }
-        // the dash lights: each one flickers on while its aid is working
-        const lights = gripEl.lastElementChild as HTMLElement;
-        const on = [sim.state.abs, (s.aidsAsBuilt ? scene.carAids : s.aids).tc && (sim.state.wheelspin ?? 0) > 0.04, scene.escActive];
-        on.forEach((lit, i) => (lights.children[i] as HTMLElement).classList.toggle("lit", Boolean(lit)));
-      }
+      hud.grip(now, gripSample);
       // the slow-moving numbers on screen: a few times a second is plenty
       if (now - lastUi > 400) {
         lastUi = now;
