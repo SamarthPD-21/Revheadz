@@ -24,7 +24,7 @@ import { FIXED_WEATHER, forecastCloud, forecastPace, roadPuddle, weatherAt, wetG
 import { mulberry32 } from "../../lib/cruise/noise";
 import { GroundProbe, type Footing } from "../../lib/cruise/ground";
 import { UNDERSTEER, brakeLimit, chassisOf, looseResistance, stepHandling, surfaceGrip, steerLock, tractionLimit, type Aids, type Chassis, type Motion } from "../../lib/cruise/handling";
-import { barrierAt } from "../../lib/cruise/barriers";
+import { railCheck, railResult, type RailCar, type RailResult } from "../../lib/cruise/railContact";
 import { ROAD_VERSION, LANE_OFFSET, roadHalfAt, WATER_Y, rightOf, type RoadPoint } from "../../lib/cruise/road";
 import { ResolutionGovernor } from "../../lib/cruise/resolution";
 import { Landscape } from "../../lib/cruise/terrain";
@@ -107,6 +107,9 @@ export interface Look {
 const G = 9.81;
 const srgbColor = (r: number, g: number, b: number) => new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace);
 const tmpV = new THREE.Vector3();
+/** The car as handed to the rail check, and what came of it: both filled in afresh each step. */
+const railCar: RailCar = { x: 0, z: 0, yaw: 0, width: 0, length: 0, bike: false };
+const railHit = railResult();
 /** Tyre rubber on tarmac, and ruts torn into the ground. */
 const RUBBER = srgbColor(0.03, 0.03, 0.035);
 const RUT = srgbColor(0.16, 0.12, 0.08);
@@ -199,7 +202,6 @@ export class CruiseScene {
   private readonly rubberAt = new THREE.Vector3();
   /** The car's offset across the road last step (to tell which way it crossed a rail line). */
   private lastD = NaN;
-  private readonly railFooting = { y: 0, road: false, s: 0, d: 0, dry: 0, depth: 0 };
   private cameraRoof = 1.8;
   private readonly bonnetEye = new THREE.Vector3(1, 1.4, 0);
   private readonly aheadBends: { curvature: number; at: number }[] = [];
@@ -977,86 +979,38 @@ export class CruiseScene {
   }
 
   /**
-   * The guardrails, solid. If this step would carry the car through one (from the road, or
-   * from the fields behind it) it stops at the rail: the speed along the rail is kept (less
-   * the scrape), the speed into it is lost bar a small bounce, and the car is turned to glance
-   * off along it. Sparks fly, the picture jolts, and the knock is handed to the engine.
+   * Holds this step to the guardrails (see railContact) and takes on what came of it: the car is
+   * turned to glance off, sparks fly, the picture jolts, and the knock is handed to the engine.
    * Returns where the car ends up, or null if it hit nothing.
    */
   private railCheck(nx: number, nz: number, wx: number, wz: number, v: number): [number, number] | null {
-    const start = this.probe.at(this.fx, this.fz, this.railFooting);
-    this.lastD = start.d;
-    const steps = Math.max(1, Math.ceil(Math.hypot(nx - this.fx, nz - this.fz)));
-    for (let i = 1; i <= steps; i++) {
-      const t = i / steps;
-      const hit = this.railContact(this.fx + (nx - this.fx) * t, this.fz + (nz - this.fz) * t, wx, wz, v);
-      if (hit) return hit;
-    }
-    return null;
-  }
-
-  private railContact(nx: number, nz: number, wx: number, wz: number, v: number): [number, number] | null {
-    const f = this.probe.at(nx, nz, this.railFooting);
-    const was = this.lastD;
-    this.lastD = f.d;
-    if (!Number.isFinite(f.d) || !Number.isFinite(was)) return null;
-    const side = (Math.abs(was) > 0.01 ? Math.sign(was) : Math.sign(f.d)) as 1 | -1;
-    if (!this.world.barriers.has(f.s, side)) return null;
-    const p = this.land.road.at(f.s, this.pt);
-    const angle = this.yaw - p.heading;
-    const half = this.chassis.bike ? 0.4 : Math.abs(Math.cos(angle)) * this.car.width / 2 + Math.abs(Math.sin(angle)) * this.car.length / 2 + 0.08;
-    const inner = barrierAt(f.s) - half;
-    const outer = barrierAt(f.s) + half;
-    const a0 = Math.abs(was);
-    const a1 = side * f.d; // how far out on that side it would be
-    let target: number;
-    if (a0 < outer && a1 > inner) target = inner;
-    else if (a0 >= outer && a1 < outer) target = outer;
-    else return null;
-    const rx = -Math.sin(p.heading), rz = Math.cos(p.heading);
-    // the road's outward direction on that side, and along it
-    const ox = rx * side;
-    const oz = rz * side;
-    const tx = Math.cos(p.heading);
-    const tz = Math.sin(p.heading);
-    const into = (wx * ox + wz * oz) * (target === inner ? 1 : -1); // speed towards the rail
-    const along = wx * tx + wz * tz;
-    const speed = Math.max(0.1, Math.hypot(wx, wz));
-    // stay on the right side of it
-    const push = (target - a1) * side;
-    const cx = nx + rx * push;
-    const cz = nz + rz * push;
-    this.lastD = Number.isFinite(f.d) ? f.d + push : f.d;
-    if (into > 0) {
-      // the speed into the rail is gone (a little bounces back); a glancing scrape costs hardly
-      // anything along it, a hard hit more
-      const keep = Math.abs(along) * (0.97 - Math.min(0.3, into * 0.015));
-      const back = -into * 0.08 * (target === inner ? 1 : -1);
-      const vx2 = tx * along * (keep / Math.max(0.1, Math.abs(along))) + ox * back;
-      const vz2 = tz * along * (keep / Math.max(0.1, Math.abs(along))) + oz * back;
-      // glance off: the nose eases round towards where it's now going (see drive), a little
-      // way back from the rail so it doesn't grind along it
-      const off = target === inner ? -1 : 1;
-      if (Math.hypot(vx2, vz2) > 1) this.glance = { yaw: Math.atan2(vz2 + oz * off * 0.6, vx2 + ox * off * 0.6), t: 0.35 };
+    railCar.x = this.fx;
+    railCar.z = this.fz;
+    railCar.yaw = this.yaw;
+    railCar.width = this.car.width;
+    railCar.length = this.car.length;
+    railCar.bike = this.chassis.bike;
+    const hit = railCheck(railHit, railCar, this.probe, this.land.road, this.world.barriers, nx, nz, wx, wz, v);
+    this.lastD = railHit.lastD;
+    if (!hit) return null;
+    if (railHit.struck) {
+      if (railHit.glance) this.glance = { yaw: railHit.glanceYaw, t: 0.35 };
       this.motion.vy *= 0.4;
       this.motion.r *= 0.4;
-      const share = Math.min(1, Math.hypot(vx2, vz2) / speed);
-      // a scrape at a shallow angle is just that: no knock through the car
-      const knock = into < 1.5 ? 0 : into;
-      this.impact = { share: Math.min(this.impact?.share ?? 1, share), strength: Math.max(this.impact?.strength ?? 0, knock) };
-      this.jolt = Math.max(this.jolt, Math.min(1, knock * knock / 400));
-      // sparks off the steel where it touched
-      const sparks = Math.min(40, 2 + into * 3 + v * 0.1);
-      const at = new THREE.Vector3(cx + ox * half * (target === inner ? 1 : -1), 0, cz + oz * half * (target === inner ? 1 : -1));
-      at.y = this.probe.at(at.x, at.z).y + 0.5;
-      for (let i = 0; i < sparks; i++) {
-        const r = () => (this.rand() - 0.5) * 2;
-        this.puffs.emit(at.x, at.y, at.z, tx * along * 0.4 + r() * 2.5, 1.5 + this.rand() * 3, tz * along * 0.4 + r() * 2.5, 0.25 + this.rand() * 0.3, 0.06, SPARK, 1);
-      }
+      this.impact = { share: Math.min(this.impact?.share ?? 1, railHit.share), strength: Math.max(this.impact?.strength ?? 0, railHit.strength) };
+      this.jolt = Math.max(this.jolt, railHit.jolt);
+      this.railSparks(railHit);
     }
-    this.railPosition[0] = cx;
-    this.railPosition[1] = cz;
+    this.railPosition[0] = railHit.x;
+    this.railPosition[1] = railHit.z;
     return this.railPosition;
+  }
+
+  private railSparks({ sparkX, sparkY, sparkZ, along, dirX, dirZ, sparks }: RailResult): void {
+    const r = () => (this.rand() - 0.5) * 2;
+    for (let i = 0; i < sparks; i++) {
+      this.puffs.emit(sparkX, sparkY, sparkZ, dirX * along * 0.4 + r() * 2.5, 1.5 + this.rand() * 3, dirZ * along * 0.4 + r() * 2.5, 0.25 + this.rand() * 0.3, 0.06, SPARK, 1);
+    }
   }
 
   /**

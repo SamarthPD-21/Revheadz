@@ -466,7 +466,7 @@ describe("camera collision sequences", () => {
       Object.assign(scene, {
         land, probe, world: { barriers }, chassis, motion, pt: { ...p },
         fx: p.x - Math.sin(p.heading) * d, fz: p.z + Math.cos(p.heading) * d,
-        railFooting: {}, railPosition: [0, 0], lastD: d, impact: null, glance: null,
+        railPosition: [0, 0], lastD: d, impact: null, glance: null,
         puffs: { emit() {} },
       });
       state.yaw = p.heading + (script === "head-on" ? Math.PI / 2 : 0.3);

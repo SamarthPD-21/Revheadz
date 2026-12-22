@@ -69,7 +69,6 @@ function neutral() {
     skids: { lay() {} },
     rubberAt: new Vector3(),
     lastD: NaN,
-    railFooting: footing(),
     cameraRoof: 1.8,
     bonnetEye: new Vector3(1, 1.4, 0),
     aheadBends: [] as { curvature: number; at: number }[],
