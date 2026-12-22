@@ -1,0 +1,177 @@
+{
+  "amg_c63": {
+    "card": "ff23aa684a",
+    "model": "26930f4246",
+    "sounds": "40b5475839"
+  },
+  "audi_r8_v10": {
+    "card": "9579a7872b",
+    "model": "24ddf79570",
+    "sounds": "3086f911de"
+  },
+  "aventador_svj": {
+    "card": "14c9a6526f",
+    "model": "1718234b3c",
+    "sounds": "c073b16e7f"
+  },
+  "bmw_m3_e46": {
+    "card": "e869f5cc7c",
+    "model": "e4387a02d6",
+    "sounds": "14619e6d7c"
+  },
+  "boxer4_rally": {
+    "card": "2dd6724875",
+    "model": "1051641155",
+    "sounds": "23e2cbe049"
+  },
+  "bugatti_chiron": {
+    "card": "32c4f4cdfc",
+    "model": "d71bece0e7",
+    "sounds": "0c50ae60cb"
+  },
+  "corvette_z06": {
+    "card": "28859f5d40",
+    "model": "3d3f972ff0",
+    "sounds": "6b86448350"
+  },
+  "ferrari_f2004": {
+    "card": "c91f2d4f10",
+    "model": "155a460cc7",
+    "sounds": "cc79519329"
+  },
+  "ferrari_f40": {
+    "card": "003ef82ac3",
+    "model": "091e579c95",
+    "sounds": "52285d7af9"
+  },
+  "flat6_sports": {
+    "card": "eef679306c",
+    "model": "e7ff17f284",
+    "sounds": "6671b41edb"
+  },
+  "gp_racer": {
+    "card": "dca39860d7",
+    "model": "02b1caff69",
+    "sounds": "b447baf982"
+  },
+  "gt_racer": {
+    "card": "aa550388b7",
+    "model": "08fbad0aac",
+    "sounds": "141e89b01e"
+  },
+  "hellcat": {
+    "card": "3f403fc2ae",
+    "model": "464718a7df",
+    "sounds": "006a3df2c1"
+  },
+  "honda_s2000": {
+    "card": "ff7c86c1ee",
+    "model": "5fabe1ae44",
+    "sounds": "d55fa90201"
+  },
+  "hot_hatch": {
+    "card": "23278229c2",
+    "model": "4dd1a4df20",
+    "sounds": "63d2ca653d"
+  },
+  "jdm_i6_turbo": {
+    "card": "16766c99fb",
+    "model": "0efdb3b9b5",
+    "sounds": "a14af6d88c"
+  },
+  "lexus_lfa": {
+    "card": "e6c1a6b156",
+    "model": "0fc348687b",
+    "sounds": "d61fc9df51"
+  },
+  "muscle_v8": {
+    "card": "3f7b5b0a1a",
+    "model": "4c7920b854",
+    "sounds": "b2a3a65167"
+  },
+  "mustang_gt": {
+    "card": "50442199be",
+    "model": "257d33f034",
+    "sounds": "b171aa1bb1"
+  },
+  "ninja_h2": {
+    "card": "42ccef937b",
+    "model": "a0208be154",
+    "sounds": "900fde6f07"
+  },
+  "pagani_zonda": {
+    "card": "45ef62b92f",
+    "model": "b5d103a6e3",
+    "sounds": "0780e4d955"
+  },
+  "panigale_v4": {
+    "card": "cd51275036",
+    "model": "19394ef3e4",
+    "sounds": "99752c6c68"
+  },
+  "porsche_gt3rs": {
+    "card": "769277d3a4",
+    "model": "6fa7b60252",
+    "sounds": "f3668e7ade"
+  },
+  "rotary_twin": {
+    "card": "674d3d6bda",
+    "model": "07d92ac27e",
+    "sounds": "d21ecbcd1c"
+  },
+  "rx7_fd": {
+    "card": "102884eaaa",
+    "model": "e3d6ca9f2a",
+    "sounds": "ef8f1a16fa"
+  },
+  "skyline_r34": {
+    "card": "0e10a0d6d9",
+    "model": "6c206fcccd",
+    "sounds": "3e80709a53"
+  },
+  "subaru_sti": {
+    "card": "e7c9a249ef",
+    "model": "ce10424c53",
+    "sounds": "319f80074b"
+  },
+  "superbike_i4": {
+    "card": "7a8c5c4e3d",
+    "model": "f6efebba6e",
+    "sounds": "e5adecda37"
+  },
+  "supra_mk4": {
+    "card": "09326c40bb",
+    "model": "aa113ad043",
+    "sounds": "7545e6ca08"
+  },
+  "synth_v6": {
+    "card": "1713f6faa7",
+    "model": "270a15e961",
+    "sounds": "bec0eebc53"
+  },
+  "twin_turbo_i6": {
+    "card": "371e695096",
+    "model": "0eeadfbb86",
+    "sounds": "bf6c20307f"
+  },
+  "twin_turbo_v6": {
+    "card": "e09468936e",
+    "model": "7a02e26d9a",
+    "sounds": "8b13192f32"
+  },
+  "v10_supercar": {
+    "card": "f240bb969c",
+    "model": "1e481cd74e",
+    "sounds": "4a28c5fb5f"
+  },
+  "v12_gt": {
+    "card": "9a2fbdc0c0",
+    "model": "cb8a9684bf",
+    "sounds": "c71d5e0ca2"
+  },
+  "vtwin_cruiser": {
+    "card": "859f405404",
+    "model": "7b029ca15a",
+    "sounds": "082fb23a90"
+  }
+}
