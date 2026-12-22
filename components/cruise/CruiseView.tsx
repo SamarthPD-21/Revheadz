@@ -40,9 +40,9 @@ import { VehiclePicker, type PickerVehicle } from "../VehiclePicker";
 import { enclosureReverb } from "../../lib/audio/spatial";
 import { Ambience, type TyreSound } from "./ambience";
 import { FrameGate } from "../../lib/cruise/frameGate";
-import { forgetRoad, loadTiles, saveTiles } from "../../lib/cruise/tileCache";
-import { hasAuthoredModel, loadCarModel } from "./carGltf";
-import { createLoadTracker, createLoadWatch, loadView, pickDifferentSeed, type LoadFailure, type LoadParts, type LoadView } from "./loadProgress";
+import { forgetRoad, saveTiles } from "../../lib/cruise/tileCache";
+import { loadView, pickDifferentSeed, type LoadFailure, type LoadView } from "./loadProgress";
+import { startLoad } from "./loadSequence";
 import { CruiseScene, type Place, type Weather } from "./scene";
 import { DriveHintMachine, DriveHintRouter, hintForDriveMode, type HintDevice, type HintGate, type HintId } from "./driveHints";
 import { DriveHintControls, DriveHints } from "./DriveHints";
@@ -56,7 +56,6 @@ import { NO_STEER, steerHold, type SteerHeld } from "./touchSteer";
 import { useGestureResume } from "../useGestureResume";
 import { blockTouchMenu } from "../press";
 import { accentVars } from "../../lib/ui/accentContrast";
-import { RANGES, World, type TileData } from "./world";
 
 export interface Neighbour {
   id: string;
@@ -79,14 +78,8 @@ const WEATHERS: { id: Weather; label: string }[] = [
   { id: "fog", label: "Fog" },
   { id: "rain", label: "Rain" },
 ];
-/** Building the road at the start: this long a frame, so the loading screen never freezes. */
-const WARM_SLICE_MS = 12;
-/** The loading screen waits this long at most for the model and sounds (they swap in when they land). */
-const LOAD_WAIT_MS = 12000;
 /** Allows the 220 ms overlay fade to finish before the startup handoff. */
 const OVERLAY_SETTLE_MS = 240;
-/** Longest the loading screen waits on the engine sounds to decode (they still play once they do). */
-const AUDIO_WAIT_MS = 4000;
 const STEER_LEFT = ["KeyA", "ArrowLeft"];
 const clampUnit = (v: number) => Math.max(-1, Math.min(1, v));
 const STEER_RIGHT = ["KeyD", "ArrowRight"];
@@ -723,48 +716,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       return () => clearTimeout(t);
     }
     sceneRef.current = scene;
-    // this attempt ends in exactly one way: the first frame, a failure, or being replaced or left
-    let cancelled = false;
-    let failedHere = false;
-    let warm = 0;
-    let raf = 0;
-    let modelWanted = true;
-    const watch = createLoadWatch({
-      isLost: () => scene.renderer.getContext().isContextLost(),
-      hidden: Boolean(document.hidden),
-      onSlow: setSlowLoad,
-      onFail: (kind) => {
-        failedHere = true;
-        cancelled = true;
-        modelWanted = false;
-        cancelAnimationFrame(warm);
-        cancelAnimationFrame(raf);
-        console.warn(`Cruise start given up (${kind})`);
-        setSlowLoad(false);
-        setFailure(kind);
-      },
-    });
-    // what the loading screen waits for: the road, the car's own model and its engine sounds
-    const parts: Required<LoadParts> = { road: 0, model: hasAuthoredModel(vehicle) ? 0 : 1, sound: 0, lighting: 0, audio: 0, compiled: 0, presented: 0, preparing: false };
-    const onModelBytes = (share: number) => {
-      if (parts.model < 1) parts.model = Math.min(0.99, share);
-    };
-    void loadCarModel(vehicle, onModelBytes).then((m) => {
-      parts.model = 1;
-      if (!m) return;
-      if (!modelWanted) return m.dispose();
-      // (after the loading screen, it swaps in for the built-in body the moment it lands)
-      scene.setCarModel(m);
-      if (ready) void scene.precompile(false);
-    });
     scene.timings.enabled = process.env.NODE_ENV !== "production" || new URLSearchParams(location.search).has("debug");
-    let audioAt = scene.timings.start();
-    rig.audio.prepare();
-    scene.timings.end("audioGraph", audioAt);
-    audioAt = scene.timings.start();
-    rig.ambience.prepare();
-    scene.timings.end("ambienceGraph", audioAt);
-    void rig.audio.download((done, total) => (parts.sound = total ? done / total : 1)).then(() => (parts.sound = 1));
     scene.setGraphics(graphicsOf(settingsRef.current));
     // in development, or with ?debug in the address: lets a test drive measure the renderer
     if (process.env.NODE_ENV !== "production" || new URLSearchParams(location.search).has("debug")) {
@@ -840,80 +792,32 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       scene.timings.end("save", saveAt);
     };
     saveJourneyRef.current = save;
-    // load the map kept from earlier visits, then build the rest a slice a frame (behind the
-    // loading screen, which keeps moving), wait for the model and sounds, and compile the shaders
+    let raf = 0;
     let ready = false;
-    const start = scene.placeNow;
-    const loadStart = performance.now();
-    let shown = -1;
-    let shownStage = "";
     let presented = false;
-    let best = 0;
-    const tracker = createLoadTracker();
-    const publish = () => {
-      const view = tracker.view(parts);
-      if (view.share > best) {
-        best = view.share;
-        watch.progress();
-      }
-      const pct = Math.floor(view.share * 100);
-      if (pct !== shown || view.stage !== shownStage) {
-        shown = pct;
-        shownStage = view.stage;
-        setLoad(view);
-      }
-    };
-    // each step waits as long as it healthily takes; a lost context, a failure or a long silence
-    // ends the attempt instead of letting a half-prepared road start
-    const reveal = async () => {
-      parts.preparing = true;
-      publish();
-      if (!(await watch.wait(scene.prepareLighting())) || cancelled) return;
-      parts.lighting = 1;
-      publish();
-      if (!(await watch.wait(audio.whenReady(AUDIO_WAIT_MS))) || cancelled) return;
-      parts.audio = 1;
-      publish();
-      if (!(await watch.wait(scene.precompile())) || cancelled) return;
-      parts.compiled = 1;
-      publish();
-      ready = true;
-      // loading stays up (and the engine stays blocked) until the first frame has been drawn
-      last = performance.now();
-      raf = requestAnimationFrame(tick);
-    };
-    void watch.wait(loadTiles<TileData>(seed, World.keysAround(start.x, start.z, RANGES[settingsRef.current.distance].ring)).then((tiles) => {
-      if (cancelled) return;
-      scene.primeTiles(tiles);
-      let left = -1;
-      let total = 1;
-      const step = () => {
-        if (cancelled) return;
-        if (left !== 0) {
-          const s = settingsRef.current;
-          const first = left < 0;
-          const before = left;
-          try {
-            left = scene.warmStep({ hour: hourRef.current, weather: s.weather, camera: s.camera, season: s.season, seasonCycle: s.seasonCycle, headlights: s.headlights, beam: s.beam }, WARM_SLICE_MS, first);
-          } catch (err) {
-            console.error(err);
-            watch.fail("rejected");
-            return;
-          }
-          if (first) total = left + 1;
-          if (first || left < before) watch.progress();
-          parts.road = 1 - left / total;
-        }
-        publish();
-        const waited = performance.now() - loadStart > LOAD_WAIT_MS;
-        if (left === 0 && ((parts.model === 1 && parts.sound === 1) || waited)) {
-          void reveal();
-          return;
-        }
-        warm = requestAnimationFrame(step);
-      };
-      warm = requestAnimationFrame(step);
-    }));
+    // (the scene is back where you left off by now: the load fetches the road around that place)
+    const loader = startLoad({
+      scene, audio, ambience, vehicle, seed,
+      current: () => {
+        const s = settingsRef.current;
+        return {
+          look: { hour: hourRef.current, weather: s.weather, camera: s.camera, season: s.season, seasonCycle: s.seasonCycle, headlights: s.headlights, beam: s.beam },
+          range: s.distance,
+        };
+      },
+      onView: setLoad,
+      onSlow: setSlowLoad,
+      onFail: (kind) => {
+        cancelAnimationFrame(raf);
+        setSlowLoad(false);
+        setFailure(kind);
+      },
+      onReady: () => {
+        ready = true;
+        last = performance.now();
+        raf = requestAnimationFrame(tick);
+      },
+    });
     let lastSave = performance.now();
     const gate = new FrameGate();
     let frames = 0;
@@ -1013,12 +917,10 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         locked: Boolean(sim.state.locked), handbrake: sim.input.handbrake, steer: filteredSteer, ignition: runningNow, shiftImpulse: sim.state.shiftImpulse,
       }, { hour: hourRef.current, hourCycle: s.cycle, weather: s.weather, camera: s.camera, season: s.season, seasonCycle: s.seasonCycle, headlights: s.headlights, beam: s.beam });
       const contextLive = presented || !scene.renderer.getContext().isContextLost();
-      if (!presented && contextLive) watch.progress();
+      if (!presented && contextLive) loader.progress();
       if (!presented && drivingFrame && !scene.paused && contextLive) {
         presented = true;
-        parts.presented = 1;
-        publish();
-        watch.finish();
+        loader.presented();
         if (bench && bench.kmh > 0) rig.press();
         setLoading(false);
         presentationAt = now + OVERLAY_SETTLE_MS;
@@ -1184,20 +1086,17 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     window.addEventListener("pointerup", pu);
 
     const onHide = () => {
-      watch.setHidden(Boolean(document.hidden));
-      if (document.hidden && !failedHere) save();
+      loader.setHidden(Boolean(document.hidden));
+      if (document.hidden && !loader.failed) save();
     };
     document.addEventListener("visibilitychange", onHide);
     window.addEventListener("pagehide", save);
     return () => {
-      watch.cancel();
-      modelWanted = false;
-      cancelled = true;
-      cancelAnimationFrame(warm);
+      loader.cancel();
       document.removeEventListener("visibilitychange", onHide);
       window.removeEventListener("pagehide", save);
       // (not before the world was even built, nor after a start that was given up: that would save the start)
-      if (ready && !failedHere) save();
+      if (ready && !loader.failed) save();
       cancelAnimationFrame(raf);
       toast?.removeAttribute("data-visible");
       toast?.removeAttribute("data-suppressed");
@@ -1212,7 +1111,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       saveSettings({ ...settingsRef.current, hour: hourRef.current });
       scene.dispose();
       // a given-up start lets its graphics context go now, rather than whenever the old canvas is collected
-      if (failedHere) {
+      if (loader.failed) {
         try { scene.renderer.forceContextLoss(); } catch {}
       }
       if (sceneRef.current === scene) sceneRef.current = null;
