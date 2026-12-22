@@ -1,0 +1,88 @@
+.hint {
+  position: absolute;
+  left: 50%;
+  top: calc(var(--top-edge, 8px) + var(--hud-top, 3.6rem) + 0.5rem);
+  z-index: 12;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  max-width: min(24rem, calc(100vw - 1.5rem));
+  padding: 0.3rem 0.7rem 0.3rem 0.35rem;
+  border: 1px solid rgb(255 255 255 / 10%);
+  border-radius: 999px;
+  background: rgb(9 12 18 / 72%);
+  color: #e4e4e7;
+  font-family: var(--font-sans, sans-serif);
+  font-size: 0.75rem;
+  line-height: 1.15;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.stack {
+  --drive-notice-stack: 1;
+}
+
+.hintNotice {
+  --drive-hint-notice: 1;
+}
+
+/* Keep the hint, autopilot state and bike notice in separate rows. */
+.stack:has(.hint) > .hintNotice[data-notice="autopilot"],
+.stack:has(.hint) > .hintNotice[data-notice="beta"],
+.stack:has(.hintNotice[data-notice="autopilot"]) > .hintNotice[data-notice="beta"] {
+  top: calc(var(--top-edge, 8px) + var(--hud-top, 3.6rem) + 3.25rem);
+}
+
+.stack:has(.hint):has(.hintNotice[data-notice="autopilot"]) > .hintNotice[data-notice="beta"] {
+  top: calc(var(--top-edge, 8px) + var(--hud-top, 3.6rem) + 6rem);
+}
+
+@media (pointer: coarse) and (orientation: portrait) {
+  .stack:has(.hint) > .hintNotice[data-notice="autopilot"] {
+    top: auto;
+  }
+}
+
+.key {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  min-width: 1.65rem;
+  padding: 0.2rem 0.45rem;
+  border: 1px solid rgb(255 255 255 / 16%);
+  border-bottom-width: 2px;
+  border-radius: 0.45rem;
+  background: rgb(255 255 255 / 7%);
+  color: #fafafa;
+  font: 600 0.72rem/1 var(--font-mono, ui-monospace, monospace);
+  letter-spacing: 0.02em;
+}
+
+.action {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #d4d4d8;
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: 0.65rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid #27272a;
+}
+
+.note {
+  font-size: 0.7rem;
+  color: #98aea7;
+}
+
+.buttons {
+  display: flex;
+  flex: none;
+  gap: 0.4rem;
+}

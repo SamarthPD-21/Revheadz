@@ -6,7 +6,7 @@ import { ACCENTS, Flow, advanceJourney, crossedMilestone, loadJourney, migrateJo
 import { JourneyAnnouncements, passLandmarks } from "../../lib/cruise/landmarks";
 import { DriveSummary, JourneyPanel } from "./JourneyPanel";
 import { useRouter } from "next/navigation";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useEngineState } from "../../hooks/useEngineState";
 import { trackEvent } from "../../lib/analytics";
 import { canRecordCruiseRun, markDriven } from "../../lib/garageStore";
@@ -44,6 +44,9 @@ import { forgetRoad, loadTiles, saveTiles } from "../../lib/cruise/tileCache";
 import { hasAuthoredModel, loadCarModel } from "./carGltf";
 import { createLoadTracker, finishWarmup, loadView, pickDifferentSeed, type LoadParts, type LoadView } from "./loadProgress";
 import { CruiseScene, type Place, type Weather } from "./scene";
+import { DriveHintMachine, DriveHintRouter, hintForDriveMode, type HintGate, type HintId } from "./driveHints";
+import { DriveHintControls, DriveHints } from "./DriveHints";
+import hintStyles from "./DriveHints.module.css";
 import { isPlainEscape, SettingsPanel } from "./SettingsPanel";
 import { CAMERA_LABEL, cameraModeOf, nextCameraMode } from "./cameraMode";
 import { drawMinimap, minimapScratch } from "./minimap";
@@ -379,6 +382,19 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   const odoRef = useRef(0);
   const [odo, setOdo] = useState(0);
   const [stalled, setStalled] = useState(false);
+  const [hintRouter] = useState(() => new DriveHintRouter(new DriveHintMachine()));
+  const hintState = useSyncExternalStore(hintRouter.subscribe, hintRouter.getSnapshot, hintRouter.getSnapshot);
+  const driveReady = !loading && !overlayOn && !failed;
+  const hintGateRef = useRef<HintGate>({ loaded: false, paused: true, hidden: false, failed: false });
+  useLayoutEffect(() => {
+    hintGateRef.current = { loaded: driveReady, paused: settingsOpen, hidden, failed };
+  }, [driveReady, settingsOpen, hidden, failed]);
+  const noteHint = (id: HintId) => {
+    hintRouter.action(id, hintGateRef.current);
+  };
+  useEffect(() => {
+    if (!window.matchMedia("(pointer: coarse)").matches && !navigator.maxTouchPoints) hintRouter.setDevice("keyboard");
+  }, [hintRouter]);
 
   const update = (patch: Partial<Settings>) => {
     const next = { ...settingsRef.current, ...patch };
@@ -450,13 +466,24 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     const camera = nextCameraMode(settingsRef.current.camera);
     update({ camera });
     showCameraLabel(camera);
+    noteHint("camera");
   };
-
+  const recoverToRoad = () => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    scene.resetToRoad();
+    noteHint("recovery");
+  };
   useEffect(() => {
-    const otherInput = () => {
+    const otherInput = (e?: Event) => {
       controllerUsedRef.current = false;
       setControllerUsed(false);
       rig.input.setController(0, 0, false);
+      if (e?.type === "keydown") hintRouter.setDevice("keyboard");
+      else if (e?.type === "pointerdown" && (e as PointerEvent).pointerType === "touch") {
+        const target = e.target instanceof Element ? e.target : null;
+        if (!target?.closest("[data-drive-hint-controls]")) hintRouter.setDevice(null);
+      }
     };
     const connected = (e: GamepadEvent) => {
       if (e.gamepad.mapping !== "standard") return;
@@ -483,7 +510,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       window.removeEventListener("blur", otherInput);
       rig.input.setController(0, 0, false);
     };
-  }, [rig]);
+  }, [rig, hintRouter]);
   const lastLampTap = useRef(-Infinity);
   const toggleLamps = () => {
     const scene = sceneRef.current;
@@ -524,6 +551,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
           touchSteer.current = 0;
           rig.input.setTouchThrottle(0);
           rig.input.setTouchBrake(false);
+          hintRouter.setDevice(null);
         }
         setIdle(false);
       }
@@ -538,7 +566,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         if (pressed & PAD.up) rig.shiftUp();
         if (pressed & PAD.down) rig.shiftDown();
         if (pressed & PAD.camera) cycleCamera();
-        if (pressed & PAD.back) sceneRef.current?.resetToRoad();
+        if (pressed & PAD.back) recoverToRoad();
         if (pressed & PAD.ignition) rig.press();
         if (pressed & PAD.headlights) toggleLamps();
         if (pressed & PAD.beam) toggleBeam();
@@ -553,10 +581,11 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   useEffect(() => {
     keyActions.current = (e: KeyboardEvent) => {
       const s = settingsRef.current;
+      hintRouter.keyDown(e, hintGateRef.current, s.autopilot);
       if (e.code === "KeyC") cycleCamera();
       else if (e.code === "KeyT") update({ autopilot: !s.autopilot });
       else if (e.code === "KeyG") update({ gears: s.gears === "auto" ? "manual" : "auto" });
-      else if (e.code === "KeyB") sceneRef.current?.resetToRoad();
+      else if (e.code === "KeyB") recoverToRoad();
       else if (e.code === "KeyL") {
         const now = performance.now();
         if (now - lastLampTap.current < 300) { toggleBeam(); lastLampTap.current = -Infinity; }
@@ -565,6 +594,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       else if (e.code === "KeyH") toggleBeam();
       else if (e.code === "KeyU") setHidden((h) => !h);
       else if (e.code === "KeyO") {
+        hintRouter.action("pause", hintGateRef.current);
         setSettingsOpen((o) => !o);
       } else if (e.code === "KeyM") toggleMute();
       else if (e.code === "KeyF") toggleFullscreen();
@@ -582,6 +612,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       if (e.key === "Escape") {
         if (cruiseEscapeAction(e, mainRef.current) === "open-pause") {
           e.preventDefault();
+          hintRouter.action("pause", hintGateRef.current);
           setSettingsOpen(true);
         }
         return;
@@ -607,7 +638,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       window.removeEventListener("keyup", up);
       window.removeEventListener("blur", blur);
     };
-  }, []);
+  }, [hintRouter]);
 
   // the HUD steps aside when nothing has moved for a few seconds
   useEffect(() => {
@@ -1142,6 +1173,9 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   });
   const { sim, input, press, subscribe } = rig;
   const { ignition } = useEngineState(sim.store);
+  useEffect(() => {
+    hintRouter.ignition(ignition === "running", hintGateRef.current);
+  }, [ignition, driveReady, hidden, settingsOpen, hintRouter, hintState.device]);
   const markedRunningRef = useRef<string | null>(null);
   useEffect(() => {
     if (!canRecordCruiseRun(ignition, benchOf() !== null) || markedRunningRef.current === vehicle.id) return;
@@ -1167,7 +1201,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       if (!link || failed || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || link.target === "_blank" || driveRef.current.metres < 5000) return;
       e.preventDefault(); e.stopPropagation();
       requestLeave(() => router.push(link.getAttribute("href")!));
-    }} ref={mainRef} className="drive cruise" onContextMenu={blockTouchMenu} data-controller={controllerUsed ? "1" : undefined} data-night={nightHud ? "1" : undefined} data-idle={idle && !settingsOpen ? "1" : undefined} data-live={clusterLive ? "1" : undefined} data-hidden={hidden ? "1" : undefined} data-paused={settingsOpen ? "1" : undefined} style={{ "--accent": accent } as React.CSSProperties}>
+    }} ref={mainRef} className={`drive cruise ${hintStyles.stack}`} onContextMenu={blockTouchMenu} data-controller={controllerUsed ? "1" : undefined} data-night={nightHud ? "1" : undefined} data-idle={idle && !settingsOpen ? "1" : undefined} data-live={clusterLive ? "1" : undefined} data-hidden={hidden ? "1" : undefined} data-paused={settingsOpen ? "1" : undefined} style={{ "--accent": accent } as React.CSSProperties}>
       <canvas ref={canvasRef} className="cruise-canvas" aria-label={`Driving the ${vehicle.name} down an endless road`} />
       <div className="cruise-vignette" aria-hidden />
 
@@ -1184,6 +1218,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       )}
 
       {controllerNote && <p className="cruise-controller-note" role="status">Controller connected</p>}
+      <DriveHints hint={controllerNote ? null : hintForDriveMode(hintState.hint, settings.autopilot)} loaded={driveReady} paused={settingsOpen} hidden={hidden} failed={failed} device={hintState.device} />
 
       <header className="drive-header cruise-fade flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1 sm:gap-2">
@@ -1210,7 +1245,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
           </svg>
           {cameraLabel && <span className="cruise-quick-note" aria-hidden>{cameraLabel}</span>}
         </button>
-        <button type="button" className={quickBtn} onClick={() => sceneRef.current?.resetToRoad()} aria-label="Back to road" title="Back to road (B)">
+        <button type="button" className={quickBtn} onClick={recoverToRoad} aria-label="Back to road" title="Back to road (B)">
           <svg viewBox="0 0 24 24" className="h-5 w-5" aria-hidden>
             <path d="M8 7 4.5 10.5 8 14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
             <path d="M5 10.5h7.5a4.5 4.5 0 110 9H11" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
@@ -1229,7 +1264,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
             )}
           </button>
         )}
-        <button type="button" className={`${iconBtn} cruise-menu-button`} onClick={() => setSettingsOpen((open) => !open)} aria-haspopup="dialog" aria-expanded={settingsOpen} aria-label="Menu" title="Menu (O / Esc)">
+        <button type="button" className={`${iconBtn} cruise-menu-button`} onClick={() => { if (!settingsOpen) noteHint("pause"); setSettingsOpen((open) => !open); }} aria-haspopup="dialog" aria-expanded={settingsOpen} aria-label="Menu" title="Menu (O / Esc)">
           <svg viewBox="0 0 20 20" className="h-5 w-5" aria-hidden><path d="M3.5 6h13M3.5 10h13M3.5 14h13" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" /></svg>
         </button>
       </div>
@@ -1324,6 +1359,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
               </div>
             ))}
           </dl>
+          {hintState.device === "keyboard" && <DriveHintControls status={hintState.status} onSkip={() => hintRouter.skip()} onReplay={() => hintRouter.replay(sim.state.ignition === "running", hintGateRef.current)} />}
           </details>
         </>}
       />}
@@ -1337,7 +1373,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         <div className="drive-start cruise-start">
           {!overlayOn && stalled && <p className="drive-start-warning cruise-stalled">Stalled</p>}
           <IgnitionButton store={sim.store} onPress={startPress} pending={pending} disabled={startBlocked} subscribe={subscribe} />
-          {!overlayOn && <p className="text-xs text-zinc-300">
+          {!overlayOn && (stalled || hintState.device !== "keyboard" || hintState.status !== "active") && <p className="text-xs text-zinc-300">
             {stalled ? <>
               <span className="cruise-key-hint">Knock it into neutral (N) or 1st, then start it again (I)</span>
               <span className="cruise-touch-hint">Shift to neutral or 1st, then tap Start again</span>
@@ -1347,13 +1383,13 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       )}
 
       {vehicle.type === "bike" && (
-        <p className="cruise-beta cruise-fade" title="Riding, lean and the bike models are still being tuned">
+        <p className={`cruise-beta cruise-fade ${hintStyles.hintNotice}`} data-notice="beta" title="Riding, lean and the bike models are still being tuned">
           <span className="beta-tag">Beta</span> Bikes in Cruise are still being tuned
         </p>
       )}
 
       {settings.autopilot && ignition === "running" && (
-        <p className="cruise-pilot cruise-fade" aria-live="polite">
+        <p className={`cruise-pilot cruise-fade ${hintStyles.hintNotice}`} data-notice="autopilot" aria-live="polite">
           Autopilot at {setKmh} km/h <span className="cruise-key-hint">W / S to change</span><span className="cruise-touch-hint">Gas / brake pedals to change</span>
         </p>
       )}
