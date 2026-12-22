@@ -1,27 +1,5 @@
 "use client";
 
-const KEY = "revheadz:odometer";
-
-/** Kilometres each car has done in Cruise, kept between visits. */
-export function loadOdometer(id: string): number {
-  try {
-    const all = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Record<string, number>;
-    return Number.isFinite(all[id]) ? all[id] : 0;
-  } catch {
-    return 0;
-  }
-}
-
-export function saveOdometer(id: string, km: number): void {
-  try {
-    const all = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Record<string, number>;
-    all[id] = km;
-    localStorage.setItem(KEY, JSON.stringify(all));
-  } catch {
-    /* not kept, still counts */
-  }
-}
-
 /**
  * A mechanical odometer: six drums of whole kilometres and a tenths drum (the red one) that
  * rolls round smoothly as you drive, the next one up turning over with it at the end of each

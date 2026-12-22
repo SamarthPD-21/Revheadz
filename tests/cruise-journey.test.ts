@@ -1,11 +1,22 @@
 import { describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { ACCENTS, Flow, JOURNEY_KEY, advanceJourney, crossedMilestone, driveSummary, loadJourney, migrateJourney, newDrive, recordDrive, saveJourney, totalKm } from "../lib/cruise/journey";
+import { ACCENTS, Flow, JOURNEY_KEY, ODOMETER_KEY, advanceJourney, crossedMilestone, driveSummary, journeySlot, loadJourney, migrateJourney, newDrive, recordDrive, saveJourney, totalKm } from "../lib/cruise/journey";
+import { readSlot, saveFailure, slotKey, type SaveStorage } from "../lib/save/store";
 import { JourneyAnnouncements, approachingLandmark, landmarkFor, landmarkLabel, landmarkName, passLandmarks } from "../lib/cruise/landmarks";
 import { Landscape } from "../lib/cruise/terrain";
 import { JourneyScenery } from "../components/cruise/journeyScenery";
 import { DriveSummary, JourneyPanel } from "../components/cruise/JourneyPanel";
+
+function memory(entries: Record<string, string> = {}) {
+  const data = new Map(Object.entries(entries));
+  const storage: SaveStorage = {
+    getItem: (k) => data.get(k) ?? null,
+    setItem: (k, v) => { data.set(k, v); },
+    removeItem: (k) => { data.delete(k); },
+  };
+  return { data, storage };
+}
 
 describe("journey storage and distance milestones", () => {
   it("migrates every old car odometer without adding it twice", () => {
@@ -31,14 +42,69 @@ describe("journey storage and distance milestones", () => {
     expect(migrateJourney([]).version).toBe(1);
   });
   it("handles corrupt and blocked storage and round trips the versioned save", () => {
-    const data = new Map([[JOURNEY_KEY, "{"], ["revheadz:odometer", '{"car":11}']]);
-    const storage = { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => { data.set(k, v); } };
+    const { storage } = memory({ [JOURNEY_KEY]: "{", [ODOMETER_KEY]: '{"car":11}' });
     const j = loadJourney(storage);
     expect(totalKm(j)).toBe(11);
-    saveJourney(storage, j);
+    expect(saveJourney(storage, j)).toEqual({ ok: true });
     expect(loadJourney(storage)).toEqual(j);
-    expect(loadJourney({ getItem: () => { throw Error("blocked"); } })).toEqual(migrateJourney(null));
-    expect(() => saveJourney({ setItem: () => { throw Error("full"); } }, j)).not.toThrow();
+    const refuse = () => { throw Error("blocked"); };
+    const blocked = { getItem: refuse, setItem: refuse, removeItem: refuse };
+    expect(loadJourney(blocked)).toEqual(migrateJourney(null));
+    expect(saveJourney(blocked, j)).toEqual({ ok: false, reason: "blocked" });
+  });
+  it.each([
+    ["larger", 60, 60],
+    ["smaller", 40, 50],
+  ])("keeps the larger distance when the old odometer is %s, and leaves the old keys alone", (_, odometer, expected) => {
+    const old = {
+      [JOURNEY_KEY]: JSON.stringify({ version: 1, cars: { coupe: 50, hatch: 4 }, longestKm: 9, places: { "42:1": "Lake" }, bestFlow: 70, accent: "sage", lastDrive: null }),
+      [ODOMETER_KEY]: JSON.stringify({ coupe: odometer, van: 3 }),
+    };
+    const { data, storage } = memory(old);
+    const j = loadJourney(storage);
+    expect(j.cars).toEqual({ coupe: expected, hatch: 4, van: 3 });
+    expect(totalKm(j)).toBe(expected + 7);
+    expect(j).toMatchObject({ longestKm: 9, places: { "42:1": "Lake" }, bestFlow: 70, accent: "sage" });
+    expect(saveJourney(storage, j)).toEqual({ ok: true });
+    expect(readSlot(journeySlot, storage)).toEqual({ value: j, status: "ok" });
+    for (const [key, text] of Object.entries(old)) expect(data.get(key)).toBe(text);
+  });
+  it("carries over an odometer that has no journey", () => {
+    const { storage } = memory({ [ODOMETER_KEY]: '{"coupe":12.5,"broken":"3"}' });
+    expect(readSlot(journeySlot, storage).status).toBe("legacy");
+    expect(loadJourney(storage).cars).toEqual({ coupe: 12.5, broken: 0 });
+    expect(readSlot(journeySlot, memory().storage).status).toBe("missing");
+  });
+  it("reports a full storage without throwing, and clears the report once saving works", () => {
+    const { data, storage } = memory({ [ODOMETER_KEY]: '{"coupe":12}' });
+    const full = { ...storage, setItem: () => { throw Object.assign(new Error("full"), { name: "QuotaExceededError" }); } };
+    const j = loadJourney(full);
+    expect(saveJourney(full, j)).toEqual({ ok: false, reason: "full" });
+    expect(saveFailure()).toEqual({ slot: "journey", reason: "full" });
+    expect(data.has(slotKey(journeySlot))).toBe(false);
+    expect(j.cars).toEqual({ coupe: 12 });
+    expect(saveJourney(storage, j)).toEqual({ ok: true });
+    expect(saveFailure()).toBeNull();
+  });
+  it("does not change the distance when saved twice", () => {
+    const { data, storage } = memory({ [JOURNEY_KEY]: '{"cars":{"coupe":50}}', [ODOMETER_KEY]: '{"coupe":60}' });
+    const j = loadJourney(storage);
+    j.cars.coupe += 2;
+    saveJourney(storage, j);
+    const first = data.get(slotKey(journeySlot));
+    saveJourney(storage, j);
+    expect(data.get(slotKey(journeySlot))).toBe(first);
+    saveJourney(storage, loadJourney(storage));
+    expect(loadJourney(storage).cars).toEqual({ coupe: 62 });
+  });
+  it("keeps the distance another tab added to a different car", () => {
+    const { storage } = memory({ [ODOMETER_KEY]: '{"coupe":10,"hatch":5}' });
+    const here = loadJourney(storage), there = loadJourney(storage);
+    there.cars.hatch = 8;
+    saveJourney(storage, there);
+    here.cars.coupe = 11;
+    saveJourney(storage, here);
+    expect(loadJourney(storage).cars).toEqual({ coupe: 11, hatch: 8 });
   });
   it("awards exact milestone crossings once, including large distance jumps", () => {
     for (const km of [10, 50, 100, 500, 1000]) {

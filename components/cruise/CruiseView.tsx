@@ -50,7 +50,7 @@ import hintStyles from "./DriveHints.module.css";
 import { isPlainEscape, SettingsPanel } from "./SettingsPanel";
 import { CAMERA_LABEL, cameraModeOf, nextCameraMode } from "./cameraMode";
 import { drawMinimap, minimapScratch } from "./minimap";
-import { Odometer, loadOdometer, saveOdometer } from "./Odometer";
+import { Odometer } from "./Odometer";
 import { DEFAULTS, graphicsOf, presetOf, type Settings } from "./settings";
 import { NO_STEER, steerHold, type SteerHeld } from "./touchSteer";
 import { useGestureResume } from "../useGestureResume";
@@ -383,8 +383,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   const mapRef = useRef<HTMLCanvasElement>(null);
   /** The "turn around" banner (set straight from the frame loop, not through React). */
   const warnRef = useRef<HTMLDivElement>(null);
-  /** This car's odometer, km (counted every frame, shown a few times a second). */
-  const odoRef = useRef(0);
+  /** This car's distance in the journey, km (counted every frame, shown a few times a second). */
   const [odo, setOdo] = useState(0);
   const [stalled, setStalled] = useState(false);
   const [hintRouter] = useState(() => new DriveHintRouter(new DriveHintMachine()));
@@ -709,7 +708,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   // the scene: built per car and per road, then driven every frame
   useEffect(() => {
     if (!journeyRef.current) {
-      try { journeyRef.current = loadJourney(localStorage); } catch { journeyRef.current = migrateJourney(null); }
+      journeyRef.current = loadJourney();
       setJourneyAccent(journeyRef.current.accent);
     }
     const journey = journeyRef.current;
@@ -809,8 +808,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       scene.trip = was.tripM;
       tripS = was.tripS;
     }
-    odoRef.current = Math.max(loadOdometer(vehicle.id), journey.cars[vehicle.id] ?? 0);
-    journey.cars[vehicle.id] = odoRef.current;
+    journey.cars[vehicle.id] ??= 0;
     driveRef.current = newDrive(vehicle.name);
     flowRef.current = new Flow();
     const drive = driveRef.current;
@@ -836,8 +834,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       recordDrive(journey, drive);
       setDriveShown({ ...drive, places: [...drive.places], placeIds: [...drive.placeIds] });
       setJourney({ ...journey, cars: { ...journey.cars }, places: { ...journey.places } });
-      try { saveJourney(localStorage, journey); } catch {}
-      saveOdometer(vehicle.id, odoRef.current);
+      saveJourney(undefined, journey);
       if (!bench) saveWorld({ seed, place: scene.placeNow, tripM: scene.trip, tripS });
       void saveTiles(seed, scene.takeFreshTiles());
       scene.timings.end("save", saveAt);
@@ -982,7 +979,6 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         sim.advance(dt);
         if (sim.state.speedKmh > 1) tripS += dt;
         advanceJourney(journey, drive, vehicle.id, sim.state.speedKmh, dt);
-        odoRef.current = journey.cars[vehicle.id];
         audio.update(sim.state);
         if (s.cycle) hourRef.current = (hourRef.current + dt * HOURS_PER_S) % 24;
         {
@@ -1115,9 +1111,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         }
         journey.bestFlow = Math.max(journey.bestFlow, drive.bestFlow);
       }
-      if (earned) {
-        try { saveJourney(localStorage, journey); } catch {}
-      }
+      if (earned) saveJourney(undefined, journey);
       // grip readout: what's underfoot, how grippy it is for this car, and any wheelspin or slide
       const gripEl = gripRef.current;
       if (gripEl && now - lastGrip > 120) {
@@ -1153,7 +1147,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         setSetKmh(Math.round(setKmhRef.current));
         setFps(keepIfSame({ now: Math.round((frames * 1000) / Math.max(1, now - fpsAt)), screen: Math.round(1000 / gate.screenMs) }));
         setRenderScale(scene.renderScale);
-        setOdo(odoRef.current);
+        setOdo(journey.cars[vehicle.id]);
         frames = 0;
         fpsAt = now;
       }

@@ -1,4 +1,8 @@
+import { isRecord, readSlot, writeSlot, type SaveResult, type SaveStorage, type Slot } from "../save/store";
+
+/** Where distance was kept before the save store; read once, never written. */
 export const JOURNEY_KEY = "revheadz:journey";
+export const ODOMETER_KEY = "revheadz:odometer";
 export const MILESTONES = [10, 50, 100, 500, 1000] as const;
 export const ACCENTS = [
   { id: "original", name: "Factory", color: "", seconds: 0 },
@@ -85,12 +89,27 @@ export function driveSummary(d: Drive): string {
   return `${d.car} · ${ (d.metres / 1000).toFixed(1)} km · ${time} · avg ${d.seconds > 0 ? Math.round(d.metres / d.seconds * 3.6) : 0} km/h · top ${Math.round(d.topKmh)} km/h · ${d.places.length} places · best flow ${Math.floor(d.bestFlow)}s`;
 }
 
-export function loadJourney(storage: Pick<Storage, "getItem">): Journey {
-  let saved: unknown = null, odometers: unknown = null;
-  try { saved = JSON.parse(storage.getItem(JOURNEY_KEY) ?? "null"); } catch {}
-  try { odometers = JSON.parse(storage.getItem("revheadz:odometer") ?? "null"); } catch {}
-  return migrateJourney(saved, odometers);
+const parsed = (text: string | null): unknown => {
+  try { return JSON.parse(text ?? "null"); } catch { return null; }
+};
+/** The journey, and the only place a car's distance is kept. */
+export const journeySlot: Slot<Journey> = {
+  name: "journey",
+  version: 2,
+  parse: (data) => isRecord(data) ? migrateJourney(data) : null,
+  fallback: () => migrateJourney(null),
+  // distance used to be kept under two keys: the larger value of each car counts, never the sum
+  legacy: (read) => {
+    const journey = read(JOURNEY_KEY), odometers = read(ODOMETER_KEY);
+    return journey === null && odometers === null ? null : migrateJourney(parsed(journey), parsed(odometers));
+  },
+};
+/** Without a storage, both of these use the browser's. */
+export function loadJourney(storage?: SaveStorage): Journey {
+  return readSlot(journeySlot, storage).value;
 }
-export function saveJourney(storage: Pick<Storage, "setItem">, journey: Journey): void {
-  try { storage.setItem(JOURNEY_KEY, JSON.stringify(journey)); } catch {}
+export function saveJourney(storage: SaveStorage | undefined, journey: Journey): SaveResult {
+  // another tab may have driven another car further since this one loaded
+  const { cars } = migrateJourney(journey, loadJourney(storage).cars);
+  return writeSlot(journeySlot, { ...journey, cars }, storage);
 }
