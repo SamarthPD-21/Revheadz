@@ -2,8 +2,9 @@
 import { toggleHeadlights } from "../../lib/cruise/headlights";
 
 import Link from "next/link";
-import { ACCENTS, Flow, advanceJourney, crossedMilestone, loadJourney, migrateJourney, newDrive, recordDrive, saveJourney, totalKm, type Journey } from "../../lib/cruise/journey";
-import { JourneyAnnouncements, passLandmarks } from "../../lib/cruise/landmarks";
+import { ACCENTS, loadJourney, migrateJourney, newDrive, saveJourney, totalKm, type Journey } from "../../lib/cruise/journey";
+import { JourneyTracker, type JourneyFrame } from "../../lib/cruise/journeyTracker";
+import { JourneyAnnouncements } from "../../lib/cruise/landmarks";
 import { DriveSummary, JourneyPanel } from "./JourneyPanel";
 import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -40,10 +41,11 @@ import { VehiclePicker, type PickerVehicle } from "../VehiclePicker";
 import { enclosureReverb } from "../../lib/audio/spatial";
 import { Ambience, type TyreSound } from "./ambience";
 import { FrameGate } from "../../lib/cruise/frameGate";
-import { forgetRoad, saveTiles } from "../../lib/cruise/tileCache";
+import { forgetRoad } from "../../lib/cruise/tileCache";
 import { loadView, pickDifferentSeed, type LoadFailure, type LoadView } from "./loadProgress";
 import { startLoad } from "./loadSequence";
-import { CruiseScene, type Place, type Weather } from "./scene";
+import { DriveSaver, loadWorld, saveWorld } from "./driveSaver";
+import { CruiseScene, type Weather } from "./scene";
 import { DriveHintMachine, DriveHintRouter, hintForDriveMode, type HintDevice, type HintGate, type HintId } from "./driveHints";
 import { DriveHintControls, DriveHints } from "./DriveHints";
 import hintStyles from "./DriveHints.module.css";
@@ -83,33 +85,6 @@ const OVERLAY_SETTLE_MS = 240;
 const STEER_LEFT = ["KeyA", "ArrowLeft"];
 const clampUnit = (v: number) => Math.max(-1, Math.min(1, v));
 const STEER_RIGHT = ["KeyD", "ArrowRight"];
-
-/** The world you were in: its road, where you'd got to, and your trip so far. */
-interface SavedWorld {
-  seed: number;
-  place: Place;
-  tripM: number;
-  tripS: number;
-}
-const WORLD_KEY = "revheadz:cruise-world";
-
-function loadWorld(): SavedWorld | null {
-  try {
-    const raw = localStorage.getItem(WORLD_KEY);
-    return raw ? (JSON.parse(raw) as SavedWorld) : null;
-  } catch {
-    return null;
-  }
-}
-
-function saveWorld(w: SavedWorld | null) {
-  try {
-    if (w) localStorage.setItem(WORLD_KEY, JSON.stringify(w));
-    else localStorage.removeItem(WORLD_KEY);
-  } catch {
-    /* not kept, still drives */
-  }
-}
 
 /** 1:05:09 or 5:09. */
 const duration = (s: number) => {
@@ -282,7 +257,6 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   const [driveShown, setDriveShown] = useState(() => newDrive(vehicle.name));
   const [leaving, setLeaving] = useState(false);
   const driveRef = useRef(newDrive(vehicle.name));
-  const flowRef = useRef(new Flow());
   const saveJourneyRef = useRef(() => undefined as void);
   const pendingLeave = useRef<(() => void) | null>(null);
   const [journeyAccent, setJourneyAccent] = useState("original");
@@ -734,16 +708,6 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       scene.trip = was.tripM;
       tripS = was.tripS;
     }
-    journey.cars[vehicle.id] ??= 0;
-    driveRef.current = newDrive(vehicle.name);
-    flowRef.current = new Flow();
-    const drive = driveRef.current;
-    const flow = flowRef.current;
-    let advice = 100;
-    let lastAdvice = -Infinity;
-    const initialKm = totalKm(journey);
-    let previousKm = initialKm;
-    let rewardLevel = ACCENTS.filter((a) => journey.bestFlow >= a.seconds).length;
     let suppressed = false;
     let presentationAt = Infinity;
     const toast = toastRef.current;
@@ -753,17 +717,15 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       toast?.toggleAttribute("data-visible", text !== null);
       if (announcement) announcement.textContent = text ?? "";
     });
-    const save = () => {
-      const saveAt = scene.timings.start();
-      recordDrive(journey, drive);
-      setDriveShown({ ...drive, places: [...drive.places], placeIds: [...drive.placeIds] });
-      setJourney({ ...journey, cars: { ...journey.cars }, places: { ...journey.places } });
-      saveJourney(undefined, journey);
-      if (!bench) saveWorld({ seed, place: scene.placeNow, tripM: scene.trip, tripS });
-      void saveTiles(seed, scene.takeFreshTiles());
-      scene.timings.end("save", saveAt);
+    const tracker = new JourneyTracker({
+      journey, carId: vehicle.id, carName: vehicle.name, announcements,
+      bendAhead: (ahead) => scene.bendAhead(ahead), timings: scene.timings,
+    });
+    driveRef.current = tracker.drive;
+    const journeyFrame: JourneyFrame = {
+      now: 0, dt: 0, paused: true, reverse: false, speedKmh: 0, steer: 0, smooth: false, impact: false,
+      onRoad: false, previousS: 0, s: 0, landmarks: [], suppressed: false,
     };
-    saveJourneyRef.current = save;
     let raf = 0;
     let ready = false;
     let presented = false;
@@ -790,7 +752,17 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         raf = requestAnimationFrame(tick);
       },
     });
-    let lastSave = performance.now();
+    const saver = new DriveSaver({
+      scene, seed, bench: Boolean(bench), journey, drive: tracker.drive,
+      tripSeconds: () => tripS,
+      failed: () => loader.failed,
+      onSaved: (drive, saved) => {
+        setDriveShown(drive);
+        setJourney(saved);
+      },
+      now: performance.now(),
+    });
+    saveJourneyRef.current = () => saver.save();
     const gate = new FrameGate();
     let frames = 0;
     let fpsAt = performance.now();
@@ -853,7 +825,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         if (scene.escActive) sim.input.throttle *= 0.4;
         sim.advance(dt);
         if (sim.state.speedKmh > 1) tripS += dt;
-        advanceJourney(journey, drive, vehicle.id, sim.state.speedKmh, dt);
+        tracker.advance(sim.state.speedKmh, dt);
         audio.update(sim.state);
         if (s.cycle) hourRef.current = (hourRef.current + dt * HOURS_PER_S) % 24;
         {
@@ -933,58 +905,37 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
           void pad.vibrationActuator?.playEffect("dual-rumble", rumbleOptions).catch(ignoreRumble);
         } catch {}
       }
-      let earned = false;
-      if (!scene.paused) {
-        if (now - lastAdvice > 200) {
-          advice = safeSpeedKmh(scene.bendAhead(260), 100);
-          lastAdvice = now;
-        }
-        flow.step(dt, sim.state.speedKmh, advice, filteredSteer,
-          !s.autopilot && runningNow && scene.journeySmooth && !sim.state.locked && !scene.warning,
-          Boolean(hit));
-        drive.bestFlow = flow.best;
-        const journeyAt = scene.timings.start();
-        const discovery = passLandmarks(journey, drive, scene.journeyScenery.landmarks, previousS, scene.s, scene.journeyOnRoad, reverse);
-        if (discovery) {
-          announcements.enqueue(journey.places[discovery.id], true);
-          earned = true;
-        }
-        scene.timings.end("journey", journeyAt);
-      }
       const suppress = scene.paused || Boolean(scene.warning) || !runningNow ||
         now < presentationAt || mainRef.current?.dataset.hidden === "1";
       if (suppress !== suppressed) {
         suppressed = suppress;
         toast?.toggleAttribute("data-suppressed", suppressed);
       }
-      announcements.update(now, suppressed);
-      if (!scene.paused) {
-        const km = initialKm + drive.metres / 1000;
-        const milestone = crossedMilestone(previousKm, km);
-        previousKm = km;
-        if (milestone) {
-          announcements.enqueue(`${milestone.toLocaleString("en-US")} km of open road · Journey milestone`);
-          earned = true;
-        }
-        while (rewardLevel < ACCENTS.length && flow.best >= ACCENTS[rewardLevel].seconds) {
-          announcements.enqueue(`${ACCENTS[rewardLevel].name} · A new HUD colour in Journey`);
-          rewardLevel++;
-          earned = true;
-        }
-        journey.bestFlow = Math.max(journey.bestFlow, drive.bestFlow);
-      }
-      if (earned) saveJourney(undefined, journey);
+      journeyFrame.now = now;
+      journeyFrame.dt = dt;
+      journeyFrame.paused = scene.paused;
+      journeyFrame.reverse = reverse;
+      journeyFrame.speedKmh = sim.state.speedKmh;
+      journeyFrame.steer = filteredSteer;
+      journeyFrame.smooth = !s.autopilot && runningNow && scene.journeySmooth && !sim.state.locked && !scene.warning;
+      journeyFrame.impact = Boolean(hit);
+      journeyFrame.onRoad = scene.journeyOnRoad;
+      journeyFrame.previousS = previousS;
+      journeyFrame.s = scene.s;
+      journeyFrame.landmarks = scene.journeyScenery.landmarks;
+      journeyFrame.suppressed = suppressed;
+      if (tracker.step(journeyFrame)) saveJourney(undefined, journey);
       hud.grip(now, gripSample);
       // the slow-moving numbers on screen: a few times a second is plenty
       if (now - lastUi > 400) {
         lastUi = now;
-        const glow = String(flow.value);
+        const glow = String(tracker.flow.value);
         if (flowGlowRef.current && flowGlowRef.current.style.opacity !== glow) flowGlowRef.current.style.opacity = glow;
         setHourShown(hourRef.current);
         setNightHud(scene.night >= 0.5);
         setWeatherShown(scene.weather.label);
         setTrip(keepIfSame({ m: scene.trip, s: tripS }));
-        setAdviceShown(Math.round(advice / 5) * 5);
+        setAdviceShown(Math.round(tracker.advice / 5) * 5);
         setSetKmh(Math.round(setKmhRef.current));
         setFps(keepIfSame({ now: Math.round((frames * 1000) / Math.max(1, now - fpsAt)), screen: Math.round(1000 / gate.screenMs) }));
         setRenderScale(scene.renderScale);
@@ -992,10 +943,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         frames = 0;
         fpsAt = now;
       }
-      if (now - lastSave > 30_000) {
-        lastSave = now;
-        save();
-      }
+      saver.tick(now);
     };
 
     // camera orbit: drag on the scene
@@ -1026,16 +974,16 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
 
     const onHide = () => {
       loader.setHidden(Boolean(document.hidden));
-      if (document.hidden && !loader.failed) save();
+      if (document.hidden) saver.hidden();
     };
+    const onLeave = () => saver.end({ ready, failed: loader.failed });
     document.addEventListener("visibilitychange", onHide);
-    window.addEventListener("pagehide", save);
+    window.addEventListener("pagehide", onLeave);
     return () => {
       loader.cancel();
       document.removeEventListener("visibilitychange", onHide);
-      window.removeEventListener("pagehide", save);
-      // (not before the world was even built, nor after a start that was given up: that would save the start)
-      if (ready && !loader.failed) save();
+      window.removeEventListener("pagehide", onLeave);
+      onLeave();
       cancelAnimationFrame(raf);
       toast?.removeAttribute("data-visible");
       toast?.removeAttribute("data-suppressed");
