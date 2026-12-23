@@ -3,8 +3,8 @@ import { CameraFade } from "../components/cruise/cameraFade";
 import { buildCar, type CarModel } from "../components/cruise/carModel";
 import type { CruiseScene, Look } from "../components/cruise/scene";
 import { DEFAULTS, type Settings } from "../components/cruise/settings";
-import { SpeedHold, autoShift, safeSpeedKmh } from "../lib/cruise/autopilot";
 import { Barriers } from "../lib/cruise/barriers";
+import { DriveStep, type DriveControls } from "../lib/cruise/driveStep";
 import type { Forecast } from "../lib/cruise/forecast";
 import { GroundProbe } from "../lib/cruise/ground";
 import { chassisOf } from "../lib/cruise/handling";
@@ -13,8 +13,8 @@ import { LANE_OFFSET, rightOf } from "../lib/cruise/road";
 import { roadModel } from "../lib/cruise/specs";
 import { wheelContacts, wheelSpots } from "../lib/cruise/stance";
 import { Landscape } from "../lib/cruise/terrain";
-import { filterSteering } from "../lib/input/steering";
 import { STEP, Simulation } from "../lib/sim/Simulation";
+import { gaugeMaxKmh } from "../lib/vehicles";
 import { loadConfig, seeded } from "./helpers";
 import { sceneStub } from "./sceneStub";
 
@@ -155,52 +155,26 @@ export function driveRig({ car: id, seed, hz, startS, settings, lane = LANE_OFFS
   const sim = runningSim(cfg, seed, kmh);
   if (kmh > 0) state.prevV = kmh / 3.6;
 
-  const hold = new SpeedHold();
   const dtS = 1 / hz;
-  let driveTime = 10;
-  let lastShift = 0;
-  let filteredSteer = 0;
+  const driveStep = new DriveStep(sim, cfg, scene, { setKmh: holdKmh, maxKmh: gaugeMaxKmh(cfg), clockS: 10 });
+  const asked: DriveControls = { throttle: 0, brake: 0, handbrake: false, steer: 0 };
 
   /** One frame of the cruise screen's loop (components/cruise/CruiseView.tsx), in its order. Returns any knock taken. */
   function frame(controls: Controls): ReturnType<CruiseScene["takeImpact"]> {
     const dt = scene.simulationDelta(dtS);
-    driveTime += dt;
-    sim.input.throttle = controls.throttle ?? 0;
-    sim.input.brake = controls.brake ?? 0;
-    sim.input.handbrake = controls.handbrake ?? false;
-    const running = sim.state.ignition === "running";
-    if (s.autopilot && running) {
-      const target = safeSpeedKmh(scene.bendAhead(260), holdKmh);
-      const c = hold.update(sim.state.speedKmh, target, dt);
-      sim.input.throttle = c.throttle;
-      sim.input.brake = c.brake;
-    }
-    if (s.autopilot || s.gears === "auto") lastShift = autoShift(sim, cfg, sim.input.throttle, driveTime, lastShift, scene.lateralAccel);
-    scene.syncAutoSteer(s.autopilot, running);
-    const under = scene.surface;
-    const aids = s.aidsAsBuilt ? scene.carAids : s.aids;
-    scene.aids = aids;
-    sim.input.tc = aids.tc;
-    sim.input.abs = aids.abs;
-    sim.input.grade = scene.grade;
-    sim.input.traction = scene.traction;
-    sim.input.brakeGrip = scene.brakeGrip;
-    sim.canStall = s.gears === "manual" && !s.autopilot;
-    const soft = under.blocked ? 1.2 : under.depth > 0 ? 0.35 : under.offRoad ? 0.07 : 0;
-    const mass = sim.model?.massKg ?? cfg.dynamics.massKg;
-    sim.input.resist = soft * 9.81 * mass * Math.min(1, sim.state.speedKmh / 15 + (under.blocked ? 1 : 0)) + scene.scrub;
-    if (scene.escActive) sim.input.throttle *= 0.4;
-    sim.advance(dt);
-    filteredSteer = filterSteering(filteredSteer, controls.steer ?? 0, sim.state.speedKmh / 3.6, dt);
+    asked.throttle = controls.throttle ?? 0;
+    asked.brake = controls.brake ?? 0;
+    asked.handbrake = controls.handbrake ?? false;
+    asked.steer = controls.steer ?? 0;
+    driveStep.before(dt, asked, s);
     const reverse = sim.state.gear === -1;
     scene.frame(dt, {
       speedKmh: sim.state.speedKmh, reverse,
       throttle: sim.input.throttle, brake: sim.input.brake, wheelspin: sim.state.wheelspin ?? 0,
-      locked: Boolean(sim.state.locked), handbrake: sim.input.handbrake, steer: filteredSteer,
+      locked: Boolean(sim.state.locked), handbrake: sim.input.handbrake, steer: driveStep.steer,
       ignition: sim.state.ignition === "running", shiftImpulse: sim.state.shiftImpulse,
     }, look);
-    const hit = scene.takeImpact();
-    if (hit) sim.bump(hit.share);
+    const hit = driveStep.impact();
     if (land.road.samples !== laid) throw new Error("the drive laid more road: raise ROAD_M");
     return hit;
   }

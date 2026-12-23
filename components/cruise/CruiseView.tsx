@@ -15,10 +15,10 @@ import { AudioEngine } from "../../lib/audio/AudioEngine";
 import { HOURS_PER_S } from "../../lib/cruise/hourTransition";
 import { BENCH_DT, benchReport, benchRoute, benchSettings } from "../../lib/cruise/benchmark";
 import { keepIfSame } from "../../lib/cruise/keepIfSame";
-import { SpeedHold, autoShift, safeSpeedKmh } from "../../lib/cruise/autopilot";
+import { DriveStep, type DriveControls } from "../../lib/cruise/driveStep";
 import { chassisOf } from "../../lib/cruise/handling";
 import { roadModel } from "../../lib/cruise/specs";
-import { filterSteering, steeringPressure } from "../../lib/input/steering";
+import { steeringPressure } from "../../lib/input/steering";
 import { createPadState, PAD, readPad } from "../../lib/cruise/gamepad";
 import { controllerMenu } from "./controllerMenu";
 import { InputManager } from "../../lib/input/InputManager";
@@ -251,6 +251,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   const [canFullscreen] = useState(() => typeof document !== "undefined" && typeof document.documentElement.requestFullscreen === "function");
   const [adviceShown, setAdviceShown] = useState(100);
   const [setKmh, setSetKmh] = useState(100);
+  /** The autopilot's set speed, kept from one road or start to the next. */
   const setKmhRef = useRef(100);
   const [journey, setJourney] = useState<Journey>(() => migrateJourney(null));
   const journeyRef = useRef<Journey | null>(null);
@@ -679,7 +680,6 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     ro.observe(canvas);
 
     let last = 0;
-    let lastShift = 0;
     let lastUi = 0;
     const clusterSample: ClusterSample = {
       running: false, throttle: 0, brake: 0, speedKmh: 0, rpm: 0, limiterRpm: vehicle.engine.limiterRpm,
@@ -697,7 +697,6 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     };
     const hud = (hudRef.current ??= new HudWriter({ warning: () => warnRef.current, map: () => mapRef.current, grip: () => gripRef.current }));
     hud.restart();
-    const hold = new SpeedHold();
     // back where you left off, on the same road
     const bench = benchOf();
     const was = bench ? null : loadWorld();
@@ -766,11 +765,11 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     const gate = new FrameGate();
     let frames = 0;
     let fpsAt = performance.now();
-    let filteredSteer = 0;
     let lastRumble = 0;
     const rumbleOptions = { duration: 90, startDelay: 0, weakMagnitude: 0.18, strongMagnitude: 0.08 };
     const ignoreRumble = () => undefined;
-    let driveTime = performance.now() / 1000;
+    const driveStep = new DriveStep(sim, vehicle, scene, { setKmh: setKmhRef.current, maxKmh, clockS: performance.now() / 1000 });
+    const controls: DriveControls = { throttle: 0, brake: 0, handbrake: false, steer: 0 };
 
     const tick = (now: number) => {
       raf = requestAnimationFrame(tick);
@@ -788,42 +787,10 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       scene.timings.tick(now);
       const simAt = scene.timings.start();
       if (!scene.paused) {
-        driveTime += dt;
-        input.apply(sim.input, now);
-        const running = sim.state.ignition === "running";
-        if (s.autopilot && running) {
-          // W and S set the speed it holds; it slows for bends it can see coming
-          const nudge = (input.levels(now).throttle > 0.5 ? 1 : 0) - (input.levels(now).brake > 0.5 ? 1 : 0);
-          if (nudge) {
-            setKmhRef.current = Math.min(Math.max(30, setKmhRef.current + nudge * 40 * dt), Math.min(320, maxKmh));
-          }
-          const target = safeSpeedKmh(scene.bendAhead(260), setKmhRef.current);
-          const c = hold.update(sim.state.speedKmh, target, dt);
-          sim.input.throttle = c.throttle;
-          sim.input.brake = c.brake;
-        }
-        if (s.autopilot || s.gears === "auto") lastShift = autoShift(sim, vehicle, sim.input.throttle, driveTime, lastShift, scene.lateralAccel);
-        // the autopilot steers along its lane; otherwise the wheel is all yours
-        scene.syncAutoSteer(s.autopilot, running);
-        const under = scene.surface;
-        const aids = s.aidsAsBuilt ? scene.carAids : s.aids;
-        scene.aids = aids;
-        sim.input.tc = aids.tc;
-        sim.input.abs = aids.abs;
-        sim.input.grade = scene.grade;
-        // what the tyres can put down here, and take on the brakes (grip, weight on the wheels, slope)
-        sim.input.traction = scene.traction;
-        sim.input.brakeGrip = scene.brakeGrip;
-        // with a clutch pedal and you on the gears, it can stall
-        sim.canStall = s.gears === "manual" && !s.autopilot;
-        // soft ground drags at the wheels (water much more, and deep water stops you dead), and the
-        // tyres take speed off through bends and slides
-        const soft = under.blocked ? 1.2 : under.depth > 0 ? 0.35 : under.offRoad ? 0.07 : 0;
-        const mass = sim.model?.massKg ?? vehicle.dynamics.massKg;
-        sim.input.resist = soft * 9.81 * mass * Math.min(1, sim.state.speedKmh / 15 + (under.blocked ? 1 : 0)) + scene.scrub;
-        // stability control cuts the power while it's catching the car
-        if (scene.escActive) sim.input.throttle *= 0.4;
-        sim.advance(dt);
+        input.apply(controls, now);
+        const keys = steerKeys.current;
+        controls.steer = clampUnit((STEER_RIGHT.some((k) => keys.has(k)) ? 1 : 0) - (STEER_LEFT.some((k) => keys.has(k)) ? 1 : 0) + (controllerUsedRef.current ? padState.current.steer : touchSteer.current + tiltSteerRef.current));
+        driveStep.before(dt, controls, s);
         if (sim.state.speedKmh > 1) tripS += dt;
         tracker.advance(sim.state.speedKmh, dt);
         audio.update(sim.state);
@@ -840,10 +807,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
           tyreSound.joint = scene.roadFeedback.joint;
           ambience.update(sim.state.speedKmh, scene.weather.rain, tyreSound, scene.weather.wet, scene.weather.snow ?? 0, s.camera === "hood", place.passing);
         }
-        const keys = steerKeys.current;
         if (tiltSteerRef.current) hintRouter.tiltSteer(tiltSteerRef.current, hintGateRef.current, s.autopilot);
-        const targetSteer = clampUnit((STEER_RIGHT.some((k) => keys.has(k)) ? 1 : 0) - (STEER_LEFT.some((k) => keys.has(k)) ? 1 : 0) + (controllerUsedRef.current ? padState.current.steer : touchSteer.current + tiltSteerRef.current));
-        filteredSteer = filterSteering(filteredSteer, targetSteer, sim.state.speedKmh / 3.6, dt);
       }
       scene.timings.end("sim", simAt);
       const runningNow = sim.state.ignition === "running";
@@ -857,7 +821,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       scene.frame(scene.paused ? frameDt : dt, {
         speedKmh: sim.state.speedKmh, reverse,
         throttle: sim.input.throttle, brake: sim.input.brake, wheelspin: sim.state.wheelspin ?? 0,
-        locked: Boolean(sim.state.locked), handbrake: sim.input.handbrake, steer: filteredSteer, ignition: runningNow, shiftImpulse: sim.state.shiftImpulse,
+        locked: Boolean(sim.state.locked), handbrake: sim.input.handbrake, steer: driveStep.steer, ignition: runningNow, shiftImpulse: sim.state.shiftImpulse,
       }, { hour: hourRef.current, hourCycle: s.cycle, weather: s.weather, camera: s.camera, season: s.season, seasonCycle: s.seasonCycle, headlights: s.headlights, beam: s.beam });
       const contextLive = presented || !scene.renderer.getContext().isContextLost();
       if (!presented && contextLive) loader.progress();
@@ -875,9 +839,8 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       mapOptions.previousS = previousS;
       hud.map(now, scene, mapOptions);
       // a knock against a guardrail costs the speed it cost, and sounds like it
-      const hit = scene.takeImpact();
+      const hit = driveStep.impact();
       if (hit) {
-        sim.bump(hit.share);
         ambience.impact(hit.strength);
         if (hit.strength > 4) navigator.vibrate?.(Math.min(120, hit.strength * 8));
       }
@@ -916,7 +879,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       journeyFrame.paused = scene.paused;
       journeyFrame.reverse = reverse;
       journeyFrame.speedKmh = sim.state.speedKmh;
-      journeyFrame.steer = filteredSteer;
+      journeyFrame.steer = driveStep.steer;
       journeyFrame.smooth = !s.autopilot && runningNow && scene.journeySmooth && !sim.state.locked && !scene.warning;
       journeyFrame.impact = Boolean(hit);
       journeyFrame.onRoad = scene.journeyOnRoad;
@@ -936,7 +899,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         setWeatherShown(scene.weather.label);
         setTrip(keepIfSame({ m: scene.trip, s: tripS }));
         setAdviceShown(Math.round(tracker.advice / 5) * 5);
-        setSetKmh(Math.round(setKmhRef.current));
+        setSetKmh(Math.round(driveStep.setKmh));
         setFps(keepIfSame({ now: Math.round((frames * 1000) / Math.max(1, now - fpsAt)), screen: Math.round(1000 / gate.screenMs) }));
         setRenderScale(scene.renderScale);
         setOdo(journey.cars[vehicle.id]);
@@ -985,6 +948,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       window.removeEventListener("pagehide", onLeave);
       onLeave();
       cancelAnimationFrame(raf);
+      setKmhRef.current = driveStep.setKmh;
       toast?.removeAttribute("data-visible");
       toast?.removeAttribute("data-suppressed");
       if (announcement) announcement.textContent = "";
