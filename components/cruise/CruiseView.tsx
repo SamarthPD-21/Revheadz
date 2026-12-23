@@ -2,9 +2,7 @@
 import { toggleHeadlights } from "../../lib/cruise/headlights";
 
 import Link from "next/link";
-import { ACCENTS, loadJourney, migrateJourney, newDrive, saveJourney, totalKm, type Journey } from "../../lib/cruise/journey";
-import { JourneyTracker, type JourneyFrame } from "../../lib/cruise/journeyTracker";
-import { JourneyAnnouncements } from "../../lib/cruise/landmarks";
+import { ACCENTS, loadJourney, migrateJourney, newDrive, totalKm, type Journey } from "../../lib/cruise/journey";
 import { DriveSummary, JourneyPanel } from "./JourneyPanel";
 import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -12,10 +10,8 @@ import { useEngineState } from "../../hooks/useEngineState";
 import { trackEvent } from "../../lib/analytics";
 import { canRecordCruiseRun, markDriven } from "../../lib/garageStore";
 import { AudioEngine } from "../../lib/audio/AudioEngine";
-import { HOURS_PER_S } from "../../lib/cruise/hourTransition";
-import { BENCH_DT, benchReport, benchRoute, benchSettings } from "../../lib/cruise/benchmark";
+import { benchRoute, benchSettings } from "../../lib/cruise/benchmark";
 import { keepIfSame } from "../../lib/cruise/keepIfSame";
-import { DriveStep, type DriveControls } from "../../lib/cruise/driveStep";
 import { chassisOf } from "../../lib/cruise/handling";
 import { roadModel } from "../../lib/cruise/specs";
 import { steeringPressure } from "../../lib/input/steering";
@@ -38,22 +34,20 @@ import { ShiftLights } from "../ShiftLights";
 import { Speedometer } from "../Speedometer";
 import { Tachometer } from "../Tachometer";
 import { VehiclePicker, type PickerVehicle } from "../VehiclePicker";
-import { enclosureReverb } from "../../lib/audio/spatial";
-import { Ambience, type TyreSound } from "./ambience";
-import { FrameGate } from "../../lib/cruise/frameGate";
+import { Ambience } from "./ambience";
 import { forgetRoad } from "../../lib/cruise/tileCache";
 import { loadView, pickDifferentSeed, type LoadFailure, type LoadView } from "./loadProgress";
-import { startLoad } from "./loadSequence";
-import { DriveSaver, loadWorld, saveWorld } from "./driveSaver";
-import { CruiseScene, type Drive, type Look, type Weather } from "./scene";
+import { loadWorld, saveWorld } from "./driveSaver";
+import { CruiseSession, OVERLAY_SETTLE_MS } from "./CruiseSession";
+import type { Weather } from "./scene";
 import { DriveHintMachine, DriveHintRouter, hintForDriveMode, type HintDevice, type HintGate, type HintId } from "./driveHints";
 import { DriveHintControls, DriveHints } from "./DriveHints";
 import hintStyles from "./DriveHints.module.css";
 import { isPlainEscape, SettingsPanel } from "./SettingsPanel";
 import { CAMERA_LABEL, cameraModeOf, nextCameraMode } from "./cameraMode";
-import { HudWriter, type ClusterSample, type GripSample, type MapOptions } from "./hudWriter";
+import { HudWriter } from "./hudWriter";
 import { Odometer } from "./Odometer";
-import { DEFAULTS, graphicsOf, presetOf, type Settings } from "./settings";
+import { DEFAULTS, type Settings } from "./settings";
 import { NO_STEER, steerHold, type SteerHeld } from "./touchSteer";
 import { useGestureResume } from "../useGestureResume";
 import { blockTouchMenu } from "../press";
@@ -80,8 +74,6 @@ const WEATHERS: { id: Weather; label: string }[] = [
   { id: "fog", label: "Fog" },
   { id: "rain", label: "Rain" },
 ];
-/** Allows the 220 ms overlay fade to finish before the startup handoff. */
-const OVERLAY_SETTLE_MS = 240;
 const STEER_LEFT = ["KeyA", "ArrowLeft"];
 const clampUnit = (v: number) => Math.max(-1, Math.min(1, v));
 const STEER_RIGHT = ["KeyD", "ArrowRight"];
@@ -210,6 +202,11 @@ export function handlePickerEscape(e: KeyboardEvent, root: HTMLElement | null, c
   return true;
 }
 
+/** Makes a drive the one the controls and the menu act on. */
+function show(on: { current: CruiseSession | null }, session: CruiseSession): void {
+  on.current = session;
+}
+
 export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Props) {
   const router = useRouter();
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -236,8 +233,6 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   const [renderScale, setRenderScale] = useState(1);
   const [idle, setIdle] = useState(false);
   const [clusterLive, setClusterLive] = useState(true);
-  const clusterForce = useRef(false);
-  const clusterLiveRef = useRef(true);
   const [hidden, setHidden] = useState(false);
   const [muted, setMuted] = useState(false);
   const [controllerUsed, setControllerUsed] = useState(false);
@@ -258,7 +253,6 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   const [driveShown, setDriveShown] = useState(() => newDrive(vehicle.name));
   const [leaving, setLeaving] = useState(false);
   const driveRef = useRef(newDrive(vehicle.name));
-  const saveJourneyRef = useRef(() => undefined as void);
   const pendingLeave = useRef<(() => void) | null>(null);
   const [journeyAccent, setJourneyAccent] = useState("original");
   const toastRef = useRef<HTMLParagraphElement>(null);
@@ -266,7 +260,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   const flowGlowRef = useRef<HTMLSpanElement>(null);
   const journeyAccentRef = useRef(vehicle.ui.accent);
   const requestLeave = (leave: () => void) => {
-    saveJourneyRef.current();
+    sessionRef.current?.save();
     if (driveRef.current.metres >= 5000) { pendingLeave.current = leave; setLeaving(true); setSettingsOpen(true); }
     else leave();
   };
@@ -282,7 +276,8 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     const timer = window.setTimeout(() => setOverlayOn(false), reducedMotion ? 0 : OVERLAY_SETTLE_MS);
     return () => window.clearTimeout(timer);
   }, [loading, overlayOn, failed]);
-  const sceneRef = useRef<CruiseScene | null>(null);
+  /** The drive on screen. Once ended it has no scene, and asking anything of it does nothing. */
+  const sessionRef = useRef<CruiseSession | null>(null);
   const autoFullscreenDone = useRef(false);
   const cameraLabelTimer = useRef(0);
   const steerKeys = useRef(new Set<string>());
@@ -342,11 +337,12 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       setHourShown(patch.hour);
     }
     settingsRef.current = next;
+    sessionRef.current?.apply(next);
     setSettings(next);
     saveSettings({ ...next, hour: hourRef.current });
   };
 
-  useEffect(() => { if (settingsOpen) saveJourneyRef.current(); }, [settingsOpen]);
+  useEffect(() => { if (settingsOpen) sessionRef.current?.save(); }, [settingsOpen]);
 
   const toggleMute = () => setMuted((m) => !m);
   // the sound settings (and mute over them)
@@ -356,7 +352,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   }, [rig, muted, settings.engineVolume, settings.worldVolume, settingsOpen]);
   useEffect(() => {
     const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const apply = () => sceneRef.current?.setPaused(settingsOpen, motion.matches);
+    const apply = () => sessionRef.current?.setPaused(settingsOpen, motion.matches);
     apply();
     if (settingsOpen) {
       rig.input.detach();
@@ -367,10 +363,6 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     motion.addEventListener("change", apply);
     return () => motion.removeEventListener("change", apply);
   }, [settingsOpen, rig, seed]);
-  // the graphics settings, as they change
-  useEffect(() => {
-    sceneRef.current?.setGraphics(graphicsOf(settings));
-  }, [settings]);
   useEffect(() => {
     const onFullscreen = () => setFullscreen(Boolean(document.fullscreenElement));
     document.addEventListener("fullscreenchange", onFullscreen);
@@ -408,10 +400,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     noteHint("camera");
   };
   const recoverToRoad = () => {
-    const scene = sceneRef.current;
-    if (!scene) return;
-    scene.resetToRoad();
-    noteHint("recovery");
+    if (sessionRef.current?.recover()) noteHint("recovery");
   };
   useEffect(() => {
     const otherInput = (e?: Event) => {
@@ -457,7 +446,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   }, [rig, hintRouter]);
   const lastLampTap = useRef(-Infinity);
   const toggleLamps = () => {
-    const scene = sceneRef.current;
+    const scene = sessionRef.current?.scene;
     const s = settingsRef.current;
     if (scene) update({ headlights: toggleHeadlights(s.headlights, scene.sunElevation, scene.weather) });
   };
@@ -504,7 +493,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       const pressed = state.pressed;
       if (pressed & PAD.menu) {
         if (!settingsOpen) hintRouter.action("pause", hintGateRef.current);
-        sceneRef.current?.setPaused(!settingsOpen);
+        sessionRef.current?.setPaused(!settingsOpen);
         setSettingsOpen(!settingsOpen);
       } else if (settingsOpen && pressed) {
         controllerMenu(pressed);
@@ -617,10 +606,10 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       if (e.type === "start") setStalled(false);
       if (e.type === "shift") navigator.vibrate?.(12);
       // fire from the exhaust
-      if (e.type === "backfire") sceneRef.current?.burst("bang");
-      else if (e.type === "crackle" || e.type === "limiter") sceneRef.current?.burst("pop");
-      if (e.type === "limiter") clusterForce.current = true;
-      else if (e.type === "shiftCrack") sceneRef.current?.burst("crack");
+      if (e.type === "backfire") sessionRef.current?.scene?.burst("bang");
+      else if (e.type === "crackle" || e.type === "limiter") sessionRef.current?.scene?.burst("pop");
+      if (e.type === "limiter") sessionRef.current?.limiter();
+      else if (e.type === "shiftCrack") sessionRef.current?.scene?.burst("crack");
     });
     const onVis = () => ambience.suspend(document.hidden);
     document.addEventListener("visibilitychange", onVis);
@@ -635,344 +624,51 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     };
   }, [rig, vehicle.id]);
 
-  // the scene: built per car and per road, then driven every frame
+  // the drive: one for each car, road and attempt
   useEffect(() => {
     if (!journeyRef.current) {
       journeyRef.current = loadJourney();
       setJourneyAccent(journeyRef.current.accent);
     }
-    const journey = journeyRef.current;
-    const canvas = canvasRef.current!;
-    let scene: CruiseScene;
-    try {
-      scene = new CruiseScene(canvas, vehicle, seed);
-    } catch (err) {
-      // no WebGL (switched off, or a very old device): say so instead of a black screen
-      console.error(err);
-      const t = window.setTimeout(() => setFailure("unsupported"), 0);
-      return () => clearTimeout(t);
-    }
-    sceneRef.current = scene;
-    scene.timings.enabled = process.env.NODE_ENV !== "production" || new URLSearchParams(location.search).has("debug");
-    scene.setGraphics(graphicsOf(settingsRef.current));
-    // in development, or with ?debug in the address: lets a test drive measure the renderer
-    if (process.env.NODE_ENV !== "production" || new URLSearchParams(location.search).has("debug")) {
-      (window as unknown as { __cruise?: CruiseScene }).__cruise = scene;
-      const debug = new URLSearchParams(location.search).has("debug");
-      if (debug) scene.enableGpuProfiling();
-      (window as unknown as { __bench?: object }).__bench = {
-        reset: () => scene.timings.reset(),
-        report: () => ({
-          ...benchReport(scene.timings),
-          gpuMs: scene.gpuTimer?.mean() ?? null,
-          latePrograms: scene.programWatch?.late ?? null,
-          environments: scene.envWatch?.report() ?? null,
-          ...scene.counters(),
-          graphics: { ...scene.graphics(), preset: presetOf(settingsRef.current) },
-        }),
-      };
-    }
-    const { sim, audio, ambience, input } = rig;
-    const tyreSound: TyreSound = { slide: 0, surface: "road" };
-    const resize = () => scene.resize(canvas.clientWidth || 1, canvas.clientHeight || 1, Math.min(window.devicePixelRatio || 1, maxPixelRatio()));
-    resize();
-    const ro = new ResizeObserver(resize);
-    ro.observe(canvas);
-
-    let last = 0;
-    let lastUi = 0;
-    const clusterSample: ClusterSample = {
-      running: false, throttle: 0, brake: 0, speedKmh: 0, rpm: 0, limiterRpm: vehicle.engine.limiterRpm,
-      slide: 0, wheelspin: 0, locked: false, stability: false,
-    };
-    const mapOptions: MapOptions = { accent: journeyAccentRef.current, reverse: false, previousS: 0 };
-    const gripSample: GripSample = {
-      get surface() { return scene.gripInfo; },
-      get wheelspin() { return sim.state.wheelspin ?? 0; },
-      get slide() { return scene.surface.slide; },
-      get locked() { return Boolean(sim.state.locked); },
-      get abs() { return Boolean(sim.state.abs); },
-      get tc() { return (settingsRef.current.aidsAsBuilt ? scene.carAids : settingsRef.current.aids).tc; },
-      get stability() { return scene.escActive; },
-    };
-    const hud = (hudRef.current ??= new HudWriter({ warning: () => warnRef.current, map: () => mapRef.current, grip: () => gripRef.current }));
-    hud.restart();
-    // back where you left off, on the same road
-    const bench = benchOf();
-    const was = bench ? null : loadWorld();
-    let tripS = 0;
-    if (bench) setKmhRef.current = bench.kmh;
-    if (was && was.seed === seed) {
-      scene.restore(was.place);
-      scene.trip = was.tripM;
-      tripS = was.tripS;
-    }
-    let suppressed = false;
-    let presentationAt = Infinity;
-    const toast = toastRef.current;
-    const announcement = announcementRef.current;
-    const announcements = new JourneyAnnouncements((text) => {
-      if (text !== null && toast) toast.textContent = text;
-      toast?.toggleAttribute("data-visible", text !== null);
-      if (announcement) announcement.textContent = text ?? "";
-    });
-    const tracker = new JourneyTracker({
-      journey, carId: vehicle.id, carName: vehicle.name, announcements,
-      bendAhead: (ahead) => scene.bendAhead(ahead), timings: scene.timings,
-    });
-    driveRef.current = tracker.drive;
-    const journeyFrame: JourneyFrame = {
-      now: 0, dt: 0, paused: true, reverse: false, speedKmh: 0, steer: 0, smooth: false, impact: false,
-      onRoad: false, previousS: 0, s: 0, landmarks: [], suppressed: false,
-    };
-    let raf = 0;
-    let ready = false;
-    let presented = false;
-    // (the scene is back where you left off by now: the load fetches the road around that place)
-    const loader = startLoad({
-      scene, audio, ambience, vehicle, seed,
-      current: () => {
-        const s = settingsRef.current;
-        return {
-          look: { hour: hourRef.current, weather: s.weather, camera: s.camera, season: s.season, seasonCycle: s.seasonCycle, headlights: s.headlights, beam: s.beam },
-          range: s.distance,
-        };
+    const session = new CruiseSession({
+      rig, vehicle, seed, maxKmh, bench: benchOf(), settings: settingsRef.current, journey: journeyRef.current,
+      canvas: canvasRef.current!, toast: toastRef.current, announcement: announcementRef.current,
+      hud: (hudRef.current ??= new HudWriter({ warning: () => warnRef.current, map: () => mapRef.current, grip: () => gripRef.current })),
+      hour: hourRef, setKmh: setKmhRef,
+      readPad: (now) => controllerFrame.current(now),
+      readSteer: () => {
+        const keys = steerKeys.current;
+        return clampUnit((STEER_RIGHT.some((k) => keys.has(k)) ? 1 : 0) - (STEER_LEFT.some((k) => keys.has(k)) ? 1 : 0) + (controllerUsedRef.current ? padState.current.steer : touchSteer.current + tiltSteerRef.current));
       },
-      onView: setLoad,
-      onSlow: setSlowLoad,
-      onFail: (kind) => {
-        cancelAnimationFrame(raf);
-        setSlowLoad(false);
-        setFailure(kind);
+      padLook: () => (controllerUsedRef.current ? padState.current : null),
+      accent: () => journeyAccentRef.current,
+      hudHidden: () => mainRef.current?.dataset.hidden === "1",
+      onLoad: setLoad, onSlow: setSlowLoad, onFail: setFailure, onReady: () => setLoading(false),
+      onClusterLive: setClusterLive,
+      onDrive: (drive) => { driveRef.current = drive; },
+      onDriven: (s) => { if (tiltSteerRef.current) hintRouter.tiltSteer(tiltSteerRef.current, hintGateRef.current, s.autopilot); },
+      onNumbers: (n) => {
+        const glow = String(n.flow);
+        if (flowGlowRef.current && flowGlowRef.current.style.opacity !== glow) flowGlowRef.current.style.opacity = glow;
+        setHourShown(n.hour);
+        setNightHud(n.night);
+        setWeatherShown(n.weather);
+        setTrip(keepIfSame({ m: n.tripM, s: n.tripS }));
+        setAdviceShown(n.advice);
+        setSetKmh(n.setKmh);
+        setFps(keepIfSame({ now: n.fps, screen: n.screenFps }));
+        setRenderScale(n.renderScale);
+        setOdo(n.odometerKm);
       },
-      onReady: () => {
-        ready = true;
-        last = performance.now();
-        raf = requestAnimationFrame(tick);
-      },
-    });
-    const saver = new DriveSaver({
-      scene, seed, bench: Boolean(bench), journey, drive: tracker.drive,
-      tripSeconds: () => tripS,
-      failed: () => loader.failed,
       onSaved: (drive, saved) => {
         setDriveShown(drive);
         setJourney(saved);
       },
-      now: performance.now(),
+      keepSettings: saveSettings,
     });
-    saveJourneyRef.current = () => saver.save();
-    const gate = new FrameGate();
-    let frames = 0;
-    let fpsAt = performance.now();
-    let lastRumble = 0;
-    const rumbleOptions = { duration: 90, startDelay: 0, weakMagnitude: 0.18, strongMagnitude: 0.08 };
-    const ignoreRumble = () => undefined;
-    const driveStep = new DriveStep(sim, vehicle, scene, { setKmh: setKmhRef.current, maxKmh, clockS: performance.now() / 1000 });
-    const controls: DriveControls = { throttle: 0, brake: 0, handbrake: false, steer: 0 };
-
-    const tick = (now: number) => {
-      raf = requestAnimationFrame(tick);
-      const pad = controllerFrame.current(now);
-      const s = settingsRef.current;
-      // the chosen frame rate: on a screen faster than it, some refreshes are skipped
-      const cap = s.fps === "max" ? 0 : Number(s.fps);
-      if (!gate.tick(now, cap)) return;
-      scene.pace(now - last, gate.targetMs(cap));
-      // clamped at 0: a frame's timestamp can be a little before the performance.now() it started from
-      const frameDt = Math.max(0, (now - last) / 1000);
-      const dt = bench ? (scene.paused ? 0 : BENCH_DT) : scene.simulationDelta(frameDt);
-      last = now;
-      frames++;
-      scene.timings.tick(now);
-      const simAt = scene.timings.start();
-      if (!scene.paused) {
-        input.apply(controls, now);
-        const keys = steerKeys.current;
-        controls.steer = clampUnit((STEER_RIGHT.some((k) => keys.has(k)) ? 1 : 0) - (STEER_LEFT.some((k) => keys.has(k)) ? 1 : 0) + (controllerUsedRef.current ? padState.current.steer : touchSteer.current + tiltSteerRef.current));
-        driveStep.before(dt, controls, s);
-        if (sim.state.speedKmh > 1) tripS += dt;
-        tracker.advance(sim.state.speedKmh, dt);
-        audio.update(sim.state);
-        if (s.cycle) hourRef.current = (hourRef.current + dt * HOURS_PER_S) % 24;
-        {
-          const u = scene.surface;
-          const surface = u.depth > 0.05 ? "water" : u.offRoad ? "loose" : "road";
-          const place = scene.soundPlace;
-          audio.setEnclosure(enclosureReverb(place.overhead, place.wall));
-          tyreSound.slide = Math.max(u.slide, Math.max(0, (sim.state.wheelspin ?? 0) - 0.2), sim.state.locked ? 0.8 : 0);
-          tyreSound.surface = surface;
-          tyreSound.roadSurface = scene.roadFeedback.surface;
-          tyreSound.rumble = scene.roadFeedback.rumble;
-          tyreSound.joint = scene.roadFeedback.joint;
-          ambience.update(sim.state.speedKmh, scene.weather.rain, tyreSound, scene.weather.wet, scene.weather.snow ?? 0, s.camera === "hood", place.passing);
-        }
-        if (tiltSteerRef.current) hintRouter.tiltSteer(tiltSteerRef.current, hintGateRef.current, s.autopilot);
-      }
-      scene.timings.end("sim", simAt);
-      const runningNow = sim.state.ignition === "running";
-      if (controllerUsedRef.current && !scene.paused) {
-        const pad = padState.current;
-        if (pad.lookX || pad.lookY) scene.nudgeOrbit(pad.lookX * dt * 240, pad.lookY * dt * 180);
-      }
-      const previousS = scene.s;
-      const reverse = sim.state.gear === -1;
-      const drivingFrame = !scene.paused;
-      const drive: Drive = {
-        speedKmh: sim.state.speedKmh, reverse,
-        throttle: sim.input.throttle, brake: sim.input.brake, wheelspin: sim.state.wheelspin ?? 0,
-        locked: Boolean(sim.state.locked), handbrake: sim.input.handbrake, steer: driveStep.steer, ignition: runningNow, shiftImpulse: sim.state.shiftImpulse,
-      };
-      const look: Look = { hour: hourRef.current, hourCycle: s.cycle, weather: s.weather, camera: s.camera, season: s.season, seasonCycle: s.seasonCycle, headlights: s.headlights, beam: s.beam };
-      if (drivingFrame) {
-        const stepDt = scene.beginFrame(dt, look);
-        scene.stepCar(stepDt, drive);
-        scene.draw(stepDt, drive, look);
-      } else scene.drawPaused(frameDt, drive, look);
-      const contextLive = presented || !scene.renderer.getContext().isContextLost();
-      if (!presented && contextLive) loader.progress();
-      if (!presented && drivingFrame && !scene.paused && contextLive) {
-        presented = true;
-        loader.presented();
-        if (bench && bench.kmh > 0) rig.press();
-        setLoading(false);
-        presentationAt = now + OVERLAY_SETTLE_MS;
-      }
-      if (!scene.paused && !reverse && scene.s + 100 < previousS) announcements.reset();
-      hud.warning(scene.warning);
-      mapOptions.accent = journeyAccentRef.current;
-      mapOptions.reverse = reverse;
-      mapOptions.previousS = previousS;
-      hud.map(now, scene, mapOptions);
-      // a knock against a guardrail costs the speed it cost, and sounds like it
-      const hit = driveStep.impact();
-      if (hit) {
-        ambience.impact(hit.strength);
-        if (hit.strength > 4) navigator.vibrate?.(Math.min(120, hit.strength * 8));
-      }
-      if (!scene.paused) {
-        clusterSample.running = runningNow;
-        clusterSample.throttle = sim.input.throttle;
-        clusterSample.brake = sim.input.brake;
-        clusterSample.speedKmh = sim.state.speedKmh;
-        clusterSample.rpm = sim.state.rpm;
-        clusterSample.slide = scene.surface.slide;
-        clusterSample.wheelspin = sim.state.wheelspin ?? 0;
-        clusterSample.locked = Boolean(sim.state.locked);
-        clusterSample.stability = scene.escActive;
-      }
-      const live = hud.cluster(now, scene.paused ? null : clusterSample, Boolean(hit) || clusterForce.current);
-      if (!scene.paused) clusterForce.current = false;
-      if (live !== clusterLiveRef.current) {
-        clusterLiveRef.current = live;
-        setClusterLive(live);
-      }
-      if (pad && !scene.paused && s.controllerRumble && now - lastRumble > 500 &&
-          ((hit && hit.strength > 4) || scene.rumbleSurface && sim.state.speedKmh > 20)) {
-        lastRumble = now;
-        try {
-          void pad.vibrationActuator?.playEffect("dual-rumble", rumbleOptions).catch(ignoreRumble);
-        } catch {}
-      }
-      const suppress = scene.paused || Boolean(scene.warning) || !runningNow ||
-        now < presentationAt || mainRef.current?.dataset.hidden === "1";
-      if (suppress !== suppressed) {
-        suppressed = suppress;
-        toast?.toggleAttribute("data-suppressed", suppressed);
-      }
-      journeyFrame.now = now;
-      journeyFrame.dt = dt;
-      journeyFrame.paused = scene.paused;
-      journeyFrame.reverse = reverse;
-      journeyFrame.speedKmh = sim.state.speedKmh;
-      journeyFrame.steer = driveStep.steer;
-      journeyFrame.smooth = !s.autopilot && runningNow && scene.journeySmooth && !sim.state.locked && !scene.warning;
-      journeyFrame.impact = Boolean(hit);
-      journeyFrame.onRoad = scene.journeyOnRoad;
-      journeyFrame.previousS = previousS;
-      journeyFrame.s = scene.s;
-      journeyFrame.landmarks = scene.journeyScenery.landmarks;
-      journeyFrame.suppressed = suppressed;
-      if (tracker.step(journeyFrame)) saveJourney(undefined, journey);
-      hud.grip(now, gripSample);
-      // the slow-moving numbers on screen: a few times a second is plenty
-      if (now - lastUi > 400) {
-        lastUi = now;
-        const glow = String(tracker.flow.value);
-        if (flowGlowRef.current && flowGlowRef.current.style.opacity !== glow) flowGlowRef.current.style.opacity = glow;
-        setHourShown(hourRef.current);
-        setNightHud(scene.night >= 0.5);
-        setWeatherShown(scene.weather.label);
-        setTrip(keepIfSame({ m: scene.trip, s: tripS }));
-        setAdviceShown(Math.round(tracker.advice / 5) * 5);
-        setSetKmh(Math.round(driveStep.setKmh));
-        setFps(keepIfSame({ now: Math.round((frames * 1000) / Math.max(1, now - fpsAt)), screen: Math.round(1000 / gate.screenMs) }));
-        setRenderScale(scene.renderScale);
-        setOdo(journey.cars[vehicle.id]);
-        frames = 0;
-        fpsAt = now;
-      }
-      saver.tick(now);
-    };
-
-    // camera orbit: drag on the scene
-    let drag: { x: number; y: number; id: number } | null = null;
-    const pd = (e: PointerEvent) => {
-      if (drag || scene.paused || (e.pointerType === "mouse" && e.button !== 0 && e.button !== 2)) return;
-      drag = { x: e.clientX, y: e.clientY, id: e.pointerId };
-      canvas.setPointerCapture(e.pointerId);
-    };
-    const pm = (e: PointerEvent) => {
-      if (!drag || e.pointerId !== drag.id) return;
-      scene.nudgeOrbit(e.clientX - drag.x, e.clientY - drag.y);
-      drag.x = e.clientX;
-      drag.y = e.clientY;
-    };
-    const pu = (e: PointerEvent) => {
-      if (!drag || e.pointerId !== drag.id) return;
-      if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
-      drag = null;
-    };
-    const context = (e: Event) => e.preventDefault();
-    canvas.addEventListener("contextmenu", context);
-    canvas.addEventListener("pointercancel", pu);
-    canvas.addEventListener("lostpointercapture", pu);
-    canvas.addEventListener("pointerdown", pd);
-    window.addEventListener("pointermove", pm);
-    window.addEventListener("pointerup", pu);
-
-    const onHide = () => {
-      loader.setHidden(Boolean(document.hidden));
-      if (document.hidden) saver.hidden();
-    };
-    const onLeave = () => saver.end({ ready, failed: loader.failed });
-    document.addEventListener("visibilitychange", onHide);
-    window.addEventListener("pagehide", onLeave);
-    return () => {
-      loader.cancel();
-      document.removeEventListener("visibilitychange", onHide);
-      window.removeEventListener("pagehide", onLeave);
-      onLeave();
-      cancelAnimationFrame(raf);
-      setKmhRef.current = driveStep.setKmh;
-      toast?.removeAttribute("data-visible");
-      toast?.removeAttribute("data-suppressed");
-      if (announcement) announcement.textContent = "";
-      ro.disconnect();
-      canvas.removeEventListener("contextmenu", context);
-      canvas.removeEventListener("pointercancel", pu);
-      canvas.removeEventListener("lostpointercapture", pu);
-      canvas.removeEventListener("pointerdown", pd);
-      window.removeEventListener("pointermove", pm);
-      window.removeEventListener("pointerup", pu);
-      saveSettings({ ...settingsRef.current, hour: hourRef.current });
-      scene.dispose();
-      // a given-up start lets its graphics context go now, rather than whenever the old canvas is collected
-      if (loader.failed) {
-        try { scene.renderer.forceContextLoss(); } catch {}
-      }
-      if (sceneRef.current === scene) sceneRef.current = null;
-    };
+    show(sessionRef, session);
+    session.start();
+    return () => session.end();
   }, [rig, vehicle, seed, maxKmh, attempt, hintRouter]);
 
   useGestureResume(() => {
@@ -1092,7 +788,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
           const choice = ACCENTS.find((a) => a.id === id);
           if (!choice || Math.max(journey.bestFlow, driveRef.current.bestFlow) < choice.seconds) return;
           if (journeyRef.current) journeyRef.current.accent = id;
-          setJourneyAccent(id); saveJourneyRef.current();
+          setJourneyAccent(id); sessionRef.current?.save();
         }} />}
         driveSummary={driveShown.metres >= 5000 ? <DriveSummary drive={driveShown} onLeave={leaving ? () => {
           const leave = pendingLeave.current; pendingLeave.current = null; setLeaving(false); leave?.();
@@ -1291,13 +987,6 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     </main>
   );
 }
-
-/** Dense screens keep a modest pixel budget for the road; the HUD stays at native resolution. */
-/** Phone screens pack three or more pixels per point: draw at up to two so the picture stays sharp there. */
-function maxPixelRatio(): number {
-  return window.matchMedia("(pointer: coarse)").matches ? 2 : 1.25;
-}
-
 
 function CruiseCarPicker({ vehicles, current, onPick }: { vehicles: PickerVehicle[]; current: string; onPick: (id: string) => void }) {
   const [query, setQuery] = useState("");
