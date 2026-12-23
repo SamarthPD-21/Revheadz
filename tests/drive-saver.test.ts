@@ -191,7 +191,7 @@ describe("when the cruise screen saves", () => {
     fake.vehicle = vehicle;
     data.set(WORLD_KEY, JSON.stringify({ seed: 42, place: PLACE, tripM: 100, tripS: 9 }));
     fake.scene = {
-      paused: false, frame: () => {}, timings: new FrameTimings(), placeNow: PLACE, trip: 0, s: 700,
+      paused: false, beginFrame: (dt: number) => dt, stepCar: () => {}, draw: () => {}, drawPaused: () => {}, timings: new FrameTimings(), placeNow: PLACE, trip: 0, s: 700,
       renderer: { getContext: () => ({ isContextLost: () => false }), forceContextLoss: () => {} },
       weather: { rain: 0, wet: 0, label: "Clear" }, surface: { blocked: false, depth: 0, offRoad: false, slide: 0 },
       carAids: { tc: true, abs: true }, grade: 0, traction: 1, brakeGrip: 1, scrub: 0,

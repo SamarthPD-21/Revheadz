@@ -660,7 +660,8 @@ export class CruiseScene {
     return this.shadowDirty.changed(v);
   }
 
-  private framePaused(dt: number, drive: Drive, look: Look): void {
+  /** A whole frame while paused: the car stands where it was left, with the camera circling it. */
+  drawPaused(dt: number, drive: Drive, look: Look): void {
     if (look.hour !== this.requestedHour) this.previewHour = true;
     if (this.previewHour) this.lookTime += Math.min(Math.max(dt, 0), 0.1);
     this.applyLook(look, false);
@@ -691,22 +692,32 @@ export class CruiseScene {
     this.environmentFrameCost = performance.now() - this.environmentFrameAt;
   }
 
-  frame(dt: number, drive: Drive, look: Look): void {
-    if (this.pauseActive) {
-      this.framePaused(dt, drive, look);
-      return;
-    }
+  /**
+   * Starts a driving frame: moves the clocks on and brings the light, weather and snow up to them.
+   * Returns the time to move the car and draw by. Then call `stepCar` and `draw`; a paused frame is
+   * `drawPaused` alone.
+   */
+  beginFrame(dt: number, look: Look): number {
     dt = this.simulationDelta(dt);
     this.time += dt;
     this.lookTime += dt;
-    const v = Math.abs(drive.speedKmh / 3.6);
-    this.body.distance += v * dt;
     this.applyLook(look, false);
     this.prewarmEnvironment(look, dt);
     this.snowCover = this.season === "winter" ? freshSnow(this.snowCover, this.weather.snow ?? 0, dt) : 0;
     this.world.setSnow(this.snowCover);
+    return dt;
+  }
+
+  /** Moves the car on and puts its model where it now stands. */
+  stepCar(dt: number, drive: Drive): void {
+    this.body.distance += Math.abs(drive.speedKmh / 3.6) * dt;
     this.drive(drive, dt);
     this.pose();
+  }
+
+  /** Draws the world round the car as it stands, and all that moves with it: camera, lights, spray and marks. */
+  draw(dt: number, drive: Drive, look: Look): void {
+    const v = Math.abs(drive.speedKmh / 3.6);
     const heading = this.applied.yaw;
     const worldAt = this.timings.start();
     this.world.update(this.camera.position.x, this.camera.position.z, this.body.s);

@@ -1,7 +1,7 @@
 import { Color, Group } from "three";
 import { CameraFade } from "../components/cruise/cameraFade";
 import { buildCar, type CarModel } from "../components/cruise/carModel";
-import type { CruiseScene, Look } from "../components/cruise/scene";
+import type { CruiseScene, Drive, Look } from "../components/cruise/scene";
 import { DEFAULTS, type Settings } from "../components/cruise/settings";
 import { Barriers } from "../lib/cruise/barriers";
 import { DriveStep, type DriveControls } from "../lib/cruise/driveStep";
@@ -168,12 +168,15 @@ export function driveRig({ car: id, seed, hz, startS, settings, lane = LANE_OFFS
     asked.steer = controls.steer ?? 0;
     driveStep.before(dt, asked, s);
     const reverse = sim.state.gear === -1;
-    scene.frame(dt, {
+    const drive: Drive = {
       speedKmh: sim.state.speedKmh, reverse,
       throttle: sim.input.throttle, brake: sim.input.brake, wheelspin: sim.state.wheelspin ?? 0,
       locked: Boolean(sim.state.locked), handbrake: sim.input.handbrake, steer: driveStep.steer,
       ignition: sim.state.ignition === "running", shiftImpulse: sim.state.shiftImpulse,
-    }, look);
+    };
+    const stepDt = scene.beginFrame(dt, look);
+    scene.stepCar(stepDt, drive);
+    scene.draw(stepDt, drive, look);
     const hit = driveStep.impact();
     if (land.road.samples !== laid) throw new Error("the drive laid more road: raise ROAD_M");
     return hit;

@@ -45,7 +45,7 @@ import { forgetRoad } from "../../lib/cruise/tileCache";
 import { loadView, pickDifferentSeed, type LoadFailure, type LoadView } from "./loadProgress";
 import { startLoad } from "./loadSequence";
 import { DriveSaver, loadWorld, saveWorld } from "./driveSaver";
-import { CruiseScene, type Weather } from "./scene";
+import { CruiseScene, type Drive, type Look, type Weather } from "./scene";
 import { DriveHintMachine, DriveHintRouter, hintForDriveMode, type HintDevice, type HintGate, type HintId } from "./driveHints";
 import { DriveHintControls, DriveHints } from "./DriveHints";
 import hintStyles from "./DriveHints.module.css";
@@ -818,11 +818,17 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       const previousS = scene.s;
       const reverse = sim.state.gear === -1;
       const drivingFrame = !scene.paused;
-      scene.frame(scene.paused ? frameDt : dt, {
+      const drive: Drive = {
         speedKmh: sim.state.speedKmh, reverse,
         throttle: sim.input.throttle, brake: sim.input.brake, wheelspin: sim.state.wheelspin ?? 0,
         locked: Boolean(sim.state.locked), handbrake: sim.input.handbrake, steer: driveStep.steer, ignition: runningNow, shiftImpulse: sim.state.shiftImpulse,
-      }, { hour: hourRef.current, hourCycle: s.cycle, weather: s.weather, camera: s.camera, season: s.season, seasonCycle: s.seasonCycle, headlights: s.headlights, beam: s.beam });
+      };
+      const look: Look = { hour: hourRef.current, hourCycle: s.cycle, weather: s.weather, camera: s.camera, season: s.season, seasonCycle: s.seasonCycle, headlights: s.headlights, beam: s.beam };
+      if (drivingFrame) {
+        const stepDt = scene.beginFrame(dt, look);
+        scene.stepCar(stepDt, drive);
+        scene.draw(stepDt, drive, look);
+      } else scene.drawPaused(frameDt, drive, look);
       const contextLive = presented || !scene.renderer.getContext().isContextLost();
       if (!presented && contextLive) loader.progress();
       if (!presented && drivingFrame && !scene.paused && contextLive) {

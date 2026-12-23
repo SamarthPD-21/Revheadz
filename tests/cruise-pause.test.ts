@@ -2,7 +2,7 @@ import { FrameTimings } from "../components/cruise/frameTimings";
 import { CameraFade } from "../components/cruise/cameraFade";
 import { describe, expect, it, vi } from "vitest";
 import { Color, Group, PerspectiveCamera, Scene } from "three";
-import type { Drive, Look } from "../components/cruise/scene";
+import type { CruiseScene, Drive, Look } from "../components/cruise/scene";
 import { ShadowDirty } from "../lib/cruise/shadowDirty";
 import { Simulation } from "../lib/sim/Simulation";
 import { vehicles } from "../lib/vehicles";
@@ -10,6 +10,13 @@ import { sceneStub } from "./sceneStub";
 
 const drive: Drive = { speedKmh: 72, reverse: false, throttle: 0.5, brake: 0, wheelspin: 0, locked: false, handbrake: false, steer: 0, ignition: true };
 const look: Look = { hour: 12.5, weather: "changing", camera: "chase", season: "summer", seasonCycle: true };
+
+/** A driving frame, as the cruise screen runs one. */
+function driveOn(scene: CruiseScene, dt: number, now: Look) {
+  const stepDt = scene.beginFrame(dt, now);
+  scene.stepCar(stepDt, drive);
+  scene.draw(stepDt, drive, now);
+}
 
 function fixture() {
   const camera = new PerspectiveCamera(58, 2, 0.1, 1000);
@@ -41,7 +48,7 @@ function fixture() {
 describe("cruise pause", () => {
   it("freezes driving, distance, day, seasons and weather while rendering the showroom", () => {
     const { scene, state } = fixture();
-    scene.frame(0, drive, look);
+    driveOn(scene, 0, look);
     const weather = { ...scene.weather };
     const before = { time: state.time, hour: state.shownHour, distance: scene.trip };
     state.drive.mockClear();
@@ -49,7 +56,7 @@ describe("cruise pause", () => {
     scene.setPaused(true);
     for (let i = 0; i < 600; i++) {
       expect(scene.simulationDelta(1)).toBe(0);
-      scene.frame(1, drive, look);
+      scene.drawPaused(1, drive, look);
     }
     expect(scene.paused).toBe(true);
     expect(scene.trip).toBe(before.distance);
@@ -61,7 +68,7 @@ describe("cruise pause", () => {
     expect(state.world.update).toHaveBeenCalled();
     expect(state.renderer.render).toHaveBeenCalledTimes(601);
     scene.setPaused(false);
-    scene.frame(10, drive, look);
+    driveOn(scene, 10, look);
     expect(scene.trip - before.distance).toBeCloseTo(20 / 60);
     expect(state.drive.mock.calls[0][1]).toBeCloseTo(1 / 60);
   });
@@ -69,15 +76,15 @@ describe("cruise pause", () => {
 
   it("previews a chosen hour while keeping the simulation and weather clock frozen", () => {
     const { scene, state } = fixture();
-    scene.frame(0, drive, look);
+    driveOn(scene, 0, look);
     scene.setPaused(true);
     const night = { ...look, hour: 23 };
-    for (let i = 0; i < 30; i++) scene.frame(0.1, drive, night);
+    for (let i = 0; i < 30; i++) scene.drawPaused(0.1, drive, night);
     expect(state.shownHour).toBe(23);
     expect(state.time).toBe(14);
     expect(scene.trip).toBe(100);
     scene.setPaused(false);
-    scene.frame(1 / 60, drive, night);
+    driveOn(scene, 1 / 60, night);
     expect(state.shownHour).toBe(23);
   });
 
@@ -101,7 +108,7 @@ describe("cruise pause", () => {
     const dt = scene.simulationDelta(60);
     expect(dt).toBeCloseTo(1 / 60);
     sim.advance(dt);
-    scene.frame(dt, drive, look);
+    driveOn(scene, dt, look);
     expect(scene.trip).toBeCloseTo(100 + 20 / 60);
     expect(scene.simulationDelta(60)).toBe(0.1);
   });
@@ -114,10 +121,10 @@ describe("cruise pause", () => {
     const orbit = { ...state.orbit };
     scene.nudgeOrbit(100, 50);
     expect(state.orbit).toEqual(orbit);
-    scene.frame(0.1, drive, look);
+    scene.drawPaused(0.1, drive, look);
     const showroom = state.camera.position.clone();
     scene.setPaused(true);
-    scene.frame(0.1, drive, look);
+    scene.drawPaused(0.1, drive, look);
     expect(state.camera.position.equals(showroom)).toBe(false);
     scene.setPaused(false);
     expect(state.camera.position.equals(position)).toBe(true);
@@ -129,16 +136,16 @@ describe("cruise pause", () => {
   it("keeps the showroom still for reduced motion, including preference changes while paused", () => {
     const { scene, state } = fixture();
     scene.setPaused(true, true);
-    scene.frame(0.1, drive, look);
+    scene.drawPaused(0.1, drive, look);
     const position = state.camera.position.clone();
-    scene.frame(10, drive, look);
+    scene.drawPaused(10, drive, look);
     expect(state.camera.position.equals(position)).toBe(true);
     scene.setPaused(true, false);
-    scene.frame(0.1, drive, look);
+    scene.drawPaused(0.1, drive, look);
     expect(state.camera.position.equals(position)).toBe(false);
     scene.setPaused(true, true);
     const stopped = state.camera.position.clone();
-    scene.frame(0.1, drive, look);
+    scene.drawPaused(0.1, drive, look);
     expect(state.camera.position.equals(stopped)).toBe(true);
   });
 });

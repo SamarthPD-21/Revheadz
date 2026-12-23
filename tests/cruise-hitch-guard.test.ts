@@ -157,6 +157,15 @@ it("keeps a working context behind loading until slow shader compilation finishe
   } finally { vi.useRealTimers(); }
 });
 
+/** The time a fake scene gives back to move the car and draw by: unlike any the screen would come up with. */
+const STEP_DT = 0.0123;
+type FrameCall = "beginFrame" | "stepCar" | "draw" | "drawPaused";
+/** How many times a fake scene has been asked for each part of a frame. */
+const frameCalls = (scene: Record<FrameCall, { mock: { calls: unknown[] } }>) => ({
+  beginFrame: scene.beginFrame.mock.calls.length, stepCar: scene.stepCar.mock.calls.length,
+  draw: scene.draw.mock.calls.length, drawPaused: scene.drawPaused.mock.calls.length,
+});
+
 it("waits for compilation and a successful driving frame before completing loading", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   const vehicle = vehicles[0];
@@ -169,7 +178,10 @@ it("waits for compilation and a successful driving frame before completing loadi
   let contextLost = false;
   const scene = {
     paused: false,
-    frame: vi.fn(),
+    beginFrame: vi.fn(() => STEP_DT),
+    stepCar: vi.fn(),
+    draw: vi.fn(),
+    drawPaused: vi.fn(),
     renderer: { getContext: () => ({ isContextLost: () => contextLost }) },
     timings: new FrameTimings(),
     placeNow: { x: 0, z: 0 },
@@ -193,7 +205,7 @@ it("waits for compilation and a successful driving frame before completing loadi
     pace: vi.fn(),
     simulationDelta: (dt: number) => dt,
     syncAutoSteer: vi.fn(),
-    takeImpact: () => null,
+    takeImpact: vi.fn(() => null),
     bendAhead: () => [],
     takeFreshTiles: () => [],
     dispose: vi.fn(),
@@ -279,22 +291,27 @@ it("waits for compilation and a successful driving frame before completing loadi
     const now = performance.now();
     refresh(now);
     refresh(now + 4);
-    expect(scene.frame).toHaveBeenCalledTimes(2);
+    expect(frameCalls(scene)).toEqual({ beginFrame: 0, stepCar: 0, draw: 0, drawPaused: 2 });
     expectLoading();
 
     scene.paused = false;
     refresh(now + 6);
-    expect(scene.frame).toHaveBeenCalledTimes(2);
+    expect(frameCalls(scene)).toEqual({ beginFrame: 0, stepCar: 0, draw: 0, drawPaused: 2 });
     expectLoading();
 
     contextLost = true;
     refresh(now + 17);
-    expect(scene.frame).toHaveBeenCalledTimes(3);
+    expect(frameCalls(scene)).toEqual({ beginFrame: 1, stepCar: 1, draw: 1, drawPaused: 2 });
     expectLoading();
 
     contextLost = false;
     refresh(now + 34);
-    expect(scene.frame).toHaveBeenCalledTimes(4);
+    expect(frameCalls(scene)).toEqual({ beginFrame: 2, stepCar: 2, draw: 2, drawPaused: 2 });
+    // moved and drawn by the time the scene allowed, and any knock taken only once drawn
+    expect(scene.stepCar).toHaveBeenLastCalledWith(STEP_DT, expect.anything());
+    expect(scene.draw).toHaveBeenLastCalledWith(STEP_DT, expect.anything(), expect.anything());
+    const order = [scene.beginFrame, scene.stepCar, scene.draw, scene.takeImpact].map(call => call.mock.invocationCallOrder.at(-1)!);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(overlay()).toMatchObject({ props: { share: 1, out: true } });
     const header = render().find(node => isValidElement<{ children: React.ReactNode }>(node) && node.type === "header");
     if (!isValidElement<{ children: React.ReactNode }>(header)) throw new Error("Expected the cruise header");
@@ -324,7 +341,10 @@ it("does not complete loading after cancellation during pending compilation", as
   const compilation = new Promise<void>(resolve => { finishCompilation = resolve; });
   const scene = {
     paused: false,
-    frame: vi.fn(),
+    beginFrame: vi.fn(() => STEP_DT),
+    stepCar: vi.fn(),
+    draw: vi.fn(),
+    drawPaused: vi.fn(),
     renderer: { getContext: () => ({ isContextLost: () => false }) },
     timings: new FrameTimings(),
     placeNow: { x: 0, z: 0 },
@@ -435,7 +455,7 @@ it("does not complete loading after cancellation during pending compilation", as
     finishCompilation();
     await vi.advanceTimersByTimeAsync(0);
     expect(queue.size).toBe(0);
-    expect(scene.frame).not.toHaveBeenCalled();
+    expect(frameCalls(scene)).toEqual({ beginFrame: 0, stepCar: 0, draw: 0, drawPaused: 0 });
     const after = overlay();
     if (!isValidElement<{ share: number }>(after)) throw new Error("Expected the loading overlay");
     expect(after.props).toMatchObject({ stage: "Preparing the first frame", out: false });

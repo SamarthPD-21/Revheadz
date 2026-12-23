@@ -95,10 +95,10 @@ function sideBySide(id: string, from: Omit<RigOptions, "car" | "hz">, ticks: num
   old.pose(0);
   expect(apart(now, old), "set down").toBeLessThan(1e-9);
   const seen: Seen = { airborne: false, dropped: false, locked: false, spun: false, backwards: false, steered: false };
-  const frame = scene.frame.bind(scene);
+  const draw = scene.draw.bind(scene);
   let frames = 0;
-  scene.frame = (dt, drive, look) => {
-    frame(dt, drive, look);
+  scene.draw = (dt, drive, look) => {
+    draw(dt, drive, look);
     old.pose(dt, drive);
     expect(apart(now, old), `${id} frame ${++frames}`).toBeLessThan(1e-9);
     seen.airborne ||= state.airborne;

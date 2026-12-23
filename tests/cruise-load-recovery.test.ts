@@ -163,7 +163,10 @@ type Fn = ReturnType<typeof vi.fn<(...args: unknown[]) => unknown>>;
 interface FakeScene {
   paused: boolean;
   lost: boolean;
-  frame: Fn;
+  beginFrame: Fn;
+  stepCar: Fn;
+  draw: Fn;
+  drawPaused: Fn;
   precompile: Fn;
   prepareLighting: Fn;
   dispose: Fn;
@@ -175,7 +178,10 @@ function fakeScene(precompile: () => Promise<void>, prepareLighting: () => Promi
   const scene: FakeScene = {
     paused: false,
     lost: false,
-    frame: vi.fn(),
+    beginFrame: vi.fn((dt: unknown) => dt),
+    stepCar: vi.fn(),
+    draw: vi.fn(),
+    drawPaused: vi.fn(),
     forceContextLoss: vi.fn(),
     renderer: { getContext: () => ({ isContextLost: () => scene.lost }), forceContextLoss: () => scene.forceContextLoss() },
     timings: new FrameTimings(),
@@ -207,6 +213,13 @@ function fakeScene(precompile: () => Promise<void>, prepareLighting: () => Promi
   };
   return scene;
 }
+
+/** How many times a fake scene has been asked for each part of a frame. */
+const frameCalls = (scene: FakeScene) => ({
+  beginFrame: scene.beginFrame.mock.calls.length, stepCar: scene.stepCar.mock.calls.length,
+  draw: scene.draw.mock.calls.length, drawPaused: scene.drawPaused.mock.calls.length,
+});
+const NO_FRAMES = { beginFrame: 0, stepCar: 0, draw: 0, drawPaused: 0 };
 
 type Props = Record<string, unknown> & { children?: ReactNode };
 
@@ -340,7 +353,7 @@ describe("a cruise start that can't finish", () => {
       expect(failure?.props).toMatchObject({ kind: "stalled", vehicleId: cruise.vehicle.id });
       expect(cruise.overlay()).toBeUndefined();
       expect(cruise.ignitionDisabled()).toBe(true);
-      expect(stuck.frame).not.toHaveBeenCalled();
+      expect(frameCalls(stuck)).toEqual(NO_FRAMES);
       expect(cruise.queue.size).toBe(0);
       expect(vi.getTimerCount()).toBe(0);
 
@@ -355,12 +368,12 @@ describe("a cruise start that can't finish", () => {
       // the old attempt's compile landing late changes nothing
       lateCompile();
       await vi.advanceTimersByTimeAsync(0);
-      expect(stuck.frame).not.toHaveBeenCalled();
+      expect(frameCalls(stuck)).toEqual(NO_FRAMES);
       const now = performance.now();
       cruise.refresh(now);
       cruise.refresh(now + 16);
       cruise.refresh(now + 33);
-      expect(healthy.frame).toHaveBeenCalledTimes(3);
+      expect(frameCalls(healthy)).toEqual({ beginFrame: 3, stepCar: 3, draw: 3, drawPaused: 0 });
       expect(cruise.overlay()?.props).toMatchObject({ share: 1, out: true });
       expect(cruise.failure()).toBeUndefined();
       await vi.advanceTimersByTimeAsync(LOAD_STALL_MS * 2);
@@ -379,7 +392,7 @@ describe("a cruise start that can't finish", () => {
       scene.lost = true;
       await vi.advanceTimersByTimeAsync(LOAD_LOST_MS + 1_000);
       expect(cruise.failure()?.props).toMatchObject({ kind: "lost" });
-      expect(scene.frame).not.toHaveBeenCalled();
+      expect(frameCalls(scene)).toEqual(NO_FRAMES);
       expect(cruise.queue.size).toBe(0);
       expect(cruise.ignitionDisabled()).toBe(true);
     } finally { cruise.cleanup(); }
@@ -393,7 +406,7 @@ describe("a cruise start that can't finish", () => {
       await cruise.start();
       expect(cruise.failure()?.props).toMatchObject({ kind: "rejected" });
       expect(scene.precompile).not.toHaveBeenCalled();
-      expect(scene.frame).not.toHaveBeenCalled();
+      expect(frameCalls(scene)).toEqual(NO_FRAMES);
       expect(cruise.queue.size).toBe(0);
       expect(vi.getTimerCount()).toBe(0);
     } finally { cruise.cleanup(); }
@@ -432,7 +445,7 @@ describe("a cruise start that can't finish", () => {
       complete();
       await vi.advanceTimersByTimeAsync(LOAD_STALL_MS * 2);
       expect(cruise.queue.size).toBe(0);
-      expect(scene.frame).not.toHaveBeenCalled();
+      expect(frameCalls(scene)).toEqual(NO_FRAMES);
       expect(cruise.failure()).toBeUndefined();
     } finally { cruise.cleanup(); }
   }, 60_000);
