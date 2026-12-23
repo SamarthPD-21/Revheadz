@@ -21,6 +21,7 @@ import { easeHour, hourArc, HOURS_PER_S } from "../../lib/cruise/hourTransition"
 import { FIXED_WEATHER, forecastCloud, forecastPace, weatherAt } from "../../lib/cruise/forecast";
 import { mulberry32 } from "../../lib/cruise/noise";
 import { CarBody, type Impact, type Place, type RoadWarning } from "../../lib/cruise/carBody";
+import { createPose, type CarPose } from "../../lib/cruise/carPose";
 import { GroundProbe } from "../../lib/cruise/ground";
 import type { GripConditions } from "../../lib/cruise/grip";
 import { chassisOf, type Aids } from "../../lib/cruise/handling";
@@ -160,6 +161,10 @@ export class CruiseScene {
 
   /** The car as it travels: where it is, how it stands on the ground, and how far along the road. */
   private readonly body: CarBody;
+  /** The body's own pose, written over each step. */
+  private bodyPose = createPose(0);
+  /** The pose the model was last placed from: the camera and the lights go by this one. */
+  private applied: CarPose = this.bodyPose;
   /** The weather and season as the car's tyres feel them, filled in afresh each time they are asked for. */
   private readonly gripConditions: GripConditions = { wet: 0, lightWet: 0, winter: false, snowCover: 0 };
   private readonly probe: GroundProbe;
@@ -282,10 +287,11 @@ export class CruiseScene {
     this.car = buildCar(cfg);
     // the road is laid from 0: start well along it, so it runs out of sight behind too
     this.body = new CarBody(this.land, this.probe, this.world.barriers, chassisOf(cfg, this.car.length), this.car, 1500);
-    this.camYaw = this.body.yaw;
     this.world.progress = this.body.progress;
     this.formula = cfg.ui.silhouette === "formula";
     this.mountCar();
+    this.pose();
+    this.camYaw = this.applied.yaw;
     this.scene.add(this.skids.mesh);
     this.scene.add(this.carRoot);
     this.beamLight.map = this.beamMaps.low;
@@ -386,7 +392,7 @@ export class CruiseScene {
 
   private settle(look: Look) {
     this.place();
-    this.camYaw = this.body.yaw;
+    this.camYaw = this.applied.yaw;
     this.placeCamera(0, look.camera, 0, true);
   }
 
@@ -396,7 +402,8 @@ export class CruiseScene {
   /** Puts the car back where it was (before `warmUp`). */
   restore(p: Place): void {
     this.body.restore(p);
-    this.camYaw = this.body.yaw;
+    this.pose();
+    this.camYaw = this.applied.yaw;
     this.world.progress = this.body.progress;
   }
 
@@ -418,9 +425,9 @@ export class CruiseScene {
 
   /** Stands the car where it was just put back on the road, with the camera straight behind it. */
   private showReset(): void {
-    this.camYaw = this.body.yaw;
     this.cine = null;
     this.place();
+    this.camYaw = this.applied.yaw;
     this.placeCamera(0, this.camMode, 0, true);
   }
 
@@ -432,22 +439,25 @@ export class CruiseScene {
     this.body.size = this.car;
     this.formula = cfg.ui.silhouette === "formula";
     this.mountCar();
+    this.pose();
   }
 
-  /** Swaps in another model of the same car (an authored .glb once it has loaded). */
+  /** Swaps in another model of the same car (an authored .glb once it has loaded), standing just as the last one did. */
   setCarModel(next: CarModel): void {
     this.car.root.removeFromParent();
     this.car.dispose();
     this.car = next;
     this.body.size = next;
     this.mountCar();
+    this.pose();
   }
 
   private mountCar() {
     const inner = this.car.root;
     inner.position.x = -this.car.length / 2; // the car's middle sits on the road point
     this.carRoot.add(inner);
-    this.body.fitWheels(wheelSpots(this.car.wheels, this.car.length));
+    this.body.fitWheels(wheelSpots(this.car.wheels, this.car.length), this.formula);
+    this.bodyPose = createPose(this.car.wheels.length);
     this.carRoot.updateWorldMatrix(true, true);
     const inverse = this.carRoot.matrixWorld.clone().invert();
     const bounds = new THREE.Box3();
@@ -613,7 +623,7 @@ export class CruiseScene {
     if (paused) {
       this.previewHour = false;
       this.pauseCamera = { position: this.camera.position.clone(), quaternion: this.camera.quaternion.clone(), up: this.camera.up.clone(), fov: this.camera.fov };
-      this.pauseAngle = this.body.yaw + 2.3;
+      this.pauseAngle = this.applied.yaw + 2.3;
     } else {
       const saved = this.pauseCamera;
       if (saved) {
@@ -665,7 +675,7 @@ export class CruiseScene {
     this.camera.fov = this.fovBase;
     this.camera.updateProjectionMatrix();
     this.updateLights(drive);
-    this.updateRain(this.weather.snow || this.weather.rain, Math.abs(drive.speedKmh) / 3.6, this.body.yaw);
+    this.updateRain(this.weather.snow || this.weather.rain, Math.abs(drive.speedKmh) / 3.6, this.applied.yaw);
     const worldAt = this.timings.start();
     this.world.update(this.camera.position.x, this.camera.position.z, this.body.s);
     this.timings.end("world", worldAt);
@@ -696,9 +706,8 @@ export class CruiseScene {
     this.snowCover = this.season === "winter" ? freshSnow(this.snowCover, this.weather.snow ?? 0, dt) : 0;
     this.world.setSnow(this.snowCover);
     this.drive(drive, dt);
-    this.pose(dt, drive);
-    this.carRoot.position.y += this.body.roadShake;
-    const heading = this.body.yaw;
+    this.pose();
+    const heading = this.applied.yaw;
     const worldAt = this.timings.start();
     this.world.update(this.camera.position.x, this.camera.position.z, this.body.s);
     this.timings.end("world", worldAt);
@@ -802,44 +811,37 @@ export class CruiseScene {
   /** Puts the car straight down on the ground where it is, and shows it standing so. */
   private place(): void {
     this.body.stand(0);
-    this.pose(0);
+    this.pose();
   }
 
-  /** Shows the car as its body stands: the model on the road, leaning on its springs, its wheels on the ground. */
-  private pose(dt: number, drive?: Drive) {
-    const { wheelSpots: spots, contacts, y, tiltP, tiltR, roll, prevV: v } = this.body;
+  /** Shows the car as its body stands now. */
+  private pose(): void {
+    this.body.writePose(this.bodyPose);
+    this.applyPose(this.bodyPose);
+  }
+
+  /** Places the model by a pose: on the road, leaning on its springs, its wheels down, steered and turned. */
+  private applyPose(pose: CarPose): void {
+    this.applied = pose;
+    const { body, wheels } = this.car;
+    const spots = this.body.wheelSpots;
     const bike = this.body.chassis.bike;
-    const sP = Math.sin(tiltP);
-    const sR = Math.sin(tiltR) * Math.cos(tiltP);
-    this.car.body.position.y = this.body.heave.value;
-    this.carRoot.position.set(this.body.x, y, this.body.z);
-    this.carRoot.rotation.set(tiltR + (bike ? roll : 0), -this.body.yaw, tiltP, "YZX");
+    this.carRoot.position.set(pose.x, pose.y, pose.z);
+    this.carRoot.rotation.set(pose.tiltR + (bike ? pose.roll : 0), -pose.yaw, pose.tiltP, "YZX");
     // the body pitches and rolls about its middle, at about hub height, not about the road
-    const bodyRoll = bike ? 0 : roll;
-    this.car.body.rotation.set(bodyRoll + this.body.bumpRoll.value, 0, this.body.pitch + this.body.bumpPitch.value);
+    body.rotation.set((bike ? 0 : pose.roll) + pose.bumpRoll, 0, pose.pitch + pose.bumpPitch);
     const pivot = this.pivot.set(this.car.length / 2, this.car.wheelbaseMid + 0.12, 0);
-    const turned = this.turned.copy(pivot).applyEuler(this.car.body.rotation);
-    this.car.body.position.x = pivot.x - turned.x;
-    this.car.body.position.y += pivot.y - turned.y;
-    this.car.body.position.z = pivot.z - turned.z;
-    const steering = Math.tan(this.body.motion.delta);
+    const turned = this.turned.copy(pivot).applyEuler(body.rotation);
+    body.position.set(pivot.x - turned.x, pose.heave + pivot.y - turned.y, pivot.z - turned.z);
+    const steering = Math.tan(pose.steer);
     const wheelbase = axleSpan(spots, this.body.chassis.wheelbase);
-    const travel = bike || this.formula ? 0.05 : 0.095;
-    for (let i = 0; i < this.car.wheels.length; i++) {
-      const { node, rotor, r, restY, front: steers } = this.car.wheels[i];
-      const spot = spots[i];
-      const groundGap = y + spot.x * sP - spot.z * sR - contacts.height[i];
-      const drop = this.body.airborne ? -travel * 0.65 : THREE.MathUtils.clamp(-groundGap, -travel, 0);
-      const targetY = restY + drop;
-      node.position.y = dt ? Math.max(targetY, damp(node.position.y, targetY, 24, dt)) : targetY;
+    for (let i = 0; i < wheels.length; i++) {
+      const { node, rotor, restY, front: steers } = wheels[i];
+      const wheel = pose.wheels[i];
+      node.position.y = restY + wheel.drop;
       // The inside front tyre follows the tighter arc. Bikes use one steered front wheel.
-      const turn = steers ? Math.atan2(steering, 1 - spot.z * steering / wheelbase) : 0;
-      const driven = steers ? this.body.chassis.rearDrive < 1 : this.body.chassis.rearDrive > 0;
-      const slip = driven ? (drive?.wheelspin ?? 0) * 12 : 0;
-      const locked = drive?.locked && (!drive.handbrake || !steers || drive.brake > 0);
-      const travelM = locked ? 0 : (Math.abs(v) + slip) * dt * (drive?.reverse ? -1 : 1) * (drive && drive.speedKmh < 0 ? -1 : 1);
-      node.rotation.y = -turn;
-      rotor.rotation.z = (rotor.rotation.z - travelM / r) % (Math.PI * 2);
+      node.rotation.y = steers ? -Math.atan2(steering, 1 - spots[i].z * steering / wheelbase) : 0;
+      rotor.rotation.z = -(wheel.turned % (Math.PI * 2));
     }
   }
 
@@ -854,7 +856,7 @@ export class CruiseScene {
     const ground = onRoad ? RUBBER : RUT;
     const rearSlide = Math.max(0, this.body.slide - 0.25) / 0.75;
     const at = this.rubberAt;
-    const fwd = this.rubberFwd.set(Math.cos(this.body.yaw), 0, Math.sin(this.body.yaw));
+    const fwd = this.rubberFwd.set(Math.cos(this.applied.yaw), 0, Math.sin(this.applied.yaw));
     this.car.wheels.forEach((w, i) => {
       const driven = w.front ? this.body.chassis.rearDrive < 1 : true;
       const locked = drive.locked && (!drive.handbrake || !w.front || drive.brake > 0);
@@ -962,7 +964,7 @@ export class CruiseScene {
     if (this.reflections.moonStrength.value > 0 && moon) {
       this.reflections.moonDirection.value.copy(moon.position).sub(moon.target.position).normalize();
     }
-    this.world.roadReflection.updateTail(carPosition, this.body.yaw, this.car.length,
+    this.world.roadReflection.updateTail(carPosition, this.applied.yaw, this.car.length,
       enabled && !this.formula ? night : 0, this.formula ? 0 : night * drive.brake);
     this.setBeamActive(projects);
     if (!projects) {
@@ -977,9 +979,9 @@ export class CruiseScene {
     beam.map = this.beamMaps[this.beam];
     beam.position.copy(this.car.body.localToWorld(tmpV.set(lamp.x + 0.03, lamp.y, lamp.z)));
     // Follow chassis heading and grade while keeping the cutoff level across the road.
-    const level = Math.cos(this.body.tiltP);
+    const level = Math.cos(this.applied.tiltP);
     beam.target.position.copy(beam.position).add(tmpV.set(
-      Math.cos(this.body.yaw) * level, Math.sin(this.body.tiltP), Math.sin(this.body.yaw) * level,
+      Math.cos(this.applied.yaw) * level, Math.sin(this.applied.tiltP), Math.sin(this.applied.yaw) * level,
     ));
     this.world.roadReflection.update(this.beamMaps[this.beam], this.beam, beam.position, beam.target.position, Math.max(0.45, dim));
   }
@@ -1113,10 +1115,10 @@ export class CruiseScene {
     const rig = this.followRig;
     const input = rig.input;
     input.x = carPos.x; input.y = carPos.y; input.z = carPos.z;
-    input.yaw = this.body.yaw;
+    input.yaw = this.applied.yaw;
     input.slip = mode === "hood" ? 0 : Math.atan2(this.body.motion.vy, v);
     input.speed = v; input.length = this.car.length; input.roof = this.cameraRoof;
-    input.grade = this.body.offRoad ? Math.tan(this.body.tiltP || 0) : road.grade;
+    input.grade = this.body.offRoad ? Math.tan(this.applied.tiltP) : road.grade;
     input.turn = this.body.motion.r;
     input.aspect = cam.aspect; input.far = mode === "far";
     input.orbitYaw = this.orbit.yaw; input.orbitPitch = this.orbit.pitch;
@@ -1125,20 +1127,20 @@ export class CruiseScene {
 
     if (mode === "hood") {
       if (snap) {
-        this.gradeSpring.value = this.body.tiltP || 0; this.gradeSpring.velocity = 0;
-        this.bonnetRoll.value = this.body.tiltR || 0; this.bonnetRoll.velocity = 0;
+        this.gradeSpring.value = this.applied.tiltP; this.gradeSpring.velocity = 0;
+        this.bonnetRoll.value = this.applied.tiltR; this.bonnetRoll.velocity = 0;
       } else {
-        dampCritical(this.gradeSpring, this.body.tiltP || 0, 5, dt);
-        dampCritical(this.bonnetRoll, this.body.tiltR || 0, 4, dt);
+        dampCritical(this.gradeSpring, this.applied.tiltP, 5, dt);
+        dampCritical(this.bonnetRoll, this.applied.tiltR, 4, dt);
       }
       const pitch = this.gradeSpring.value;
-      const yaw = this.body.yaw;
+      const yaw = this.applied.yaw;
       const nose = this.bonnetEye.x;
-      const height = this.bonnetEye.y * Math.cos(this.body.tiltR);
-      const across = this.bonnetEye.y * Math.sin(this.body.tiltR);
-      const along = Math.cos(this.body.tiltP) * nose - Math.sin(this.body.tiltP) * height;
+      const height = this.bonnetEye.y * Math.cos(this.applied.tiltR);
+      const across = this.bonnetEye.y * Math.sin(this.applied.tiltR);
+      const along = Math.cos(this.applied.tiltP) * nose - Math.sin(this.applied.tiltP) * height;
       const eye = this.cameraPosition.set(carPos.x + Math.cos(yaw) * along - Math.sin(yaw) * across,
-        carPos.y + Math.cos(this.body.tiltP) * height + Math.sin(this.body.tiltP) * nose,
+        carPos.y + Math.cos(this.applied.tiltP) * height + Math.sin(this.applied.tiltP) * nose,
         carPos.z + Math.sin(yaw) * along + Math.cos(yaw) * across);
       eye.y = cameraFloor(eye.y, this.cameraHeight(eye.x, eye.z), WATER_Y, 0.65);
       cam.position.copy(eye);
@@ -1166,15 +1168,15 @@ export class CruiseScene {
         const offset = side * ((future.halfWidth ?? 4.2) + (shot === "helicopter" ? 20 : 4));
         const pos = this.cinePosition;
         if (this.body.offRoad) {
-          pos.set(carPos.x + Math.cos(this.body.yaw) * 30 - Math.sin(this.body.yaw) * offset, carPos.y,
-            carPos.z + Math.sin(this.body.yaw) * 30 + Math.cos(this.body.yaw) * offset);
+          pos.set(carPos.x + Math.cos(this.applied.yaw) * 30 - Math.sin(this.applied.yaw) * offset, carPos.y,
+            carPos.z + Math.sin(this.applied.yaw) * 30 + Math.cos(this.applied.yaw) * offset);
         } else {
           pos.set(future.x - Math.sin(future.heading) * offset, future.y, future.z + Math.cos(future.heading) * offset);
         }
         if (shot === "helicopter") {
-          pos.set(carPos.x - Math.sin(this.body.yaw) * offset, carPos.y + 16, carPos.z + Math.cos(this.body.yaw) * offset);
+          pos.set(carPos.x - Math.sin(this.applied.yaw) * offset, carPos.y + 16, carPos.z + Math.cos(this.applied.yaw) * offset);
         } else if (shot === "orbit") {
-          pos.set(carPos.x - Math.cos(this.body.yaw + 0.6) * 18, carPos.y + 7, carPos.z - Math.sin(this.body.yaw + 0.6) * 18);
+          pos.set(carPos.x - Math.cos(this.applied.yaw + 0.6) * 18, carPos.y + 7, carPos.z - Math.sin(this.applied.yaw + 0.6) * 18);
         }
         pos.y = cameraFloor(pos.y, this.cameraHeight(pos.x, pos.z), WATER_Y, shot === "helicopter" ? 12 : shot === "low" ? 0.85 : 3);
         this.cineState.side = offset;
@@ -1275,7 +1277,7 @@ export class CruiseScene {
     }
     if (this.camMode === "chase" || this.camMode === "far") {
       const amplitude = cameraShake(this.followRig.input.speed, false, this.shakeAllowed);
-      const suspension = this.shakeAllowed ? THREE.MathUtils.clamp(this.body.bumpPitch.value * 0.12, -0.002, 0.002) : 0;
+      const suspension = this.shakeAllowed ? THREE.MathUtils.clamp(this.applied.bumpPitch * 0.12, -0.002, 0.002) : 0;
       this.camera.rotateX(suspension + amplitude * Math.sin(this.time * 13.1));
       this.camera.rotateY(amplitude * 0.4 * Math.sin(this.time * 11.3 + 1.3));
     }
@@ -1334,7 +1336,7 @@ export class CruiseScene {
     const floor = cameraFloor(position.y, this.cameraHeight(position.x, position.z), WATER_Y);
     if (distance < this.car.length * 1.3 || (this.camMode !== "cinematic" && floor - centreY > distance * 0.55) || centreY - floor > distance * 0.12) {
       let radius = Math.max(this.car.length * 2.2, distance);
-      const heading = distance > 0.1 ? Math.atan2(dz, dx) : this.body.yaw + Math.PI;
+      const heading = distance > 0.1 ? Math.atan2(dz, dx) : this.applied.yaw + Math.PI;
       let best = Infinity, bestX = position.x, bestY = floor, bestZ = position.z;
       for (let ring = 0; ring < 6; ring++, radius *= 1.6) {
         for (let i = 0; i < 16; i++) {
@@ -1378,8 +1380,8 @@ export class CruiseScene {
     }
     const dx = position.x - this.carRoot.position.x;
     const dz = position.z - this.carRoot.position.z;
-    const along = dx * Math.cos(this.body.yaw) + dz * Math.sin(this.body.yaw);
-    const across = -dx * Math.sin(this.body.yaw) + dz * Math.cos(this.body.yaw);
+    const along = dx * Math.cos(this.applied.yaw) + dz * Math.sin(this.applied.yaw);
+    const across = -dx * Math.sin(this.applied.yaw) + dz * Math.cos(this.applied.yaw);
     if (Math.abs(along) < this.car.length * 0.6 + 0.5 && Math.abs(across) < this.car.width * 0.5 + 0.5) {
       position.y = Math.max(position.y, this.carRoot.position.y + this.cameraRoof);
     }

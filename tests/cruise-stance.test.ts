@@ -8,10 +8,10 @@ const DT = 1 / 60;
 const G = 9.81;
 /** Axles 1.4 m ahead and 1.2 m behind the middle, wheels 0.75 m out. */
 const CAR: WheelSpot[] = [
-  { x: 1.4, z: -0.75, front: true }, { x: 1.4, z: 0.75, front: true },
-  { x: -1.2, z: -0.75, front: false }, { x: -1.2, z: 0.75, front: false },
+  { x: 1.4, z: -0.75, front: true, r: 0.32 }, { x: 1.4, z: 0.75, front: true, r: 0.32 },
+  { x: -1.2, z: -0.75, front: false, r: 0.32 }, { x: -1.2, z: 0.75, front: false, r: 0.32 },
 ];
-const BIKE: WheelSpot[] = [{ x: 0.7, z: 0, front: true }, { x: -0.7, z: 0, front: false }];
+const BIKE: WheelSpot[] = [{ x: 0.7, z: 0, front: true, r: 0.3 }, { x: -0.7, z: 0, front: false, r: 0.3 }];
 
 interface World {
   height?: (x: number, z: number) => number;
@@ -217,7 +217,7 @@ describe("cruise stance", () => {
   });
 
   it("stands on the model's own wheels", () => {
-    const wheel = (x: number, z: number, front: boolean) => ({ front, node: { position: { x, y: 0.3, z } } });
+    const wheel = (x: number, z: number, front: boolean) => ({ front, r: 0.3, node: { position: { x, y: 0.3, z } } });
     const spots = wheelSpots([wheel(3.6, -0.8, true), wheel(3.5, 0.8, true), wheel(0.9, 0, false)], 4.4);
     expect(spots.map((w) => w.front)).toEqual([true, true, false]);
     [1.4, 1.3, -1.3].forEach((x, i) => expect(spots[i].x).toBeCloseTo(x, 12));

@@ -4,6 +4,7 @@ import { FrameTimings } from "../components/cruise/frameTimings";
 import { CruiseScene, type Drive, type Look, type RoadWarning } from "../components/cruise/scene";
 import { CameraObstruction, CameraSpring, FollowRig, type FilmShot } from "../lib/cruise/camera";
 import { CarBody, type Impact } from "../lib/cruise/carBody";
+import { createPose, type CarPose } from "../lib/cruise/carPose";
 import { FIXED_WEATHER, type Forecast, type Weather } from "../lib/cruise/forecast";
 import type { Footing } from "../lib/cruise/ground";
 import type { Aids, Chassis, Motion } from "../lib/cruise/handling";
@@ -41,6 +42,8 @@ function neutral() {
     watchFrame: 0,
     blurAllowed: false,
     carRoot: new Group(),
+    car: { length: 4.5, width: 1.9, wheelbaseMid: 0.33, body: new Group(), wheels: [] },
+    bodyPose: createPose(0),
     headlights: "auto" as Headlights,
     beam: "low" as Beam,
     glare: 0,
@@ -65,7 +68,6 @@ function neutral() {
     puffFwd: new Vector3(),
     puffAt: new Vector3(),
     turned: new Vector3(),
-    formula: false,
     puffs: { emit() {}, update() {} },
     puffDue: 0,
     camYaw: 0,
@@ -161,6 +163,7 @@ interface Travel extends Stance {
   warning: RoadWarning;
   distance: number;
   wheelSpots: readonly WheelSpot[];
+  formula: boolean;
   contacts: WheelContacts;
   accelSm: number;
   prevV: number;
@@ -173,7 +176,7 @@ const ON_BODY: Record<keyof Travel, string> = {
   autoSteer: "autoSteer", lastSteerAt: "lastSteerAt", glance: "glance", lastD: "lastD", impact: "impact", jolt: "jolt",
   slide: "slide", spin: "spin", blocked: "blocked", progress: "progress", warning: "warning", distance: "distance",
   y: "y", vy: "vy", airborne: "airborne", tiltP: "tiltP", tiltR: "tiltR", pitch: "pitch", pitchVel: "pitchVel", roll: "roll",
-  heave: "heave", bumpPitch: "bumpPitch", bumpRoll: "bumpRoll", wheelSpots: "wheelSpots", contacts: "contacts",
+  heave: "heave", bumpPitch: "bumpPitch", bumpRoll: "bumpRoll", wheelSpots: "wheelSpots", formula: "formula", contacts: "contacts",
   accelSm: "accelSm", prevV: "prevV", roadFeedback: "roadFeedback", aids: "aids",
 };
 
@@ -216,11 +219,31 @@ function bodyOf(around: Around): CarBody {
   return Object.assign(body, { x: 0, z: 0, progress });
 }
 
+/** The pose of a body as it is at any moment, for a scene that hasn't placed its model yet. */
+function livePose(body: CarBody): CarPose {
+  return {
+    get x() { return body.x; },
+    get y() { return body.y + body.roadShake; },
+    get z() { return body.z; },
+    get yaw() { return body.yaw; },
+    get tiltP() { return body.tiltP; },
+    get tiltR() { return body.tiltR; },
+    get roll() { return body.roll; },
+    get pitch() { return body.pitch; },
+    get heave() { return body.heave.value; },
+    get bumpPitch() { return body.bumpPitch.value; },
+    get bumpRoll() { return body.bumpRoll.value; },
+    get steer() { return body.motion.delta; },
+    wheels: [],
+  };
+}
+
 /** The scene's private methods, and the body's rail check and ground, for tests that call them directly. */
 interface Methods {
   drive(drive: Drive, dt: number): void;
   place(): void;
-  pose(dt: number, drive?: Drive): void;
+  pose(): void;
+  applyPose(pose: CarPose): void;
   placeCamera(dt: number, mode: CameraMode, v: number, snap: boolean): void;
   bodyInWeather(): CarBody;
   ground(): { name: string; mu: number; loose: boolean };
@@ -230,7 +253,7 @@ interface Methods {
   applyLook(look: Look, force: boolean): void;
 }
 
-type Neutral = ReturnType<typeof neutral> & Travel & Methods & { body: CarBody };
+type Neutral = ReturnType<typeof neutral> & Travel & Methods & { body: CarBody; applied: CarPose };
 /** The scene's private side: neutral values and methods, with the test's own fields in place of theirs. */
 export type SceneState<F> = Omit<Neutral, keyof F> & F;
 
@@ -246,10 +269,16 @@ export function sceneStub<F extends object>(fields: F): { scene: CruiseScene; st
   for (const [name, own] of Object.entries(ON_BODY)) {
     Object.defineProperty(scene, name, { configurable: true, enumerable: true, get: () => kept[own], set: (value: unknown) => { kept[own] = value; } });
   }
+  // (wheels are fitted, not just put there: the body keeps how far each has dropped and turned)
+  Object.defineProperty(scene, "wheelSpots", {
+    configurable: true, enumerable: true, get: () => body.wheelSpots,
+    set: (spots: readonly WheelSpot[]) => body.fitWheels(spots, Boolean(kept.formula)),
+  });
   Object.assign(scene, neutral(), {
-    body,
+    body, applied: livePose(body),
     railCheck: (...step: Parameters<Methods["railCheck"]>) => (body as unknown as Methods).railCheck(...step),
     ground: () => ((scene as unknown as Methods).bodyInWeather() as unknown as Methods).ground(),
   }, fields);
+  Object.assign(scene, { bodyPose: createPose(body.wheelSpots.length) });
   return { scene, state: scene as unknown as SceneState<F> };
 }

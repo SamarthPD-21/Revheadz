@@ -10,6 +10,8 @@ export interface WheelSpot {
   x: number;
   z: number;
   front: boolean;
+  /** Radius of the tyre, m. */
+  r: number;
 }
 
 /** The ground under each wheel, in the wheels' own order. Reused: each step writes over the last one's. */
@@ -104,8 +106,8 @@ function average(g: Group): void {
 }
 
 /** Where a model's own wheels stand, `length` being the car's: the model is laid out from its tail. */
-export function wheelSpots(wheels: readonly { front: boolean; node: { position: { x: number; z: number } } }[], length: number): WheelSpot[] {
-  return wheels.map(({ front, node: { position } }) => ({ x: position.x - length / 2, z: position.z, front }));
+export function wheelSpots(wheels: readonly { front: boolean; r: number; node: { position: { x: number; z: number } } }[], length: number): WheelSpot[] {
+  return wheels.map(({ front, r, node: { position } }) => ({ x: position.x - length / 2, z: position.z, front, r }));
 }
 
 export const wheelContacts = (wheels: number): WheelContacts => ({ height: new Float64Array(wheels), rough: new Float64Array(wheels) });

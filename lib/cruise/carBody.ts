@@ -1,3 +1,4 @@
+import type { CarPose } from "./carPose";
 import { gripUnder, groundUnder, type Ground, type GripConditions } from "./grip";
 import type { Footing } from "./ground";
 import { brakeLimit, looseResistance, stepHandling, tractionLimit, type Aids, type Chassis, type Motion } from "./handling";
@@ -38,6 +39,9 @@ export interface Controls {
   reverse?: boolean;
   steer: number;
   locked: boolean;
+  /** The parking brake holds the rear wheels only; the brake pedal, 0-1, all of them. */
+  handbrake?: boolean;
+  brake?: number;
   wheelspin: number;
   shiftImpulse?: number;
 }
@@ -62,15 +66,31 @@ const laneCar: { -readonly [K in keyof LaneCar]: LaneCar[K] } = { x: 0, z: 0, ya
 /** The car as handed to the stance, filled in afresh each step. */
 const stanceCar: StanceCar = { x: 0, z: 0, yaw: 0, speed: 0, r: 0, spots: [], footing: looked, chassis: { bike: false, wheelbase: 1, track: 1 } };
 
+/** How far a wheel can drop from its rest, m: a road car's, and the stiffer formula cars' and bikes'. */
+const TRAVEL = 0.095;
+const STIFF_TRAVEL = 0.05;
+
 const damp = (current: number, target: number, rate: number, dt: number) => current + (target - current) * (1 - Math.exp(-rate * dt));
+/** The one of `spots` closest to where `spot` is, or -1 if there are none. */
+function nearestSpot(spots: readonly WheelSpot[], spot: WheelSpot): number {
+  let best = -1, least = Infinity;
+  for (let i = 0; i < spots.length; i++) {
+    const away = Math.hypot(spots[i].x - spot.x, spots[i].z - spot.z);
+    if (away < least) {
+      least = away;
+      best = i;
+    }
+  }
+  return best;
+}
 /** An angle brought into -π..π (for turning the short way round). */
 const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
 /**
  * The car as it travels: where it is, which way it points, how it's moving, how it stands on the
  * ground and how far along the road it has got. It is held to the rails, the closed road and the
- * water's edge here. `step` drives it on by a moment and needs no renderer; how it's drawn is
- * worked out elsewhere, from this.
+ * water's edge here. `step` drives it on by a moment and needs no renderer; what draws it asks
+ * for a pose (`writePose`) and works from that.
  */
 export class CarBody implements Stance {
   /** Where it is, m, and which way it points, rad. */
@@ -100,6 +120,9 @@ export class CarBody implements Stance {
   /** Where its wheels stand, and the ground under each. */
   wheelSpots: readonly WheelSpot[] = [];
   contacts: WheelContacts = wheelContacts(0);
+  /** How far each wheel hangs below its rest, m (never above 0), and how far it has turned (see CarPose). */
+  private wheels: CarPose["wheels"] = [];
+  private formula = false;
 
   /** Its speed at the last step, m/s, never negative, and how fast that's rising, smoothed, m/s². */
   prevV = 0;
@@ -165,8 +188,17 @@ export class CarBody implements Stance {
     this.progress = new Progress(land.road, start);
   }
 
-  /** Fits the car's wheels: where each stands (see `wheelSpots` in stance). */
-  fitWheels(spots: readonly WheelSpot[]): void {
+  /**
+   * Fits the car's wheels: where each stands (see `wheelSpots` in stance), and whether they are a
+   * formula car's. Each carries on from the wheel that was nearest there, so swapping the car's
+   * model for another doesn't make them jump.
+   */
+  fitWheels(spots: readonly WheelSpot[], formula = false): void {
+    this.wheels = spots.map((spot) => {
+      const was = nearestSpot(this.wheelSpots, spot);
+      return was < 0 ? { drop: 0, turned: 0 } : { ...this.wheels[was] };
+    });
+    this.formula = formula;
     this.wheelSpots = spots;
     this.contacts = wheelContacts(spots.length);
   }
@@ -363,8 +395,29 @@ export class CarBody implements Stance {
     this.prevV = v;
     stepPitch(this, accel, !!drive.reverse, drive.shiftImpulse ?? 0, dt);
     this.stand(dt);
+    this.turnWheels(drive, dt);
     this.feelRoad(dt, drive.speedKmh);
     return rail;
+  }
+
+  /** Writes how the car stands now into `out`, which must have as many wheels as the car. */
+  writePose(out: CarPose): void {
+    out.x = this.x;
+    out.y = this.y + this.roadShake;
+    out.z = this.z;
+    out.yaw = this.yaw;
+    out.tiltP = this.tiltP;
+    out.tiltR = this.tiltR;
+    out.roll = this.roll;
+    out.pitch = this.pitch;
+    out.heave = this.heave.value;
+    out.bumpPitch = this.bumpPitch.value;
+    out.bumpRoll = this.bumpRoll.value;
+    out.steer = this.motion.delta;
+    for (let i = 0; i < out.wheels.length; i++) {
+      out.wheels[i].drop = this.wheels[i].drop;
+      out.wheels[i].turned = this.wheels[i].turned;
+    }
   }
 
   /** Stands the car on whatever is under its wheels (see stance); a `dt` of 0 puts it straight down. */
@@ -380,6 +433,32 @@ export class CarBody implements Stance {
     const landing = stepStance(this, this.contacts, stanceCar, this.probe, dt);
     this.jolt = Math.max(this.jolt, landing.jolt);
     if (landing.strength > 0) this.knock(landing.share, landing.strength);
+    this.dropWheels(dt);
+  }
+
+  /** Lets each wheel down to the ground under it, as far as it goes: a moment late, but it never lags as it's pushed up. */
+  private dropWheels(dt: number): void {
+    const travel = this.chassis.bike || this.formula ? STIFF_TRAVEL : TRAVEL;
+    const sP = Math.sin(this.tiltP);
+    const sR = Math.sin(this.tiltR) * Math.cos(this.tiltP);
+    for (let i = 0; i < this.wheels.length; i++) {
+      const spot = this.wheelSpots[i];
+      const wheel = this.wheels[i];
+      const gap = this.y + spot.x * sP - spot.z * sR - this.contacts.height[i];
+      const drop = this.airborne ? -travel * 0.65 : Math.max(-travel, Math.min(0, -gap));
+      wheel.drop = dt ? Math.max(drop, damp(wheel.drop, drop, 24, dt)) : drop;
+    }
+  }
+
+  /** Turns each wheel by the road it covers: further when it's spinning, not at all when it's locked. */
+  private turnWheels(drive: Readonly<Controls>, dt: number): void {
+    const way = (drive.reverse ? -1 : 1) * (drive.speedKmh < 0 ? -1 : 1);
+    for (let i = 0; i < this.wheels.length; i++) {
+      const { front, r } = this.wheelSpots[i];
+      if (drive.locked && (!drive.handbrake || !front || (drive.brake ?? 0) > 0)) continue;
+      const driven = front ? this.chassis.rearDrive < 1 : this.chassis.rearDrive > 0;
+      this.wheels[i].turned += (this.prevV + (driven ? drive.wheelspin * 12 : 0)) * dt * way / r;
+    }
   }
 
   /** Takes in the road's surface, joints and rumble strips where the car is now. */
