@@ -12,6 +12,7 @@ import { parseTrackBests, trackBestSlot } from "../lib/save/track";
 import type { Silhouette as Kind } from "../lib/vehicles/types";
 import { accentVars } from "../lib/ui/accentContrast";
 import { VehicleArtImage } from "./CarArt";
+import { SaveNotice } from "./SaveNotice";
 import { Silhouette } from "./Silhouette";
 
 export interface GarageVehicle {
@@ -447,6 +448,7 @@ export function GarageGrid({ vehicles, base = "/drive", betaBikes = false }: { v
         </div>
       </div>
 
+      <SaveNotice />
       {shown.length === 0 ? (
         <div className="grid place-items-center rounded-2xl border border-dashed border-white/10 py-16 text-center text-zinc-400">
           {filter === "favourites" && !favourites.length && !query.trim() ? (

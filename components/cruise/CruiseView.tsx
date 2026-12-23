@@ -29,6 +29,7 @@ import { useTiltSteer } from "./tiltSteer";
 import { IgnitionButton } from "../IgnitionButton";
 import { CruiseLoadFailure, CruiseLoadOverlay } from "../LoadingStage";
 import { LogoMark } from "../Logo";
+import { SaveNotice } from "../SaveNotice";
 import { ShiftButtons } from "../ShiftButtons";
 import { ShiftLights } from "../ShiftLights";
 import { Speedometer } from "../Speedometer";
@@ -790,9 +791,12 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
           if (journeyRef.current) journeyRef.current.accent = id;
           setJourneyAccent(id); sessionRef.current?.save();
         }} />}
-        driveSummary={driveShown.metres >= 5000 ? <DriveSummary drive={driveShown} onLeave={leaving ? () => {
-          const leave = pendingLeave.current; pendingLeave.current = null; setLeaving(false); leave?.();
-        } : undefined} /> : undefined}
+        driveSummary={<>
+          <SaveNotice onDismiss={() => mainRef.current?.querySelector<HTMLButtonElement>(".menu-resume")?.focus()} />
+          {driveShown.metres >= 5000 && <DriveSummary drive={driveShown} onLeave={leaving ? () => {
+            const leave = pendingLeave.current; pendingLeave.current = null; setLeaving(false); leave?.();
+          } : undefined} />}
+        </>}
         instrumentsValue={`${(trip.m / 1000).toFixed(1)} km · ${duration(trip.s)}`} hour={hourShown} weatherNow={weatherShown} road={seed} muted={muted} onMute={toggleMute}
         onNewRoad={() => requestLeave(() => {
           setSettingsOpen(false);
