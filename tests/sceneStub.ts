@@ -11,10 +11,10 @@ import type { Beam, Headlights } from "../lib/cruise/headlights";
 import { mulberry32 } from "../lib/cruise/noise";
 import type { Progress } from "../lib/cruise/progress";
 import type { Road, RoadPoint } from "../lib/cruise/road";
-import { RoadFeedback } from "../lib/cruise/roadFeel";
+import type { RoadFeedback } from "../lib/cruise/roadFeel";
 import type { Season } from "../lib/cruise/seasons";
 import { ShadowDirty } from "../lib/cruise/shadowDirty";
-import { wheelContacts, type WheelSpot } from "../lib/cruise/stance";
+import type { Stance, WheelContacts, WheelSpot } from "../lib/cruise/stance";
 
 const spring = () => ({ value: 0, velocity: 0 });
 const roadPoint = (): RoadPoint => ({ x: 0, y: 0, z: 0, heading: 0, curvature: 0, grade: 0 });
@@ -33,7 +33,6 @@ function neutral() {
     scene: new Scene(),
     camera: new PerspectiveCamera(60, 1, 0.1, 9000),
     timings: new FrameTimings(),
-    roadFeedback: new RoadFeedback(),
     shadowDirty: new ShadowDirty(24),
     shadowInputs: new Float64Array(24),
     gpuTimer: null,
@@ -50,9 +49,7 @@ function neutral() {
     pt: roadPoint(),
     seed: 1,
 
-    y: 0,
-    vy: 0,
-    airborne: false,
+    gripConditions: { wet: 0, lightWet: 0, winter: false, snowCover: 0 },
     probe: {
       at: (x: number, z: number, out: Footing = footing()): Footing => Object.assign(out, footing(), { road: true, s: x, d: z }),
       cameraHeight: () => 0,
@@ -68,23 +65,10 @@ function neutral() {
     puffFwd: new Vector3(),
     puffAt: new Vector3(),
     turned: new Vector3(),
-    aids: null as Aids | null,
     formula: false,
-    tiltP: 0,
-    tiltR: 0,
-    wheelSpots: [] as WheelSpot[],
-    contacts: wheelContacts(0),
     puffs: { emit() {}, update() {} },
     puffDue: 0,
     camYaw: 0,
-    accelSm: 0,
-    prevV: 0,
-    pitch: 0,
-    pitchVel: 0,
-    heave: spring(),
-    bumpPitch: spring(),
-    bumpRoll: spring(),
-    roll: 0,
     time: 0,
     lookTime: 0,
     previewHour: false,
@@ -155,7 +139,7 @@ function neutral() {
 }
 
 /** What the scene has handed over to the car's body, by the names the scene had for it. */
-interface Travel {
+interface Travel extends Stance {
   fx: number;
   fz: number;
   yaw: number;
@@ -176,12 +160,21 @@ interface Travel {
   progress: Pick<Progress, "reached" | "boundary" | "line" | "advance" | "ahead" | "isBehind" | "directionAt">;
   warning: RoadWarning;
   distance: number;
+  wheelSpots: readonly WheelSpot[];
+  contacts: WheelContacts;
+  accelSm: number;
+  prevV: number;
+  roadFeedback: RoadFeedback;
+  aids: Aids | null;
 }
 /** The body's own name for each of those. */
 const ON_BODY: Record<keyof Travel, string> = {
   fx: "x", fz: "z", yaw: "yaw", s: "s", lane: "lane", motion: "motion", footing: "footing", chassis: "chassis",
   autoSteer: "autoSteer", lastSteerAt: "lastSteerAt", glance: "glance", lastD: "lastD", impact: "impact", jolt: "jolt",
   slide: "slide", spin: "spin", blocked: "blocked", progress: "progress", warning: "warning", distance: "distance",
+  y: "y", vy: "vy", airborne: "airborne", tiltP: "tiltP", tiltR: "tiltR", pitch: "pitch", pitchVel: "pitchVel", roll: "roll",
+  heave: "heave", bumpPitch: "bumpPitch", bumpRoll: "bumpRoll", wheelSpots: "wheelSpots", contacts: "contacts",
+  accelSm: "accelSm", prevV: "prevV", roadFeedback: "roadFeedback", aids: "aids",
 };
 
 /** A level road along x, for tests that bring none of their own. */
@@ -193,7 +186,7 @@ const flatRoad = {
 
 /** The parts of a scene its body is built from. */
 interface Around {
-  land?: { road?: Road };
+  land?: { road?: Road; hills?(x: number, z: number): number; supportHeight?(x: number, z: number): number };
   probe: { at(x: number, z: number, out: Footing): Footing };
   world?: { barriers?: { has(s: number, side: 1 | -1): boolean } };
   car?: { length: number; width: number };
@@ -205,7 +198,11 @@ interface Around {
  */
 function bodyOf(around: Around): CarBody {
   const body = new CarBody(
-    { get road() { return around.land?.road ?? flatRoad; } },
+    {
+      get road() { return around.land?.road ?? flatRoad; },
+      hills: (x, z) => around.land?.hills?.(x, z) ?? 0,
+      supportHeight: (x, z) => around.land?.supportHeight?.(x, z) ?? 0,
+    },
     { at: (x, z, out) => around.probe.at(x, z, out) },
     { has: (s, side) => around.world?.barriers?.has(s, side) ?? false },
     plainChassis(),
@@ -219,15 +216,15 @@ function bodyOf(around: Around): CarBody {
   return Object.assign(body, { x: 0, z: 0, progress });
 }
 
-/** The scene's private methods, and the body's rail check, for tests that call them directly. */
+/** The scene's private methods, and the body's rail check and ground, for tests that call them directly. */
 interface Methods {
-  drive(drive: Drive, v: number, dt: number): void;
-  place(dt: number, drive?: Drive): void;
+  drive(drive: Drive, dt: number): void;
+  place(): void;
+  pose(dt: number, drive?: Drive): void;
   placeCamera(dt: number, mode: CameraMode, v: number, snap: boolean): void;
-  grip(): number;
+  bodyInWeather(): CarBody;
   ground(): { name: string; mu: number; loose: boolean };
   railCheck(nx: number, nz: number, wx: number, wz: number, v: number): [number, number] | null;
-  updateRoadFeedback(dt: number, speedKmh: number): void;
   updateLights(drive: Drive): void;
   updateRain(rain: number, speed: number, heading: number): void;
   applyLook(look: Look, force: boolean): void;
@@ -244,7 +241,6 @@ export type SceneState<F> = Omit<Neutral, keyof F> & F;
  */
 export function sceneStub<F extends object>(fields: F): { scene: CruiseScene; state: SceneState<F> } {
   const scene: CruiseScene = Object.create(CruiseScene.prototype);
-  const land = () => (scene as unknown as { land: { hills(x: number, z: number): number; supportHeight(x: number, z: number): number } }).land;
   const body = bodyOf(scene as unknown as Around);
   const kept = body as unknown as Record<string, unknown>;
   for (const [name, own] of Object.entries(ON_BODY)) {
@@ -253,8 +249,7 @@ export function sceneStub<F extends object>(fields: F): { scene: CruiseScene; st
   Object.assign(scene, neutral(), {
     body,
     railCheck: (...step: Parameters<Methods["railCheck"]>) => (body as unknown as Methods).railCheck(...step),
-    feelHills: (x: number, z: number) => land().hills(x, z),
-    feelSupport: (x: number, z: number) => land().supportHeight(x, z),
+    ground: () => ((scene as unknown as Methods).bodyInWeather() as unknown as Methods).ground(),
   }, fields);
   return { scene, state: scene as unknown as SceneState<F> };
 }

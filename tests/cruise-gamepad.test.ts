@@ -1,9 +1,8 @@
-import { RoadFeedback } from "../lib/cruise/roadFeel";
 import { describe, expect, it } from "vitest";
 import { createPadState, PAD, readPad, stickSteering } from "../lib/cruise/gamepad";
 import { InputManager } from "../lib/input/InputManager";
-import { CruiseScene } from "../components/cruise/scene";
 import { DEFAULTS } from "../components/cruise/settings";
+import { sceneStub } from "./sceneStub";
 
 function pad() {
   return {
@@ -87,17 +86,15 @@ describe("cruise controller", () => {
   });
 
   it("signals rough suspension travel and off-road surfaces for rumble", () => {
-    const scene = Object.assign(Object.create(CruiseScene.prototype), {
-      roadFeedback: new RoadFeedback(), body: { footing: { road: true } }, heave: { value: 0, velocity: 0.2 },
-    });
+    const { scene, state } = sceneStub({ footing: { road: true }, heave: { value: 0, velocity: 0.2 } });
     expect(scene.rumbleSurface).toBe(false);
     scene.roadFeedback.rumble = 0.5;
     expect(scene.rumbleSurface).toBe(true);
     scene.roadFeedback.rumble = 0;
-    scene.heave.velocity = -0.8;
+    state.heave.velocity = -0.8;
     expect(scene.rumbleSurface).toBe(true);
-    scene.heave.velocity = 0;
-    scene.body.footing.road = false;
+    state.heave.velocity = 0;
+    state.footing.road = false;
     expect(scene.rumbleSurface).toBe(true);
   });
 

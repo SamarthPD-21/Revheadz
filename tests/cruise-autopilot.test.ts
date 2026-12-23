@@ -82,7 +82,7 @@ it("stands the car and snaps the camera behind it when the autopilot fetches it 
   scene.syncAutoSteer(true, true);
   expect(scene.yaw).toBe(0);
   expect(state.camYaw).toBe(0);
-  expect(place).toHaveBeenCalledExactlyOnceWith(0);
+  expect(place).toHaveBeenCalledExactlyOnceWith();
   expect(placeCamera).toHaveBeenCalledExactlyOnceWith(0, "chase", 0, true);
   scene.syncAutoSteer(true, true);
   expect(placeCamera).toHaveBeenCalledTimes(1);

@@ -54,7 +54,7 @@ export interface Controls {
 
 const lands = new Map<number, Landscape>();
 /** The world of a seed. Safe to share: everything it remembers follows from the road's length, which never changes. */
-function landOf(seed: number): Landscape {
+export function landOf(seed: number): Landscape {
   let land = lands.get(seed);
   if (!land) {
     land = new Landscape(seed);
@@ -65,7 +65,7 @@ function landOf(seed: number): Landscape {
 }
 
 /** The car's textures are painted on a canvas, which Node doesn't have; only its shape matters here. */
-function carOf(cfg: ReturnType<typeof loadConfig>): CarModel {
+export function carOf(cfg: ReturnType<typeof loadConfig>): CarModel {
   const paint: unknown = new Proxy({}, { get: () => () => ({ addColorStop() {} }), set: () => true });
   const had = Object.getOwnPropertyDescriptor(globalThis, "document");
   Object.defineProperty(globalThis, "document", { configurable: true, value: { createElement: () => ({ getContext: () => paint }) } });
@@ -83,6 +83,26 @@ interface Rolling {
   freeRpm: number;
   engine: { rpm: number };
   gearbox: { rpmFromSpeed(kmh: number, gear: number): number };
+}
+
+/** The car's simulation, running: rolling at `kmh` in the gear that suits it, or idling at rest in neutral. */
+export function runningSim(cfg: ReturnType<typeof loadConfig>, seed: number, kmh: number): Simulation {
+  const sim = new Simulation(cfg, seeded(seed));
+  sim.model = roadModel(cfg);
+  // started and settled at its idle by the simulation's own clock, so every frame rate begins the same
+  sim.toggleIgnition();
+  for (let i = 0; i < 3 / STEP; i++) sim.step(STEP);
+  if (sim.state.ignition !== "running") throw new Error(`${cfg.id} did not start`);
+  if (kmh > 0) {
+    const inside = sim as unknown as Rolling;
+    let gear = 1;
+    while (gear < cfg.gearbox.ratios.length && inside.gearbox.rpmFromSpeed(kmh, gear) > cfg.engine.redlineRpm * 0.7) gear++;
+    inside.speedMs = kmh / 3.6;
+    inside.freeRpm = inside.engine.rpm = sim.state.rpm = inside.gearbox.rpmFromSpeed(kmh, gear);
+    sim.state.gear = gear;
+    sim.state.speedKmh = kmh;
+  }
+  return sim;
 }
 
 /**
@@ -132,22 +152,8 @@ export function driveRig({ car: id, seed, hz, startS, settings, lane = LANE_OFFS
   const look: Look = { hour: s.hour, hourCycle: s.cycle, weather: s.weather, camera: s.camera, season: s.season, seasonCycle: s.seasonCycle, headlights: s.headlights, beam: s.beam };
   scene.warmUp(look);
 
-  const sim = new Simulation(cfg, seeded(seed));
-  sim.model = roadModel(cfg);
-  // started and settled at its idle by the simulation's own clock, so every frame rate begins the same
-  sim.toggleIgnition();
-  for (let i = 0; i < 3 / STEP; i++) sim.step(STEP);
-  if (sim.state.ignition !== "running") throw new Error(`${id} did not start`);
-  if (kmh > 0) {
-    const inside = sim as unknown as Rolling;
-    let gear = 1;
-    while (gear < cfg.gearbox.ratios.length && inside.gearbox.rpmFromSpeed(kmh, gear) > cfg.engine.redlineRpm * 0.7) gear++;
-    inside.speedMs = kmh / 3.6;
-    inside.freeRpm = inside.engine.rpm = sim.state.rpm = inside.gearbox.rpmFromSpeed(kmh, gear);
-    sim.state.gear = gear;
-    sim.state.speedKmh = kmh;
-    state.prevV = kmh / 3.6;
-  }
+  const sim = runningSim(cfg, seed, kmh);
+  if (kmh > 0) state.prevV = kmh / 3.6;
 
   const hold = new SpeedHold();
   const dtS = 1 / hz;

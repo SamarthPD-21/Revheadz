@@ -1,12 +1,14 @@
 import { gripUnder, groundUnder, type Ground, type GripConditions } from "./grip";
 import type { Footing } from "./ground";
-import { stepHandling, type Aids, type Chassis, type Motion } from "./handling";
+import { brakeLimit, looseResistance, stepHandling, tractionLimit, type Aids, type Chassis, type Motion } from "./handling";
 import { bendsAhead, laneAssist, type Bend, type LaneCar } from "./laneAssist";
 import { KEEP_BEHIND, Progress, WrongWay } from "./progress";
 import { railCheck, railResult, type RailCar, type RailResult, type RailSides } from "./railContact";
 import { LANE_OFFSET, ROAD_VERSION, rightOf, roadHalfAt, type RoadPoint } from "./road";
-import type { Stance } from "./stance";
+import { RoadFeedback, RUMBLE_SPACING } from "./roadFeel";
+import { stepPitch, stepStance, wheelContacts, type Stance, type StanceCar, type WheelContacts, type WheelSpot } from "./stance";
 import type { Landscape } from "./terrain";
+import { bridgeAt } from "./verge";
 
 /** Where the car is in its world: enough to come back to exactly the same place. */
 export interface Place {
@@ -29,27 +31,16 @@ export interface Impact {
   strength: number;
 }
 
-/** What the driver is doing that moves the car (see the scene's Drive). */
+/** What the driver and the engine are doing that moves the car (see the scene's Drive). */
 export interface Controls {
+  /** How fast it's going, below 0 when it rolls against the gear it's in. */
+  speedKmh: number;
   reverse?: boolean;
   steer: number;
   locked: boolean;
   wheelspin: number;
+  shiftImpulse?: number;
 }
-
-/** What a step is driven in: the weather and season, and the car's speed as smoothed by the scene. */
-export interface DriveConditions extends GripConditions {
-  /** Seconds driven so far. */
-  time: number;
-  /** The speed last step, m/s, never negative, and how fast it's rising, m/s². */
-  speed: number;
-  accel: number;
-  /** Driver aids in use; null: the car's own. */
-  aids: Aids | null;
-}
-
-/** What the tyres and the slope need to know of how the car stands. */
-export type BodyStance = Readonly<Pick<Stance, "airborne" | "tiltR" | "heave">>;
 
 /** m. */
 export interface CarSize {
@@ -68,15 +59,20 @@ const point: RoadPoint = { x: 0, y: 0, z: 0, heading: 0, curvature: 0, grade: 0 
 const railCar: RailCar = { x: 0, z: 0, yaw: 0, width: 0, length: 0, bike: false };
 const laneCar: { -readonly [K in keyof LaneCar]: LaneCar[K] } = { x: 0, z: 0, yaw: 0, r: 0, s: 0, time: 0, lane: 0, lastSteerAt: 0 };
 
+/** The car as handed to the stance, filled in afresh each step. */
+const stanceCar: StanceCar = { x: 0, z: 0, yaw: 0, speed: 0, r: 0, spots: [], footing: looked, chassis: { bike: false, wheelbase: 1, track: 1 } };
+
+const damp = (current: number, target: number, rate: number, dt: number) => current + (target - current) * (1 - Math.exp(-rate * dt));
 /** An angle brought into -π..π (for turning the short way round). */
 const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
 /**
- * The car as it travels: where it is, which way it points, how it's moving and how far along the
- * road it has got. It is held to the rails, the closed road and the water's edge here. How it
- * stands on the ground and how it's drawn are worked out elsewhere, from this.
+ * The car as it travels: where it is, which way it points, how it's moving, how it stands on the
+ * ground and how far along the road it has got. It is held to the rails, the closed road and the
+ * water's edge here. `step` drives it on by a moment and needs no renderer; how it's drawn is
+ * worked out elsewhere, from this.
  */
-export class CarBody {
+export class CarBody implements Stance {
   /** Where it is, m, and which way it points, rad. */
   x = 0;
   z = 0;
@@ -89,9 +85,40 @@ export class CarBody {
   footing: Footing | null = null;
   private readonly underCar = blankFooting();
 
+  /** How it stands on the ground (see Stance). Its sideways slip is `motion.vy`; this `vy` is up. */
+  y = 0;
+  vy = 0;
+  airborne = false;
+  tiltP = 0;
+  tiltR = 0;
+  pitch = 0;
+  pitchVel = 0;
+  roll = 0;
+  readonly heave = { value: 0, velocity: 0 };
+  readonly bumpPitch = { value: 0, velocity: 0 };
+  readonly bumpRoll = { value: 0, velocity: 0 };
+  /** Where its wheels stand, and the ground under each. */
+  wheelSpots: readonly WheelSpot[] = [];
+  contacts: WheelContacts = wheelContacts(0);
+
+  /** Its speed at the last step, m/s, never negative, and how fast that's rising, smoothed, m/s². */
+  prevV = 0;
+  accelSm = 0;
+  /** The road's surface, joints and rumble strips as they come through the wheels. */
+  readonly roadFeedback = new RoadFeedback();
+  private readonly hills = (x: number, z: number) => this.land.hills(x, z);
+  private readonly support = (x: number, z: number) => this.land.supportHeight(x, z);
+
+  /** The weather and season it's in. Each step sets it, and the grip read out follows it. */
+  conditions: Readonly<GripConditions> = { wet: 0, lightWet: 0, winter: false, snowCover: 0 };
+  /** Driver aids in use; null: the car's own. */
+  aids: Aids | null = null;
+  /** Seconds driven so far. */
+  private time = 0;
+
   /** Where across the road the lane assist steers for (+ right of the centre line). */
   lane = LANE_OFFSET;
-  /** When the driver last steered against the lane assist, on the clock of `DriveConditions.time`. */
+  /** When the driver last steered against the lane assist, on the clock of `time`. */
   lastSteerAt = -10;
   /** The autopilot is steering (along its lane); otherwise the driver steers, wherever they like. */
   private autoSteer = false;
@@ -115,7 +142,7 @@ export class CarBody {
   spin = 0;
   /** Stopped at the edge of deep water. */
   blocked = false;
-  private readonly surface: Ground = { name: "Tarmac", mu: 1, loose: false };
+  private readonly underTyres: Ground = { name: "Tarmac", mu: 1, loose: false };
 
   /** How far along the road the car has got: the world behind that is closed. */
   progress: Progress;
@@ -127,7 +154,7 @@ export class CarBody {
 
   /** Sets off from `start` metres along the road. `size` is read each step: the car's model will do. */
   constructor(
-    private readonly land: Pick<Landscape, "road">,
+    private readonly land: Pick<Landscape, "road" | "hills" | "supportHeight">,
     private readonly probe: BodyProbe,
     private readonly barriers: RailSides,
     public chassis: Chassis,
@@ -136,6 +163,12 @@ export class CarBody {
   ) {
     this.putOnRoad(start, LANE_OFFSET);
     this.progress = new Progress(land.road, start);
+  }
+
+  /** Fits the car's wheels: where each stands (see `wheelSpots` in stance). */
+  fitWheels(spots: readonly WheelSpot[]): void {
+    this.wheelSpots = spots;
+    this.contacts = wheelContacts(spots.length);
   }
 
   /** Where the car is now (to save, and come back to with `restore`). */
@@ -232,13 +265,73 @@ export class CarBody {
   }
 
   /** What's under the tyres. Reused: each call writes over the last one's. */
-  ground(conditions: Readonly<GripConditions>): Readonly<Ground> {
-    return groundUnder(this.footing, this.chassis, this.x, this.z, conditions, this.surface);
+  private ground(): Readonly<Ground> {
+    return groundUnder(this.footing, this.chassis, this.x, this.z, this.conditions, this.underTyres);
   }
 
   /** Grip under this car's tyres: the surface's, times what its tyres make of it. */
-  grip(conditions: Readonly<DriveConditions>, stance: BodyStance): number {
-    return gripUnder(this.ground(conditions), this.footing, this.chassis, this.x, this.z, conditions, stance.airborne, stance.heave.velocity, conditions.speed);
+  private grip(): number {
+    return gripUnder(this.ground(), this.footing, this.chassis, this.x, this.z, this.conditions, this.airborne, this.heave.velocity, this.prevV);
+  }
+
+  /** The surface under the car and how its grip compares with a road car's on dry tarmac. */
+  get gripInfo(): { name: string; factor: number } {
+    return { name: this.ground().name, factor: this.grip() };
+  }
+
+  /** How hard it's being pushed sideways through a bend, m/s². */
+  get lateralAccel(): number {
+    return this.prevV * this.motion.r;
+  }
+
+  /** The slope along the car (rise per metre), for gravity in the simulation. */
+  get grade(): number {
+    return this.airborne ? 0 : Math.tan(this.tiltP);
+  }
+
+  /**
+   * The most force the driven wheels can put down before they spin, N: grip times the weight on
+   * them. Weight moves onto the rear under power and up a hill (good for a rear-drive car); an
+   * all-wheel-drive car has all four. Downforce adds to it at speed.
+   */
+  get traction(): number {
+    // (cornering lifts the inside wheel: an open diff loses drive to it)
+    return tractionLimit(this.chassis, this.grip(), this.accelSm, Math.tan(this.tiltP), this.prevV, this.lateralAccel);
+  }
+
+  /** The most braking force the tyres can take here before the wheels lock, N. */
+  get brakeGrip(): number {
+    return brakeLimit(this.chassis, this.grip(), this.prevV);
+  }
+
+  /** The force the tyres are taking out of the car's speed through bends and slides, N. */
+  get scrub(): number {
+    const f = this.footing;
+    return (this.motion.scrub ?? 0) + (f && !f.road ? looseResistance(this.chassis, f.dry, this.prevV) : 0);
+  }
+
+  /** Stability control is braking a wheel to keep the car in line. */
+  get escActive(): boolean {
+    return Boolean(this.motion.esc);
+  }
+
+  /** Underfoot in free roam: what slows the car (grass, dirt, water) and whether it's run into deep water. */
+  get surface(): { offRoad: boolean; depth: number; blocked: boolean; slide: number } {
+    const f = this.footing;
+    return { offRoad: !!f && !f.road, depth: f ? f.depth : 0, blocked: this.blocked, slide: this.slide };
+  }
+
+  /** The ground or the road's edge is shaking the car enough to feel through a controller. */
+  get rumbleSurface(): boolean {
+    return (!!this.footing && !this.footing.road) || Math.abs(this.heave.velocity) > 0.65 || this.roadFeedback.rumble > 0.1 || this.roadFeedback.joint > 0;
+  }
+
+  get journeyOnRoad(): boolean { return !!this.footing?.road && !this.blocked && !this.airborne; }
+  get journeySmooth(): boolean { return this.journeyOnRoad && this.slide < 0.2; }
+
+  /** How far the road's joints and rumble strips lift the whole car above `y`, m. */
+  get roadShake(): number {
+    return this.roadFeedback.bump + this.roadFeedback.rumble * 0.002 * Math.sin(this.s * Math.PI * 2 / RUMBLE_SPACING);
   }
 
   /** The last knock since asked. */
@@ -254,17 +347,58 @@ export class CarBody {
   }
 
   /**
+   * Drives the car on by `dt`: moves it, takes up the change of speed, stands it on the ground
+   * there and feels the road under it. `followProgress` is left to the caller, once whatever
+   * draws the road has caught up: the road behind closes only then. Returns what came of running
+   * into a rail (reused: the next step writes over it), or null.
+   */
+  step(dt: number, drive: Readonly<Controls>, conditions: Readonly<GripConditions>): Readonly<RailResult> | null {
+    this.time += dt;
+    this.conditions = conditions;
+    const signedV = drive.speedKmh / 3.6;
+    const rail = this.move(drive, signedV, dt);
+    const v = Math.abs(signedV);
+    const accel = dt > 0 ? (v - this.prevV) / dt : 0;
+    this.accelSm = damp(this.accelSm, accel, 3, dt);
+    this.prevV = v;
+    stepPitch(this, accel, !!drive.reverse, drive.shiftImpulse ?? 0, dt);
+    this.stand(dt);
+    this.feelRoad(dt, drive.speedKmh);
+    return rail;
+  }
+
+  /** Stands the car on whatever is under its wheels (see stance); a `dt` of 0 puts it straight down. */
+  stand(dt: number): void {
+    stanceCar.footing = this.findFooting();
+    stanceCar.x = this.x;
+    stanceCar.z = this.z;
+    stanceCar.yaw = this.yaw;
+    stanceCar.speed = this.prevV;
+    stanceCar.r = this.motion.r;
+    stanceCar.chassis = this.chassis;
+    stanceCar.spots = this.wheelSpots;
+    const landing = stepStance(this, this.contacts, stanceCar, this.probe, dt);
+    this.jolt = Math.max(this.jolt, landing.jolt);
+    if (landing.strength > 0) this.knock(landing.share, landing.strength);
+  }
+
+  /** Takes in the road's surface, joints and rumble strips where the car is now. */
+  private feelRoad(dt: number, speedKmh: number): void {
+    const p = this.land.road.at(this.s, point);
+    this.roadFeedback.step(this.s, bridgeAt(p, this.hills, this.support), p.halfWidth ?? roadHalfAt(this.s), p.curvature, this.footing?.d ?? this.lane, this.size.width, speedKmh, !!this.footing?.road && !this.airborne, dt);
+  }
+
+  /**
    * Moves the car: the tyre model turns steering into yaw and sideways slip, and the car goes
    * the way it's actually travelling, at `v` m/s. On autopilot it steers itself along its lane.
-   * Returns what came of running into a rail (reused: the next step writes over it), or null.
    */
-  move(drive: Readonly<Controls>, v: number, dt: number, conditions: Readonly<DriveConditions>, stance: BodyStance): Readonly<RailResult> | null {
+  private move(drive: Readonly<Controls>, v: number, dt: number): Readonly<RailResult> | null {
     this.spin = drive.wheelspin;
     const direction = drive.reverse ? -1 : 1;
     const travelDirection = direction * (v < 0 ? -1 : 1);
     const assisted = this.autoSteer && !drive.reverse;
-    const steer = assisted ? this.laneAssist(drive.steer, v, dt, conditions.time) : drive.steer;
-    this.slide = stepHandling(this.motion, this.chassis, { vx: Math.abs(v), steer, accel: conditions.accel, mu: this.grip(conditions, stance), aids: conditions.aids ?? undefined, locked: drive.locked, wheelspin: drive.wheelspin, assisted, bank: stance.tiltR * travelDirection, loose: this.surface.loose }, dt);
+    const steer = assisted ? this.laneAssist(drive.steer, v, dt) : drive.steer;
+    this.slide = stepHandling(this.motion, this.chassis, { vx: Math.abs(v), steer, accel: this.accelSm, mu: this.grip(), aids: this.aids ?? undefined, locked: drive.locked, wheelspin: drive.wheelspin, assisted, bank: this.tiltR * travelDirection, loose: this.underTyres.loose }, dt);
     this.yaw += this.motion.r * travelDirection * dt;
     // off a rail, the nose eases round to run along it rather than snapping
     if (this.glance) {
@@ -302,9 +436,9 @@ export class CarBody {
       this.z = nz;
     } else this.motion.vy = 0;
     // too steep across: the car slides down the hill sideways
-    const over = Math.abs(stance.tiltR) - 0.5;
+    const over = Math.abs(this.tiltR) - 0.5;
     if (over > 0 && !this.chassis.bike && !kept) {
-      const down = -Math.sign(stance.tiltR);
+      const down = -Math.sign(this.tiltR);
       this.x += -sn * down * over * 9 * dt;
       this.z += c * down * over * 9 * dt;
     }
@@ -340,13 +474,13 @@ export class CarBody {
   }
 
   /** The steering that keeps the car in its lane, from the driver's input (see laneAssist). */
-  private laneAssist(input: number, v: number, dt: number, time: number): number {
+  private laneAssist(input: number, v: number, dt: number): number {
     laneCar.x = this.x;
     laneCar.z = this.z;
     laneCar.yaw = this.yaw;
     laneCar.r = this.motion.r;
     laneCar.s = this.s;
-    laneCar.time = time;
+    laneCar.time = this.time;
     laneCar.lane = this.lane;
     laneCar.lastSteerAt = this.lastSteerAt;
     const steer = laneAssist(laneCar, this.land.road, this.chassis, this.size.width, input, v, dt);

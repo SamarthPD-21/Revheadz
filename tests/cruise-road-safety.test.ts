@@ -62,10 +62,10 @@ describe("road safety", () => {
     c.puffs.emit = () => { sparks++; };
     Object.assign(c, { airborne: false, atmo: { light: { wet: 0 } } });
     const drive = { speedKmh: 108, throttle: 0, brake: 0, wheelspin: 0, locked: false, steer: 0, ignition: true };
-    c.drive(drive, 30, 1 / 60);
+    c.drive(drive, 1 / 60);
     expect(sparks).toBe(0);
     c.yaw += 0.5;
-    for (let i = 0; i < 60 && !c.impact; i++) c.drive(drive, 30, 1 / 60);
+    for (let i = 0; i < 60 && !c.impact; i++) c.drive(drive, 1 / 60);
     expect(c.impact).not.toBeNull();
     expect(sparks).toBeGreaterThan(2);
   });

@@ -29,10 +29,9 @@ function fixture() {
     atmo: { shadowInputs: () => 0, set: vi.fn(), follow: vi.fn(), hemi: { color: new Color() }, light: { night: 0, wet: 0, elevation: 1 } },
     reflections: { setLight: vi.fn() }, renderer: { shadowMap: { needsUpdate: false }, render: vi.fn(), getPixelRatio: () => 1 },
     speedBlur: { enabled: false, uniforms: { amount: { value: 0 } } },
-    updateRoadFeedback: vi.fn(),
     composer: { render: vi.fn() }, size: { w: 844, h: 390 },
     prevV: 20, accelSm: 0, pitch: 0, pitchVel: 0,
-    drive: vi.fn(), place: vi.fn(), updateLights: vi.fn(), updateNightAtmosphere: vi.fn(), placeCamera: vi.fn(), updateRain: vi.fn(),
+    drive: vi.fn(), pose: vi.fn(), updateLights: vi.fn(), updateNightAtmosphere: vi.fn(), placeCamera: vi.fn(), updateRain: vi.fn(),
     kickUp: vi.fn(), layRubber: vi.fn(), flames: { update: vi.fn() }, puffs: { update: vi.fn() },
   };
   const { scene } = sceneStub(state);
@@ -64,7 +63,7 @@ describe("cruise pause", () => {
     scene.setPaused(false);
     scene.frame(10, drive, look);
     expect(scene.trip - before.distance).toBeCloseTo(20 / 60);
-    expect(state.drive.mock.calls[0][2]).toBeCloseTo(1 / 60);
+    expect(state.drive.mock.calls[0][1]).toBeCloseTo(1 / 60);
   });
 
 

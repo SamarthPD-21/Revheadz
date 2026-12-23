@@ -212,7 +212,7 @@ describe("night driving", () => {
       carRoot: new THREE.Group(), reflections: new CarReflections(),
       atmo: { light }, nightRoad: { update() {}, lampStrength() { return 0.5; } }, weather: FIXED_WEATHER.clear,
       world: { roadReflection: new RoadReflection() },
-      headlights: "on", beam: "low", body: { yaw: 0, s: 0 }, tiltP: 0,
+      headlights: "on", beam: "low", body: { yaw: 0, s: 0, tiltP: 0 },
     });
     const drive = { ignition: true, brake: 0, reverse: false };
 
