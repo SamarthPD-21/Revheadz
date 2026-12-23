@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { Group, Vector3 } from "three";
 import { mountWheel } from "../components/cruise/carModel";
+import versions from "../lib/assets/versions.json";
 import { MODELS } from "../lib/cruise/models";
 import lampSurfaces from "../lib/cruise/lamp-surfaces.json";
 import { vehicles } from "../lib/vehicles";
@@ -35,8 +36,8 @@ describe("vehicle models and garage renders", () => {
     for (const v of vehicles) {
       expect(MODELS[v.id], v.id).toBeDefined();
       const card = cardOf(v);
-      expect(card, v.id).toBe(`/vehicles/${v.id}/card.webp`);
-      expect(existsSync(join(root, "public", card!)), v.id).toBe(true);
+      expect(card, v.id).toBe(`/vehicles/${v.id}/card.webp?v=${versions[v.id as keyof typeof versions].card}`);
+      expect(existsSync(join(root, "public", card!.split("?")[0])), v.id).toBe(true);
     }
   });
 

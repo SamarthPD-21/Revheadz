@@ -3,9 +3,13 @@ import { join } from "node:path";
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { CarArt } from "../components/CarArt";
 import { CruiseLoader } from "../components/cruise/CruiseLoader";
 import { CruiseLoading, CruiseLoadOverlay, DriveLoading, LoadingCar, loadingCarOf, type LoadingCarInfo } from "../components/LoadingStage";
 import { SimulatorLoader } from "../components/SimulatorLoader";
+import versions from "../lib/assets/versions.json";
+import { vehicles } from "../lib/vehicles";
+import { cardOf } from "../lib/vehicles/garage";
 import type { VehicleConfig } from "../lib/vehicles/types";
 
 const vehicle = (id: string): VehicleConfig =>
@@ -28,10 +32,20 @@ describe("selected vehicle on the loading screens", () => {
     expect(car).toEqual({
       name: "Toyota Supra MK4",
       accent: supra.ui.accent,
-      art: "/vehicles/supra_mk4/card.webp",
+      art: `/vehicles/supra_mk4/card.webp?v=${versions.supra_mk4.card}`,
       silhouette: supra.ui.silhouette,
       meta: "1998 · Inline-6 twin-turbo · 320 hp",
     });
+  });
+
+  it("asks for the same picture address in the garage, the playground and the loading screen", () => {
+    for (const v of vehicles) {
+      const card = cardOf(v);
+      expect(card, v.id).toMatch(/\?v=.+$/);
+      const drawn = renderToStaticMarkup(createElement(CarArt, { v })).match(/<img[^>]* src="([^"]*)"/)?.[1];
+      expect(drawn, v.id).toBe(card);
+      expect(loadingCarOf(v).art, v.id).toBe(card);
+    }
   });
 
   it("has no picture for a vehicle without a card and leaves out what it does not know", () => {
@@ -42,7 +56,7 @@ describe("selected vehicle on the loading screens", () => {
 
   it("shows the chosen car while Cruise's code downloads", () => {
     const html = renderToStaticMarkup(createElement(CruiseLoader, loaderProps(mustang)));
-    expect(html).toContain('src="/vehicles/mustang_gt/card.webp"');
+    expect(html).toContain(`src="/vehicles/mustang_gt/card.webp?v=${versions.mustang_gt.card}"`);
     expect(html).not.toContain("/vehicles/supra_mk4/");
     expect(html).toContain(`<p class="cruise-load-car">${mustang.name}</p>`);
     expect(html).toContain('role="progressbar"');
@@ -54,7 +68,7 @@ describe("selected vehicle on the loading screens", () => {
   it("shows the chosen car while the Playground's code downloads", () => {
     const html = renderToStaticMarkup(createElement(SimulatorLoader, loaderProps(supra)));
     expect(html).toContain('role="status"');
-    expect(html).toContain('src="/vehicles/supra_mk4/card.webp"');
+    expect(html).toContain(`src="/vehicles/supra_mk4/card.webp?v=${versions.supra_mk4.card}"`);
     expect(html).toContain(`Getting the ${supra.name} out`);
     expect(html).toContain("1998 · Inline-6 twin-turbo · 320 hp");
     expect(html).toContain("Press I or click Start");
@@ -90,7 +104,7 @@ describe("selected vehicle on the loading screens", () => {
 
   it("keeps the car, progress and the slow note on screen while assets are still decoding", () => {
     const html = within(loadingCarOf(supra), createElement(CruiseLoadOverlay, { name: supra.name, share: 0.9, stage: "Preparing the first frame", slow: true }));
-    expect(html).toContain('src="/vehicles/supra_mk4/card.webp"');
+    expect(html).toContain(`src="/vehicles/supra_mk4/card.webp?v=${versions.supra_mk4.card}"`);
     expect(html).toContain('aria-valuenow="90"');
     expect(html).toContain("Still working.");
   });

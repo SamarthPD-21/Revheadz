@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { versioned } from "../lib/assets/versioned";
 import { MODELS } from "../lib/cruise/models";
 import type { Silhouette as Kind, VehicleConfig } from "../lib/vehicles/types";
 import { Silhouette } from "./Silhouette";
@@ -108,7 +109,7 @@ function VehicleArtImageContent({
  * outline. `flip` turns it to face left.
  */
 export function CarArt({ v, className = "", flip = false }: { v: Pick<VehicleConfig, "id" | "ui">; className?: string; flip?: boolean }) {
-  const card = MODELS[v.id] ? `/vehicles/${v.id}/card.webp` : null;
+  const card = MODELS[v.id] ? versioned(`/vehicles/${v.id}/card.webp`) : null;
   const classes = `${flip ? "-scale-x-100" : ""} ${className}`;
   if (card) {
     return (

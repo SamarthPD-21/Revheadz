@@ -22,6 +22,7 @@ vi.mock("../lib/garageStore", () => ({
 
 import { CarArt, VehicleArtImage, artLoadState, decodeArtImage, type ArtLoad } from "../components/CarArt";
 import { GarageGrid, type GarageVehicle } from "../components/GarageGrid";
+import versions from "../lib/assets/versions.json";
 import { getVehicle } from "../lib/vehicles";
 
 function make(id: string, over: Partial<GarageVehicle> = {}): GarageVehicle {
@@ -56,7 +57,7 @@ describe("garage artwork", () => {
 
     expect(html).toContain("-scale-x-100");
     expect(html).toContain("car-art relative");
-    expect(html).toContain('src="/vehicles/supra_mk4/card.webp"');
+    expect(html).toContain(`src="/vehicles/supra_mk4/card.webp?v=${versions.supra_mk4.card}"`);
     expect(html).toContain('data-art-state="loading"');
     expect(html).toContain('class="car-art-fallback"');
     expect(html).not.toContain("art-silhouette-hidden");

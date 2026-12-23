@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { versioned } from "../lib/assets/versioned";
 import { MODELS } from "../lib/cruise/models";
 import type { Silhouette as Kind, VehicleConfig } from "../lib/vehicles/types";
 import { artLoadState, decodeArtImage, type ArtLoad } from "./CarArt";
@@ -26,7 +27,7 @@ export function loadingCarOf(v: Pick<VehicleConfig, "id" | "name" | "ui">): Load
   return {
     name: v.name,
     accent: v.ui.accent,
-    art: MODELS[v.id] ? `/vehicles/${v.id}/card.webp` : null,
+    art: MODELS[v.id] ? versioned(`/vehicles/${v.id}/card.webp`) : null,
     silhouette: v.ui.silhouette,
     meta: [v.ui.year, v.ui.layout, v.ui.powerHp ? `${v.ui.powerHp} hp` : ""].filter(Boolean).join(" · "),
   };

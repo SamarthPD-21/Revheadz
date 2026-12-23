@@ -1,4 +1,5 @@
 import type { GarageVehicle } from "../../components/GarageGrid";
+import { versioned } from "../assets/versioned";
 import { MODELS } from "../cruise/models";
 import { specOf } from "../cruise/specs";
 import { VEHICLE_CHARACTERS } from "./character";
@@ -6,7 +7,7 @@ import { vehicleBaseUrl, vehicles } from "./index";
 import type { VehicleConfig } from "./types";
 
 /** A studio render of the vehicle's 3D model, when it has one. */
-export const cardOf = (v: Pick<VehicleConfig, "id">): string | null => (MODELS[v.id] ? `/vehicles/${v.id}/card.webp` : null);
+export const cardOf = (v: Pick<VehicleConfig, "id">): string | null => (MODELS[v.id] ? versioned(`/vehicles/${v.id}/card.webp`) : null);
 
 /** Idle loop plus the on-load loop nearest 75% of redline: enough for a quick rev on the card. */
 function previewSounds(v: VehicleConfig): GarageVehicle["preview"] {
