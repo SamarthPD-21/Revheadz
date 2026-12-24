@@ -13,7 +13,7 @@ function preferredExt(): "ogg" | "mp3" {
   return preferred;
 }
 
-const withExt = (url: string, ext: "ogg" | "mp3") => url.replace(/\.(ogg|mp3)$/, `.${ext}`);
+const withExt = (url: string, ext: "ogg" | "mp3") => url.replace(/^([^?#]*)\.(ogg|mp3)(?=[?#]|$)/, `$1.${ext}`);
 
 function fetchBytes(url: string): Promise<ArrayBuffer> {
   let p = bytes.get(url);

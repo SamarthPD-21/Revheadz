@@ -1,4 +1,5 @@
 import { decodeAll, prefetch } from "../assets/Loader";
+import { versioned } from "../assets/versioned";
 import type { SimEvent, SimState } from "../sim/types";
 import { referencedSoundFiles, vehicleBaseUrl } from "../vehicles";
 import type { AudioConfig, SampleRef, VehicleConfig } from "../vehicles/types";
@@ -135,9 +136,12 @@ export class AudioEngine {
     this.statusListeners.forEach((l) => l(s));
   }
 
+  private soundUrl(file: string): string {
+    return versioned(`${vehicleBaseUrl(this.cfg.id)}/sounds/${file}`);
+  }
+
   private soundUrls(): string[] {
-    const base = `${vehicleBaseUrl(this.cfg.id)}/sounds/`;
-    return referencedSoundFiles(this.cfg, this.audio).map((f) => base + f);
+    return referencedSoundFiles(this.cfg, this.audio).map((f) => this.soundUrl(f));
   }
 
   prepare(): void {
@@ -278,10 +282,9 @@ export class AudioEngine {
       const a = this.audio;
       const proc = this.proceduralOneShots(ctx);
       if (a.mode === "samples") {
-        const base = `${vehicleBaseUrl(cfg.id)}/sounds/`;
-        const buffers = await decodeAll(ctx, referencedSoundFiles(cfg, a).map((f) => base + f));
+        const buffers = await decodeAll(ctx, this.soundUrls());
         if (this.disposed || this.ctx !== ctx) return;
-        const keyOf = (r: SampleRef) => base + r.file;
+        const keyOf = (r: SampleRef) => this.soundUrl(r.file);
         // Real recordings: re-splice short loops into a few non-repeating seconds (the engine-model
         // set is built phase-locked across loops, so it is played as is).
         if (a === cfg.audio && cfg.ui.recorded) {
@@ -307,7 +310,7 @@ export class AudioEngine {
         this.idleSource.start(startAt);
 
         const o = a.oneShots ?? {};
-        const get = (f?: string) => (f ? buffers.get(base + f) : undefined);
+        const get = (f?: string) => (f ? buffers.get(this.soundUrl(f)) : undefined);
         const one: OneShotBuffers = {
           start: get(o.start) ?? proc.start,
           stop: get(o.stop) ?? proc.stop,

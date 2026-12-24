@@ -1,4 +1,5 @@
 import { decodeAll } from "../assets/Loader";
+import { versioned } from "../assets/versioned";
 import { shuffleLoop } from "./loopShuffle";
 
 /** What the garage needs to play a quick rev of a vehicle: its idle loop and one high on-load loop. */
@@ -80,8 +81,8 @@ export function playPreview(
       if (current !== request) return;
       if (ac.state !== "running") throw new Error("Preview audio context is unavailable");
 
-      const idleUrl = `${base}/${sounds.idle}`;
-      const revUrl = `${base}/${sounds.rev}`;
+      const idleUrl = versioned(`${base}/${sounds.idle}`);
+      const revUrl = versioned(`${base}/${sounds.rev}`);
       const buffers = await decodeAll(ac, [idleUrl, revUrl]);
       if (current !== request) return;
       if (ac.state !== "running") throw new Error("Preview audio context is unavailable");
