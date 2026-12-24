@@ -153,6 +153,10 @@ import {
   writeGarageLayout,
   type GarageVehicle,
 } from "../components/GarageGrid";
+import { garageLayoutSlot } from "../lib/save/garage";
+import { slotKey } from "../lib/save/store";
+
+const LAYOUT_SAVE_KEY = slotKey(garageLayoutSlot);
 
 const vehicle: GarageVehicle = {
   id: "gt3",
@@ -289,8 +293,25 @@ describe("garage layout preference", () => {
     const storage = memoryStorage();
     expect(readGarageLayout(storage)).toBe(DEFAULT_GARAGE_LAYOUT);
     expect(writeGarageLayout("detailed", storage)).toBe(true);
-    expect(storage.data.get(GARAGE_LAYOUT_KEY)).toBe("detailed");
+    expect(storage.data.get(LAYOUT_SAVE_KEY)).toBe('{"v":1,"data":"detailed"}');
+    expect(storage.data.has(GARAGE_LAYOUT_KEY)).toBe(false);
     expect(readGarageLayout(storage)).toBe("detailed");
+    expect(writeGarageLayout("compact", storage)).toBe(true);
+    expect(storage.data.get(LAYOUT_SAVE_KEY)).toBe('{"v":1,"data":"compact"}');
+    expect(readGarageLayout(storage)).toBe("compact");
+  });
+
+  it.each([
+    ["compact", "compact"],
+    ["detailed", "detailed"],
+    ['"compact"', "compact"],
+    ['"detailed"', "detailed"],
+  ] as const)("loads layout from the old key text %s and leaves it as it was", (old, expected) => {
+    const storage = memoryStorage(new Map([[GARAGE_LAYOUT_KEY, old]]));
+    expect(readGarageLayout(storage)).toBe(expected);
+    expect(writeGarageLayout(expected === "compact" ? "detailed" : "compact", storage)).toBe(true);
+    expect(storage.data.get(GARAGE_LAYOUT_KEY)).toBe(old);
+    expect(readGarageLayout(storage)).toBe(expected === "compact" ? "detailed" : "compact");
   });
 
   it("survives storage failures", () => {
@@ -361,7 +382,8 @@ describe("garage layout interaction", () => {
     expect(findOne(first.tree, (el) => el.props["data-layout"] !== undefined).props["data-layout"]).toBe("detailed");
     expect(findButton(first.tree, "Detailed").props["aria-pressed"]).toBe(true);
     expect(findButton(first.tree, "Compact").props["aria-pressed"]).toBe(false);
-    expect((localStorage as unknown as { getItem: (k: string) => string | null }).getItem(GARAGE_LAYOUT_KEY)).toBe("detailed");
+    expect((localStorage as unknown as { getItem: (k: string) => string | null }).getItem(LAYOUT_SAVE_KEY)).toBe('{"v":1,"data":"detailed"}');
+    expect((localStorage as unknown as { getItem: (k: string) => string | null }).getItem(GARAGE_LAYOUT_KEY)).toBeNull();
     expect(nav.push).not.toHaveBeenCalled();
 
     first.unmount();
@@ -373,8 +395,30 @@ describe("garage layout interaction", () => {
     click(findButton(reloaded.tree, "Compact"));
     expect(findOne(reloaded.tree, (el) => el.props["data-layout"] !== undefined).props["data-layout"]).toBe("compact");
     expect(findButton(reloaded.tree, "Compact").props["aria-pressed"]).toBe(true);
-    expect((localStorage as unknown as { getItem: (k: string) => string | null }).getItem(GARAGE_LAYOUT_KEY)).toBe("compact");
+    expect((localStorage as unknown as { getItem: (k: string) => string | null }).getItem(LAYOUT_SAVE_KEY)).toBe('{"v":1,"data":"compact"}');
     reloaded.unmount();
+  });
+
+  it("applies a layout change saved in another tab", () => {
+    const storage = memoryStorage();
+    const listeners: Array<(event: StorageEvent) => void> = [];
+    vi.stubGlobal("window", {
+      addEventListener: (type: string, listener: (event: StorageEvent) => void) => {
+        if (type === "storage") listeners.push(listener);
+      },
+      removeEventListener: vi.fn(),
+    });
+    vi.stubGlobal("localStorage", storage);
+    resetGarageLayoutCache();
+    const view = mount([vehicleWithPreview]);
+    expect(findOne(view.tree, (el) => el.props["data-layout"] !== undefined).props["data-layout"]).toBe("compact");
+
+    storage.data.set(LAYOUT_SAVE_KEY, '{"v":1,"data":"detailed"}');
+    for (const listener of listeners) listener({ key: LAYOUT_SAVE_KEY } as StorageEvent);
+
+    expect(findOne(view.tree, (el) => el.props["data-layout"] !== undefined).props["data-layout"]).toBe("detailed");
+    expect(findButton(view.tree, "Detailed").props["aria-pressed"]).toBe(true);
+    view.unmount();
   });
 
   it("keeps the chosen layout in memory when storage rejects writes", () => {

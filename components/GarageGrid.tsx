@@ -7,7 +7,14 @@ import { trackEvent } from "../lib/analytics";
 import { playPreview, stopPreview, type PreviewSounds, type PreviewState } from "../lib/audio/preview";
 import { toggleFavourite, useStoredList } from "../lib/garageStore";
 import type { Spec } from "../lib/cruise/specs";
-import { readSlot } from "../lib/save/store";
+import {
+  DEFAULT_GARAGE_LAYOUT,
+  GARAGE_LAYOUT_KEY,
+  garageLayoutSlot,
+  parseGarageLayout,
+  type GarageLayout,
+} from "../lib/save/garage";
+import { readSlot, slotKey, writeSlot, type SaveStorage } from "../lib/save/store";
 import { parseTrackBests, trackBestSlot } from "../lib/save/track";
 import type { Silhouette as Kind } from "../lib/vehicles/types";
 import { accentVars } from "../lib/ui/accentContrast";
@@ -114,25 +121,12 @@ export function readQuarterMileBest(id: string): number | null {
   return readSlot(trackBestSlot(id)).value["1/4"]?.ms ?? null;
 }
 
-export type GarageLayout = "compact" | "detailed";
-export const GARAGE_LAYOUT_KEY = "revheadz:garage-layout";
-export const DEFAULT_GARAGE_LAYOUT: GarageLayout = "compact";
+export { DEFAULT_GARAGE_LAYOUT, GARAGE_LAYOUT_KEY, parseGarageLayout };
+export type { GarageLayout };
 export const GARAGE_LAYOUTS: readonly { id: GarageLayout; label: string }[] = [
   { id: "compact", label: "Compact" },
   { id: "detailed", label: "Detailed" },
 ];
-
-export function parseGarageLayout(raw: string | null | undefined): GarageLayout {
-  if (typeof raw !== "string") return DEFAULT_GARAGE_LAYOUT;
-  const text = raw.trim();
-  if (text === "compact" || text === "detailed") return text;
-  try {
-    const parsed: unknown = JSON.parse(text);
-    return parsed === "compact" || parsed === "detailed" ? parsed : DEFAULT_GARAGE_LAYOUT;
-  } catch {
-    return DEFAULT_GARAGE_LAYOUT;
-  }
-}
 
 type LayoutStorage = Pick<Storage, "getItem" | "setItem">;
 
@@ -144,22 +138,25 @@ function defaultStorage(): LayoutStorage | null {
   }
 }
 
+function layoutSaveStorage(storage: LayoutStorage): SaveStorage {
+  return {
+    getItem: (key) => storage.getItem(key),
+    setItem: (key, value) => storage.setItem(key, value),
+    removeItem: (key) => {
+      const remove = (storage as Partial<Pick<Storage, "removeItem">>).removeItem;
+      if (typeof remove === "function") remove.call(storage, key);
+    },
+  };
+}
+
 export function readGarageLayout(storage: LayoutStorage | null = defaultStorage()): GarageLayout {
-  try {
-    return parseGarageLayout(storage?.getItem(GARAGE_LAYOUT_KEY));
-  } catch {
-    return DEFAULT_GARAGE_LAYOUT;
-  }
+  if (!storage) return DEFAULT_GARAGE_LAYOUT;
+  return readSlot(garageLayoutSlot, layoutSaveStorage(storage)).value;
 }
 
 export function writeGarageLayout(layout: GarageLayout, storage: LayoutStorage | null = defaultStorage()): boolean {
-  try {
-    if (!storage) return false;
-    storage.setItem(GARAGE_LAYOUT_KEY, layout);
-    return true;
-  } catch {
-    return false;
-  }
+  if (!storage) return false;
+  return writeSlot(garageLayoutSlot, layout, layoutSaveStorage(storage)).ok;
 }
 
 let layoutCache: GarageLayout | null = null;
@@ -183,7 +180,7 @@ export function resetGarageLayoutCache(): void {
 function subscribeLayout(fn: () => void) {
   layoutListeners.add(fn);
   const onStorage = (e: StorageEvent) => {
-    if (e.key === GARAGE_LAYOUT_KEY || e.key === null) {
+    if (e.key === slotKey(garageLayoutSlot) || e.key === GARAGE_LAYOUT_KEY || e.key === null) {
       layoutCache = null;
       fn();
     }

@@ -1,14 +1,17 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import { favouritesSlot, recentSlot } from "./save/garage";
+import { readSlot, slotKey, writeSlot } from "./save/store";
 
 /**
  * Per-browser garage conveniences: favourite vehicles and recently driven ones.
- * Stored in localStorage; every access is guarded so private windows and blocked
- * storage simply behave as an empty garage.
+ * Stored through the save store; every access is guarded so private windows and
+ * blocked storage simply behave as an empty garage.
  */
-const KEYS = { favourites: "revheadz:favourites", recent: "revheadz:recent" } as const;
-type Key = keyof typeof KEYS;
+const SLOTS = { favourites: favouritesSlot, recent: recentSlot } as const;
+type Key = keyof typeof SLOTS;
+const KEYS = { favourites: slotKey(favouritesSlot), recent: slotKey(recentSlot) } as const;
 
 const EMPTY: readonly string[] = [];
 const cache: Partial<Record<Key, readonly string[]>> = {};
@@ -16,32 +19,22 @@ const listeners = new Set<() => void>();
 
 function read(key: Key): readonly string[] {
   if (cache[key]) return cache[key]!;
-  let list: readonly string[] = EMPTY;
-  try {
-    const raw = localStorage.getItem(KEYS[key]);
-    const parsed: unknown = raw ? JSON.parse(raw) : null;
-    if (Array.isArray(parsed)) list = parsed.filter((x): x is string => typeof x === "string");
-  } catch {
-    /* storage unavailable */
-  }
-  cache[key] = list;
-  return list;
+  const list = readSlot(SLOTS[key]).value;
+  const stable = list.length === 0 ? EMPTY : list;
+  cache[key] = stable;
+  return stable;
 }
 
 function write(key: Key, list: readonly string[]) {
-  cache[key] = list;
-  try {
-    localStorage.setItem(KEYS[key], JSON.stringify(list));
-  } catch {
-    /* storage unavailable: keep it for this page view only */
-  }
+  cache[key] = list.length === 0 ? EMPTY : list;
+  writeSlot(SLOTS[key], [...list]);
   listeners.forEach((l) => l());
 }
 
 function subscribe(fn: () => void) {
   listeners.add(fn);
   const onStorage = (e: StorageEvent) => {
-    if (e.key === KEYS.favourites || e.key === KEYS.recent) {
+    if (e.key === KEYS.favourites || e.key === KEYS.recent || e.key === null) {
       delete cache.favourites;
       delete cache.recent;
       fn();
