@@ -1,12 +1,12 @@
 import * as THREE from "three";
 import { describe, expect, it, vi } from "vitest";
+import type { Drive } from "../components/cruise/scene";
 import { BEAM_ANGLE, BEAM_DECAY, BEAM_PENUMBRA, BEAM_PROFILES, REFLECTOR_RANGE, adaptGlare, beamTransmission, headlightsOn, moonlightAmbient, moonPhase, toggleHeadlights, type Beam } from "../lib/cruise/headlights";
 import { DEFAULTS } from "../components/cruise/settings";
 import { FIXED_WEATHER, weatherAt } from "../lib/cruise/forecast";
 import { headlampProjection } from "../components/cruise/carLighting";
 import { DistantLights } from "../components/cruise/distantLights";
 import { NightRoad, lampHaze, roadGlow } from "../components/cruise/nightRoad";
-import { CruiseScene } from "../components/cruise/scene";
 import { Landscape } from "../lib/cruise/terrain";
 import { smoothstep } from "../lib/cruise/noise";
 import { bridgeAt } from "../lib/cruise/verge";
@@ -14,6 +14,7 @@ import { RoadReflection } from "../components/cruise/roadReflection";
 import { CarReflections } from "../components/cruise/carEnvironment";
 import { isReverseLightMaterial } from "../components/cruise/carGltf";
 import { roadMarkingMask } from "../components/cruise/world";
+import { sceneStub } from "./sceneStub";
 
 describe("night driving", () => {
   it("defaults old settings to automatic low beams", () => {
@@ -206,7 +207,7 @@ describe("night driving", () => {
     const transform = vi.spyOn(body, "localToWorld");
     const light = { elevation: -15, night: 1, wet: 0 };
     const reverseLens = new THREE.MeshStandardMaterial({ emissive: 0xffffff, emissiveIntensity: 0 });
-    const cruise = Object.assign(Object.create(CruiseScene.prototype), {
+    const { state: cruise } = sceneStub({
       scene, beamLight, beamMaps, beamOrigin: new THREE.Vector3(1, 0.68, 0),
       car: { body, length: 4, head: { emissiveIntensity: 0 }, tail: { emissiveIntensity: 0 }, reverseLenses: [reverseLens] },
       carRoot: new THREE.Group(), reflections: new CarReflections(),
@@ -214,7 +215,7 @@ describe("night driving", () => {
       world: { roadReflection: new RoadReflection() },
       headlights: "on", beam: "low", body: { s: 0 }, applied: { yaw: 0, tiltP: 0 },
     });
-    const drive = { ignition: true, brake: 0, reverse: false };
+    const drive = { ignition: true, brake: 0, reverse: false } as Drive;
 
     cruise.updateLights(drive);
     expect(transform).toHaveBeenCalledTimes(1);
