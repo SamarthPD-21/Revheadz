@@ -4,25 +4,58 @@
 
 # Revheadz
 
-**Hear the real thing.** Rev, drive and race real engine recordings in your browser, from a Toyota Supra to a Ferrari F1 car. Free, no install.
-
-Pick one of 35 real machines, from the Toyota Supra and Ferrari F40 to a Formula 1 V10 and a Ducati Panigale, press
-the start button, and drive it down an endless drag strip with your keyboard or thumbs. The sound follows every
-throttle input, gear change, limiter bounce and overrun pop in real time, and every run from a standstill is timed.
-Every engine is built from recordings of that exact machine, and you can switch any of them to the engine-model sound
-to compare. When you're ready, race a friend or the CPU over the quarter mile, or take any of them down an endless 3D
-road in **Cruise**. No install, no account, no server.
+**Hear the real thing.** A driving game in your browser, built on real engine recordings. Cruise endless roads,
+rev any of 35 machines in the garage, or race a friend down the quarter mile. Free, no install, no account.
 
 <p align="center">
-  <img src="docs/screenshots/drive.jpg" alt="Drive screen: a Supra on the endless strip, with the shift log, timing panel and gauges" width="100%">
+  <img src="docs/screenshots/home.jpg" alt="The Revheadz home page: a Toyota Supra MK4 with its rev gauge, the Rev it and Cruise this car buttons, and the car picker" width="100%">
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/drag.jpg" alt="Drag race: two cars launching off the line in tyre smoke, the tree on green" width="100%">
+  <a href="#quick-start"><b>Quick start</b></a> ·
+  <a href="#controls"><b>Controls</b></a> ·
+  <a href="#the-garage"><b>The garage</b></a> ·
+  <a href="#how-it-works"><b>How it works</b></a> ·
+  <a href="#adding-a-vehicle"><b>Adding a vehicle</b></a>
 </p>
+
+Pick a machine, from the Toyota Supra and Ferrari F40 to a Formula 1 V10 and a Ducati Panigale, and press start.
+The sound follows every throttle input, gear change, limiter bounce and overrun pop in real time. Every engine is
+built from recordings of that exact machine, and you can switch any of them to the engine-model sound to compare.
+
+## Three ways to drive
+
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <img src="public/home/cruise.webp" alt="Cruise: a car on an endless 3D road through the countryside" width="100%"><br>
+      <b>Cruise</b><br>
+      An endless 3D road through hills, forests and towns. Day turns to night, the weather changes, and the car
+      drives like the real one.
+    </td>
+    <td width="33%" valign="top">
+      <img src="public/home/playground.webp" alt="Playground: the drive screen with gauges, shift log and timing panel" width="100%"><br>
+      <b>Playground</b><br>
+      Rev and shift any engine on the endless strip with your keyboard or thumbs. Every run from a standstill is
+      timed.
+    </td>
+    <td width="33%" valign="top">
+      <img src="public/home/drag.webp" alt="Drag: two cars launching off the line" width="100%"><br>
+      <b>Drag</b><br>
+      Race a friend or the CPU over the quarter mile, with a proper tree, reaction times and trap speeds.
+    </td>
+  </tr>
+</table>
+
+## Screenshots
 
 <p align="center">
   <img src="docs/screenshots/cruise.jpg" alt="Cruise: a Porsche 911 GT3 RS on a mountain road, a guardrail along the bend, the map of the road ahead and the odometer" width="100%">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/drive.jpg" alt="Drive screen: a Supra on the endless strip, with the shift log, timing panel and gauges" width="49%">
+  <img src="docs/screenshots/drag.jpg" alt="Drag race: two cars launching off the line in tyre smoke, the tree on green" width="49%">
 </p>
 
 <p align="center">
