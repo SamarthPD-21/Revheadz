@@ -5,7 +5,6 @@ import { EnvWatch } from "./envWatch";
 import { JourneyScenery } from "./journeyScenery";
 import { ShadowDirty } from "../../lib/cruise/shadowDirty";
 import { speedBlurAmount, windBuffet, type RoadFeedback } from "../../lib/cruise/roadFeel";
-import { speedBlurOutputPass } from "./speedBlur";
 import type { AcousticSample } from "../../lib/cruise/acoustics";
 import { headlampProjection } from "./carLighting";
 import { BEAM_ANGLE, BEAM_DECAY, BEAM_PENUMBRA, BEAM_PROFILES, adaptGlare, headlightsOn, type Headlights, type Beam } from "../../lib/cruise/headlights";
@@ -13,10 +12,7 @@ import { NightRoad } from "./nightRoad";
 import { DistantLights } from "./distantLights";
 import * as THREE from "three";
 import { drivingSeason, freshSnow, type Season } from "../../lib/cruise/seasons";
-import { compileInSceneTarget, dropPostDepth, pinSceneTarget, setSceneSamples } from "./composerTargets";
-import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
-import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
-import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+import { PostPipeline } from "./postPipeline";
 import { easeHour, hourArc, HOURS_PER_S } from "../../lib/cruise/hourTransition";
 import { FIXED_WEATHER, forecastCloud, forecastPace, weatherAt } from "../../lib/cruise/forecast";
 import { mulberry32 } from "../../lib/cruise/noise";
@@ -111,10 +107,7 @@ export class CruiseScene {
   readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(60, 1, 0.1, 9000);
-  private readonly composer: EffectComposer;
-  private readonly speedBlur = speedBlurOutputPass();
-  private blurAllowed = false;
-  private readonly bloom: UnrealBloomPass;
+  private readonly post: PostPipeline;
   private readonly land: Landscape;
   private readonly world: World;
   readonly journeyScenery: JourneyScenery;
@@ -134,7 +127,7 @@ export class CruiseScene {
   }
   /** Buffer size, samples, shadow map and a scenery fingerprint, for comparing runs. */
   graphics() {
-    return graphicsReport(this.renderer, this.scene, [this.composer.renderTarget1, this.composer.renderTarget2]);
+    return graphicsReport(this.renderer, this.scene, [this.post.composer.renderTarget1, this.post.composer.renderTarget2]);
   }
   /** Draw calls, triangles and live GPU resources for the last full frame. */
   counters() {
@@ -242,10 +235,6 @@ export class CruiseScene {
   private readonly lastCarPos = new THREE.Vector3();
   private quality = 1;
   private readonly resolution = new ResolutionGovernor();
-  /** Bloom only earns its cost at night and in the wet. */
-  private bloomOn = false;
-  /** Glow round lights at night and in the wet. */
-  private bloomAllowed = true;
   /** Field of view of the chase camera at a standstill, degrees. */
   private fovBase = 60;
   private dpr = 1;
@@ -321,12 +310,8 @@ export class CruiseScene {
     this.scene.add(this.snow);
     this.scene.add(this.puffs.points);
 
-    this.composer = new EffectComposer(this.renderer);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.35, 0.55, 0.92);
-    dropPostDepth(this.composer, this.bloom);
-    this.composer.addPass(this.bloom);
-    this.composer.addPass(this.speedBlur);
+    this.post = new PostPipeline(this.renderer, this.scene, this.camera);
+    this.post.variants = (compile) => this.shaderVariants(compile);
   }
 
   /** Builds the world around the start (slow: do it behind a loading screen). */
@@ -367,17 +352,15 @@ export class CruiseScene {
     try {
       for (const on of [true, false]) {
         this.setBeamActive(on);
-        await compileInSceneTarget(this.renderer, this.composer, this.scene, this.camera);
-        if (!draw) continue;
         // without parallel compiling the programs only link when first drawn: draw once now, while
         // the loading screen still covers it, rather than on the first frame you can drive
-        // Depth materials are selected during a shadow pass.
-        this.renderer.shadowMap.needsUpdate = true;
-        this.atmo.warmFlare(this.scene, this.camera);
-        pinSceneTarget(this.composer);
-        this.renderer.shadowMap.needsUpdate = true;
-        this.atmo.sun.shadow.needsUpdate = true;
-        this.composer.render(0);
+        await this.post.warm(draw, () => {
+          // Depth materials are selected during a shadow pass.
+          this.renderer.shadowMap.needsUpdate = true;
+          this.atmo.warmFlare(this.scene, this.camera);
+          this.renderer.shadowMap.needsUpdate = true;
+          this.atmo.sun.shadow.needsUpdate = true;
+        });
       }
     } catch {
       /* the first frame compiles them instead */
@@ -387,6 +370,24 @@ export class CruiseScene {
       this.scene.remove(samples.group);
       samples.dispose();
       this.timings.end("shaders", started);
+    }
+  }
+
+  /** Both headlight states, with the scenery still to be streamed in, for a compile during the drive. */
+  private shaderVariants(compile: () => void): void {
+    const samples = this.world.shaderSamples();
+    samples.group.position.copy(this.carRoot.position);
+    this.scene.add(samples.group);
+    const shown = this.beamLight.parent !== null;
+    try {
+      for (const on of [true, false]) {
+        this.setBeamActive(on);
+        compile();
+      }
+    } finally {
+      this.setBeamActive(shown);
+      this.scene.remove(samples.group);
+      samples.dispose();
     }
   }
 
@@ -503,12 +504,7 @@ export class CruiseScene {
   }
 
   private applySize() {
-    const pr = Math.min(2, this.dpr * this.quality);
-    this.renderer.setPixelRatio(pr);
-    this.renderer.setSize(this.size.w, this.size.h, false);
-    this.composer.setPixelRatio(pr);
-    this.composer.setSize(this.size.w, this.size.h);
-    this.bloom.resolution.set(this.size.w * pr * 0.4, this.size.h * pr * 0.4);
+    this.post.resize(this.size.w, this.size.h, Math.min(2, this.dpr * this.quality));
   }
 
   /** The graphics settings: resolution, how far out the world is built, shadows, glow, clouds, field of view. */
@@ -521,12 +517,9 @@ export class CruiseScene {
     }
     this.world.setRange(g.range);
     this.atmo.setQuality(g.shadows, g.clouds);
-    this.bloomAllowed = g.bloom;
     this.fovBase = g.fov;
     this.shakeAllowed = g.shake ?? true;
-    this.blurAllowed = (g.motionBlur ?? false) && this.shakeAllowed;
-    const samples = this.blurAllowed ? Math.min(4, this.renderer.capabilities.maxSamples) : 0;
-    setSceneSamples(this.composer, samples);
+    this.post.configure(g);
     // the light is worked out again next frame (shadows and glow go with it)
     this.lastHour = NaN;
   }
@@ -682,13 +675,7 @@ export class CruiseScene {
     this.timings.end("world", worldAt);
     this.atmo.follow(this.camera.position, car, this.time);
     if (this.shadowStale()) this.renderer.shadowMap.needsUpdate = true;
-    this.speedBlur.uniforms.amount.value = 0;
-    this.bloom.enabled = this.bloomOn;
-    if (this.bloomOn) {
-      pinSceneTarget(this.composer);
-      this.composer.render(0);
-    }
-    else this.renderer.render(this.scene, this.camera);
+    this.post.render(0, 0);
     this.environmentFrameCost = performance.now() - this.environmentFrameAt;
   }
 
@@ -739,15 +726,10 @@ export class CruiseScene {
     this.atmo.follow(this.camera.position, this.carRoot.position, this.time);
     this.shadowDirty.reset();
     this.renderer.shadowMap.needsUpdate = true;
-    this.speedBlur.uniforms.amount.value = speedBlurAmount(drive.speedKmh, this.blurAllowed && (look.camera === "chase" || look.camera === "far" || look.camera === "hood"));
-    this.bloom.enabled = this.bloomOn;
+    const blur = speedBlurAmount(drive.speedKmh, look.camera === "chase" || look.camera === "far" || look.camera === "hood");
     const renderAt = this.timings.start();
     if (this.gpuTimer) { this.renderer.info.reset(); this.gpuTimer.begin(); }
-    if (this.bloomOn || this.speedBlur.uniforms.amount.value > 0) {
-      pinSceneTarget(this.composer);
-      this.composer.render(dt);
-    }
-    else this.renderer.render(this.scene, this.camera);
+    this.post.render(dt, blur);
     this.gpuTimer?.end();
     this.programWatch?.poll(this.renderer.info.programs, ++this.watchFrame);
     this.timings.end("render", renderAt);
@@ -1037,8 +1019,7 @@ export class CruiseScene {
     this.reflections.setLight(L.elevation, this.atmo.hemi.color);
     this.world.setLight(L.wet);
     const glow = THREE.MathUtils.smoothstep(L.night, 0, 0.3);
-    this.bloom.strength = (0.2 + L.night * 0.22) * Math.max(glow, L.wet);
-    this.bloomOn = this.bloomAllowed && this.bloom.strength > 0.02;
+    this.post.bloom.strength = (0.2 + L.night * 0.22) * Math.max(glow, L.wet);
   }
 
   private prewarmEnvironment(look: Look, dt: number): void {
@@ -1448,8 +1429,7 @@ export class CruiseScene {
     this.puffs.dispose();
     this.flames.dispose();
     this.skids.dispose();
-    this.speedBlur.dispose();
-    this.composer.dispose();
+    this.post.dispose();
     this.renderer.dispose();
   }
 }

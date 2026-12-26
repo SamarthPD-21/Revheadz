@@ -33,7 +33,7 @@ export function lampHaze(color: THREE.ColorRepresentation): THREE.ShaderMaterial
       vec3 n=normalize(mat3(modelViewMatrix)*mat3(instanceMatrix)*normal);
       vRim=abs(dot(n,normalize(-eye.xyz))); gl_Position=projectionMatrix*eye; }`,
     fragmentShader: `uniform float power; uniform vec3 tint; varying float vHeight; varying float vRim;
-      void main(){ float a=pow(vHeight,2.2)*pow(vRim,2.0);
+      void main(){ float a=pow(max(vHeight,0.0),2.2)*pow(max(vRim,0.0),2.0);
       gl_FragColor=vec4(tint*power*a,1.0);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>

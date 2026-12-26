@@ -2,7 +2,8 @@ import * as THREE from "three";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { describe, expect, it } from "vitest";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
-import { compileInSceneTarget, dropPostDepth, pinSceneTarget, setSceneSamples } from "../components/cruise/composerTargets";
+import { stubRenderer } from "./stubRenderer";
+import { compileInSceneTarget, dropPostDepth, pinSceneTarget, sceneSampleCount, setSceneSamples } from "../components/cruise/composerTargets";
 
 const renderer = {
   getPixelRatio: () => 1,
@@ -10,6 +11,14 @@ const renderer = {
 } as unknown as THREE.WebGLRenderer;
 
 describe("composer targets", () => {
+  it("picks up to four samples of what RGBA16F really supports", () => {
+    const count = (options: Parameters<typeof stubRenderer>[0]) => sceneSampleCount(stubRenderer(options).asRenderer.getContext() as WebGL2RenderingContext);
+    expect(count({ counts: [16, 8, 4, 2] })).toBe(4);
+    expect(count({ counts: [2, 1] })).toBe(2);
+    expect(count({ counts: [1] })).toBe(0);
+    expect(count({ counts: [] })).toBe(0);
+    expect(count({ floatTargets: false })).toBe(0);
+  });
   it("multisamples only the scene target", () => {
     const c = new EffectComposer(renderer);
     setSceneSamples(c, 4);

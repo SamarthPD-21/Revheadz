@@ -7,7 +7,10 @@ describe("speed blur fused into the output pass", () => {
     const src = fuseSpeedBlur(OutputShader.fragmentShader);
     expect(src.indexOf("main_blur(gl_FragColor)")).toBeGreaterThan(-1);
     expect(src.indexOf("0.4")).toBeLessThan(src.indexOf("sRGBTransferOETF( gl_FragColor )"));
-    expect(src.match(/texture2D\(/g)).toHaveLength(5);
+    // five taps of the frame, each with its glow, through the one helper (its own declaration aside)
+    expect(src.match(/(?<!vec4 )\blit\(/g)).toHaveLength(5);
+    expect(src.match(/texture2D\(tDiffuse/g)).toHaveLength(1);
+    expect(src.match(/texture2D\(/g)).toHaveLength(2);
   });
 
   it("exposes an amount uniform that is zero by default", () => {

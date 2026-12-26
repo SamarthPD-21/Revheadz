@@ -1,5 +1,7 @@
+import { PostPipeline } from "../components/cruise/postPipeline";
+import { stubRenderer } from "./stubRenderer";
 import { describe, expect, it, vi } from "vitest";
-import { WebGLRenderTarget } from "three";
+import { PerspectiveCamera, Scene } from "three";
 import { CruiseScene } from "../components/cruise/scene";
 import { DEFAULTS, graphicsOf, PRESETS } from "../components/cruise/settings";
 import { crossedJoint, JOINT_SPACING, roadRoarGain, roadRoarHz, roadSurfaceAt, RoadFeedback, rumbleContact, speedBlurAmount, windBuffet } from "../lib/cruise/roadFeel";
@@ -93,23 +95,25 @@ describe("comfortable speed cues", () => {
   });
 });
 
-it("retains multisampling for the High blur path and the existing Medium render budget", () => {
+it("keeps the scene multisampled at every setting and leaves speed blur to High and Ultra", () => {
+  const { asRenderer, renderer } = stubRenderer();
+  const post = new PostPipeline(asRenderer, new Scene(), new PerspectiveCamera());
+  const composed = vi.spyOn(post.composer, "render").mockImplementation(() => {});
+  post.resize(64, 64, 1);
   const scene = Object.create(CruiseScene.prototype);
-  const targets = [new WebGLRenderTarget(1, 1), new WebGLRenderTarget(1, 1)];
   Object.assign(scene, {
     resolution: { configure: vi.fn(), scale: 1 }, quality: 1,
-    world: { setRange: vi.fn() }, atmo: { setQuality: vi.fn() },
-    renderer: { capabilities: { maxSamples: 4 } },
-    composer: { renderTarget1: targets[0], renderTarget2: targets[1] },
+    world: { setRange: vi.fn() }, atmo: { setQuality: vi.fn() }, post,
   });
-  const graphics = graphicsOf({ ...DEFAULTS, distance: "far" });
-  scene.setGraphics(graphics);
-  expect(targets.map(t => t.samples)).toEqual([0, 4]);
-  scene.setGraphics(graphicsOf(DEFAULTS));
-  expect(targets.map(t => t.samples)).toEqual([0, 0]);
-  scene.setGraphics({ ...graphics, motionBlur: undefined });
-  expect(targets.map(t => t.samples)).toEqual([0, 0]);
-  scene.setGraphics({ ...graphics, shake: false });
-  expect(targets.map(t => t.samples)).toEqual([0, 0]);
-  targets.forEach(t => t.dispose());
+  const high = graphicsOf({ ...DEFAULTS, distance: "far" });
+  for (const [graphics, blurred] of [[high, true], [graphicsOf(DEFAULTS), false], [{ ...high, motionBlur: undefined }, false], [{ ...high, shake: false }, false]] as const) {
+    scene.setGraphics(graphics);
+    composed.mockClear();
+    renderer.render.mockClear();
+    post.bloom.strength = 0;
+    post.render(1 / 60, 0.003);
+    expect([composed.mock.calls.length, renderer.render.mock.calls.length]).toEqual(blurred ? [1, 0] : [0, 1]);
+    expect([post.composer.renderTarget1.samples, post.composer.renderTarget2.samples]).toEqual([0, 4]);
+  }
+  post.dispose();
 });

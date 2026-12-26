@@ -143,10 +143,8 @@ export function driveRig({ car: id, seed, hz, startS, settings, lane = LANE_OFFS
       set: (_hour: number, _weather: string, _scene: unknown, _season: string, now: Forecast) => { light.wet = now.wet; },
     },
     renderer: { shadowMap: { needsUpdate: false }, render: off, getPixelRatio: () => 1, info: { programs: [] } },
-    composer: { render: off, renderTarget1: { depthBuffer: true }, renderTarget2: { depthBuffer: true } },
     reflections: { setLight: off },
-    speedBlur: { uniforms: { amount: { value: 0 } } },
-    bloom: { strength: 0, enabled: false }, bloomAllowed: false,
+    post: { bloom: { strength: 0 }, render: off },
     updateLights: off, updateNightAtmosphere: off, updateRain: off, placeCamera: off, kickUp: off, layRubber: off,
   });
   const look: Look = { hour: s.hour, hourCycle: s.cycle, weather: s.weather, camera: s.camera, season: s.season, seasonCycle: s.seasonCycle, headlights: s.headlights, beam: s.beam };

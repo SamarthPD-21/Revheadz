@@ -2,6 +2,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import * as THREE from "three";
 import { World } from "../components/cruise/world";
 import { CruiseScene } from "../components/cruise/scene";
+import { PostPipeline } from "../components/cruise/postPipeline";
+import { sceneStub } from "./sceneStub";
 import { Landscape } from "../lib/cruise/terrain";
 
 describe("shader warm-up", () => {
@@ -47,6 +49,25 @@ describe("shader warm-up", () => {
     }
   });
 
+  it("offers both headlight states and the streamed scenery to a late compile, then puts the scene back", () => {
+    const beamLight = new THREE.SpotLight();
+    const root = new THREE.Scene();
+    const samples = { group: new THREE.Group(), dispose: vi.fn() };
+    const { state } = sceneStub({
+      scene: root,
+      beamLight,
+      carRoot: new THREE.Group(),
+      world: { shaderSamples: () => samples },
+    });
+    const seen: boolean[][] = [];
+    const hook = state as unknown as { shaderVariants(compile: () => void): void };
+    hook.shaderVariants(() => seen.push([beamLight.parent === root, samples.group.parent === root]));
+    expect(seen).toEqual([[true, true], [false, true]]);
+    expect(beamLight.parent).toBeNull();
+    expect(root.children).toHaveLength(0);
+    expect(samples.dispose).toHaveBeenCalledOnce();
+  });
+
   it("renders a shadow pass while precompiling so those depth programs link before play", async () => {
     const atRender: boolean[] = [];
     const shadow = { needsUpdate: false };
@@ -58,6 +79,7 @@ describe("shader warm-up", () => {
       compileAsync: vi.fn().mockResolvedValue(undefined),
     };
     const composer = {
+      passes: [],
       renderTarget1: {},
       renderTarget2: {},
       readBuffer: {},
@@ -71,7 +93,10 @@ describe("shader warm-up", () => {
     const baseline = vi.fn(() => expect(atRender).toEqual([true, true]));
     const scene = Object.assign(Object.create(CruiseScene.prototype), {
       renderer,
-      composer,
+      post: Object.assign(Object.create(PostPipeline.prototype), {
+        renderer, composer, samples: 4, glowAllowed: true, scattering: [], bloom: { enabled: false },
+        output: { uniforms: { amount: { value: 0 }, glow: { value: 0 } } },
+      }),
       camera: new THREE.PerspectiveCamera(),
       carRoot: { position: new THREE.Vector3() },
       scene: { add: vi.fn(), remove: vi.fn() },
@@ -87,7 +112,7 @@ describe("shader warm-up", () => {
     });
     await (scene as CruiseScene).precompile();
     expect(atRender).toEqual([true, true]);
-    expect(renderer.compileAsync).toHaveBeenCalledTimes(2);
+    expect(renderer.compileAsync).toHaveBeenCalledTimes(4);
     expect(baseline).toHaveBeenCalledOnce();
     expect(samples.dispose).toHaveBeenCalledOnce();
   });

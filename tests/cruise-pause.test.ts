@@ -28,15 +28,14 @@ function fixture() {
     time: 14, lookTime: 14, previewHour: false, distance: 100, s: 40, yaw: 0.3, pauseActive: false, resumeFrame: false,
     pauseMotion: false, pauseAngle: 0, pauseCamera: null, seed: 42,
     orbit: { yaw: 0.1, pitch: 0.2, at: 10 },
-    fovBase: 58, bloomAllowed: false, bloom: { strength: 0 }, bloomOn: false,
+    fovBase: 58,
     season: "summer", seasonStart: "summer", seasonAt: 0, seasonCycle: true,
     shownHour: 12.5, requestedHour: 12.5, hourFrom: 12.5, hourAt: 0, lastHour: NaN,
     world: { cameraFade: new CameraFade(), setSeason: vi.fn(), setLight: vi.fn(), setSnow: vi.fn(), update: vi.fn(), animate: vi.fn(), shadowEpoch: 0 },
     shadowDirty: new ShadowDirty(24), shadowInputs: new Float64Array(24),
     atmo: { shadowInputs: () => 0, set: vi.fn(), follow: vi.fn(), hemi: { color: new Color() }, light: { night: 0, wet: 0, elevation: 1 } },
     reflections: { setLight: vi.fn() }, renderer: { shadowMap: { needsUpdate: false }, render: vi.fn(), getPixelRatio: () => 1 },
-    speedBlur: { enabled: false, uniforms: { amount: { value: 0 } } },
-    composer: { render: vi.fn() }, size: { w: 844, h: 390 },
+    post: { bloom: { strength: 0 }, render: vi.fn() }, size: { w: 844, h: 390 },
     prevV: 20, accelSm: 0, pitch: 0, pitchVel: 0,
     drive: vi.fn(), pose: vi.fn(), updateLights: vi.fn(), updateNightAtmosphere: vi.fn(), placeCamera: vi.fn(), updateRain: vi.fn(),
     kickUp: vi.fn(), layRubber: vi.fn(), flames: { update: vi.fn() }, puffs: { update: vi.fn() },
@@ -66,7 +65,7 @@ describe("cruise pause", () => {
     expect(state.drive).not.toHaveBeenCalled();
     expect(state.world.animate).not.toHaveBeenCalled();
     expect(state.world.update).toHaveBeenCalled();
-    expect(state.renderer.render).toHaveBeenCalledTimes(601);
+    expect(state.post.render).toHaveBeenCalledTimes(601);
     scene.setPaused(false);
     driveOn(scene, 10, look);
     expect(scene.trip - before.distance).toBeCloseTo(20 / 60);

@@ -2,6 +2,15 @@ import type * as THREE from "three";
 import type { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import type { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 
+/** The most samples, up to `most`, an RGBA16F renderbuffer really takes here; 0 if it cannot be multisampled. */
+export function sceneSampleCount(gl: WebGL2RenderingContext, most = 4): number {
+  if (!gl.getExtension("EXT_color_buffer_float") && !gl.getExtension("EXT_color_buffer_half_float")) return 0;
+  const counts = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA16F, gl.SAMPLES) as Int32Array | null;
+  let best = 0;
+  for (const n of counts ?? []) if (n > 1 && n <= most && n > best) best = n;
+  return best;
+}
+
 /**
  * Only the scene render needs multisampling. It always lands in renderTarget2; the fullscreen
  * passes ping-pong onto renderTarget1 and the resolved result, so those stay single-sampled.
@@ -41,9 +50,12 @@ export async function compileInSceneTarget(
   const previous = renderer.getRenderTarget();
   pinSceneTarget(composer);
   renderer.setRenderTarget(composer.readBuffer);
+  let linked: Promise<unknown>;
   try {
-    await renderer.compileAsync(scene, camera);
+    linked = renderer.compileAsync(scene, camera);
   } finally {
+    // the programs are chosen by now; frames drawn while they link must not land in this target
     renderer.setRenderTarget(previous);
   }
+  await linked;
 }
