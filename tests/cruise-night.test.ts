@@ -14,6 +14,7 @@ import { RoadReflection } from "../components/cruise/roadReflection";
 import { CarReflections } from "../components/cruise/carEnvironment";
 import { isReverseLightMaterial } from "../components/cruise/carGltf";
 import { roadMarkingMask } from "../components/cruise/world";
+import { ScatterInputs } from "../components/cruise/volumetricPass";
 import { sceneStub } from "./sceneStub";
 
 describe("night driving", () => {
@@ -211,7 +212,8 @@ describe("night driving", () => {
       scene, beamLight, beamMaps, beamOrigin: new THREE.Vector3(1, 0.68, 0),
       car: { body, length: 4, head: { emissiveIntensity: 0 }, tail: { emissiveIntensity: 0 }, reverseLenses: [reverseLens] },
       carRoot: new THREE.Group(), reflections: new CarReflections(),
-      atmo: { light }, nightRoad: { update() {}, lampStrength() { return 0.5; } }, weather: FIXED_WEATHER.clear,
+      atmo: { light, shafts: { direction: new THREE.Vector3(0, 1, 0), color: new THREE.Color(), strength: 0 } }, post: { air: new ScatterInputs() },
+      nightRoad: { update() {}, lampStrength() { return 0.5; } }, weather: FIXED_WEATHER.clear,
       world: { roadReflection: new RoadReflection() },
       headlights: "on", beam: "low", body: { s: 0 }, applied: { yaw: 0, tiltP: 0 },
     });

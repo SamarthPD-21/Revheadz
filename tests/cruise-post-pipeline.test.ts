@@ -395,6 +395,166 @@ describe("post pipeline", () => {
   });
 });
 
+describe("volumetric lighting", () => {
+  const settings = { bloom: false, volumetrics: "quarter" } as const;
+  type Output = { uniforms: { scatter: { value: number } } };
+  const output = (post: PostPipeline) => post.composer.passes.at(-1) as unknown as Output;
+  const scene = (post: PostPipeline) => post.composer.renderTarget2;
+
+  function lit(options: Parameters<typeof stubRenderer>[0] = { depthResolves: true }) {
+    const made = build(options);
+    made.post.configure(settings);
+    made.post.air.sunDirection.set(0, 0.1, -1).normalize();
+    return made;
+  }
+
+  it("samples resolved depth from the multisampled scene target and no other", () => {
+    const { post } = lit();
+    expect(scene(post).depthTexture).toBeInstanceOf(THREE.DepthTexture);
+    expect(scene(post).samples).toBe(4);
+    expect(post.composer.renderTarget1.depthTexture).toBeNull();
+    expect(post.composer.renderTarget1.depthBuffer).toBe(false);
+  });
+
+  it("keeps multisampling and the plain atmosphere where depth does not resolve", () => {
+    const { post, path } = lit({ depthResolves: false });
+    post.air.sunStrength = 0.2;
+    expect(scene(post).depthTexture).toBeNull();
+    expect([scene(post).samples, scene(post).resolveDepthBuffer]).toEqual([4, false]);
+    expect(path()).toBe("direct");
+    expect(output(post).uniforms.scatter.value).toBe(0);
+  });
+
+  it("costs nothing where volumetric lighting is off", () => {
+    const { post, renderer, path } = build({ depthResolves: true });
+    post.configure({ bloom: false, volumetrics: "off" });
+    post.air.sunStrength = 0.2;
+    post.air.beamDensity = 1;
+    expect(path()).toBe("direct");
+    expect(renderer.readRenderTargetPixels).not.toHaveBeenCalled();
+    expect(scene(post).depthTexture).toBeNull();
+  });
+
+  it("resolves depth and draws only while there is light to scatter", () => {
+    const { post, path, draws } = lit();
+    expect(path()).toBe("direct");
+    post.air.sunStrength = 0.2;
+    draws.length = 0;
+    expect(path()).toBe("composer");
+    expect(scene(post).resolveDepthBuffer).toBe(true);
+    expect(output(post).uniforms.scatter.value).toBe(1);
+    expect(post.lastFrame().effects.scattering).toBe(true);
+    expect(draws.filter((t) => t && t.width === 200 && t.height === 100)).toHaveLength(1);
+    expect(draws.filter((t) => t && t.samples > 0)).toEqual([scene(post)]);
+
+    post.air.sunDirection.set(0, 0.1, 1).normalize();
+    draws.length = 0;
+    expect(path()).toBe("composer");
+    expect(scene(post).resolveDepthBuffer).toBe(false);
+    expect(output(post).uniforms.scatter.value).toBe(0);
+    expect(draws).toHaveLength(2);
+
+    post.air.sunStrength = 0;
+    expect(path()).toBe("direct");
+  });
+
+  it("scatters headlights whichever way the camera faces", () => {
+    const { post, path } = lit();
+    post.air.sunStrength = 0;
+    post.air.beamDensity = 0.8;
+    post.air.lampMap = new THREE.Texture();
+    post.air.lampPower = 380;
+    expect(path()).toBe("composer");
+    expect(output(post).uniforms.scatter.value).toBe(1);
+  });
+
+  it("draws the sun's flare over a composed frame, where its copy of the pixels still works", () => {
+    const stub = stubRenderer({ depthResolves: true });
+    const camera = new THREE.PerspectiveCamera();
+    const post = new PostPipeline(stub.asRenderer, new THREE.Scene(), camera);
+    post.resize(800, 400, 1);
+    post.configure(settings);
+    post.air.sunDirection.set(0, 0.1, -1).normalize();
+    const lens = new THREE.Object3D();
+    lens.position.set(0, 100, -1000);
+    lens.updateMatrixWorld();
+    post.flare = { lens, elements: [{ texture: new THREE.Texture(), size: 90, distance: 0, color: new THREE.Color() }] };
+    const inComposer: boolean[] = [];
+    const composed = vi.spyOn(post.composer, "render").mockImplementation(() => { inComposer.push(lens.visible); });
+    const canvasDraws = () => stub.draws.filter((t) => t === null).length;
+
+    post.air.sunStrength = 0.2;
+    post.render(0, 0);
+    expect(inComposer).toEqual([false]);
+    expect(lens.visible).toBe(true);
+    expect(canvasDraws()).toBe(1);
+
+    // just off the screen: its ghosts still reach into the frame
+    lens.position.set(0, 0, -1000);
+    lens.position.x = 1.1 * 1000 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect;
+    lens.updateMatrixWorld();
+    stub.draws.length = 0;
+    post.render(0, 0);
+    expect(canvasDraws()).toBe(1);
+    inComposer.length = 1;
+
+    // the sun behind the camera: nothing to draw, and the flare is left alone
+    post.air.sunDirection.set(0, 0.1, 1).normalize();
+    lens.position.set(0, 100, 1000);
+    lens.updateMatrixWorld();
+    stub.draws.length = 0;
+    post.render(0, 0);
+    expect(inComposer).toEqual([false, true]);
+    expect(canvasDraws()).toBe(0);
+    composed.mockRestore();
+    post.dispose();
+  });
+
+  it("keeps the flare the same whether or not there is light to scatter", () => {
+    const stub = stubRenderer({ depthResolves: true });
+    const camera = new THREE.PerspectiveCamera();
+    const post = new PostPipeline(stub.asRenderer, new THREE.Scene(), camera);
+    post.resize(800, 400, 1);
+    post.configure({ bloom: true, volumetrics: "quarter" });
+    post.bloom.strength = 0.5;
+    const lens = new THREE.Object3D();
+    lens.position.set(1.1 * 1000 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect, 0, -1000);
+    post.flare = { lens, elements: [{ texture: new THREE.Texture(), size: 90, distance: 0, color: new THREE.Color() }] };
+    const inComposer: boolean[] = [];
+    const composed = vi.spyOn(post.composer, "render").mockImplementation(() => { inComposer.push(lens.visible); });
+
+    // with the glow idle, only the flare itself is left to keep the frame in the composer
+    for (const [sunStrength, glow] of [[0.2, 0.5], [0, 0.5], [0.2, 0], [0, 0]]) {
+      post.air.sunStrength = sunStrength;
+      post.bloom.strength = glow;
+      stub.draws.length = 0;
+      post.render(0, 0);
+      expect(stub.draws.filter((t) => t === null)).toHaveLength(1);
+      expect(post.composer.renderTarget2.resolveDepthBuffer).toBe(true);
+    }
+    expect(inComposer).toEqual([false, false, false, false]);
+    expect(lens.visible).toBe(true);
+    composed.mockRestore();
+    post.dispose();
+  });
+
+  it("releases the depth texture when switched off and everything when disposed", () => {
+    const { post } = lit();
+    const depth = scene(post).depthTexture!;
+    const freed = vi.fn();
+    depth.addEventListener("dispose", freed);
+    post.configure({ bloom: false, volumetrics: "off" });
+    expect(freed).toHaveBeenCalledOnce();
+    expect(scene(post).depthTexture).toBeNull();
+    expect(scene(post).samples).toBe(4);
+    post.configure(settings);
+    const again = vi.fn();
+    scene(post).depthTexture!.addEventListener("dispose", again);
+    post.dispose();
+    expect(again).toHaveBeenCalledOnce();
+  });
+});
+
 describe("shaders drawn into the multisampled scene", () => {
   // Multisampling can extrapolate a varying just below zero at an edge; pow() of that is NaN, and the glow spreads it over the frame.
   it.each([["lamp haze", lampHaze], ["road glow", roadGlow]] as const)("never raises a negative to a power in the %s", (_, make) => {

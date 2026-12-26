@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { vi } from "vitest";
 
 /** A renderer without a graphics context: sizes, targets and calls, as far as the post pipeline needs them. */
-export function stubRenderer({ counts = [8, 4, 2], floatTargets = true } = {}) {
+export function stubRenderer({ counts = [8, 4, 2], floatTargets = true, depthResolves = false } = {}) {
   let ratio = 1;
   let width = 300;
   let height = 150;
@@ -13,6 +13,9 @@ export function stubRenderer({ counts = [8, 4, 2], floatTargets = true } = {}) {
     RENDERBUFFER: 1, RGBA16F: 2, SAMPLES: 3,
     getExtension: () => (floatTargets ? {} : null),
     getInternalformatParameter: () => Int32Array.from(counts),
+    FRAMEBUFFER: 4, FRAMEBUFFER_COMPLETE: 5, NO_ERROR: 0,
+    checkFramebufferStatus: () => 5,
+    getError: () => 0,
   };
   const renderer = {
     getContext: () => gl,
@@ -26,6 +29,7 @@ export function stubRenderer({ counts = [8, 4, 2], floatTargets = true } = {}) {
     compileAsync: vi.fn(async () => {}),
     render: vi.fn(() => { draws.push(target); }),
     autoClear: true,
+    readRenderTargetPixels: vi.fn((_target: unknown, _x: number, _y: number, _w: number, _h: number, out: Uint8Array) => { out[0] = depthResolves ? 128 : 255; }),
     outputColorSpace: THREE.SRGBColorSpace,
     toneMapping: THREE.NeutralToneMapping,
     toneMappingExposure: 1.1,

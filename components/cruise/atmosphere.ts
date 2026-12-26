@@ -11,6 +11,8 @@ import { EnvironmentFilter } from "./environmentFilter";
 import { BLOOM_SIGNAL } from "./emissiveBloom";
 import { sunBloomWeight } from "../../lib/cruise/bloom";
 import { createGrade, resolveGrade, type Rgb } from "../../lib/cruise/colorGrade";
+import { sunShaftStrength } from "../../lib/cruise/scattering";
+import type { Flare } from "./flareOverlay";
 
 const WINTER_SUN = new THREE.Color(0xc4d8ed);
 const WINTER_GROUND = new THREE.Color(0x9caebd);
@@ -157,6 +159,8 @@ export class Atmosphere {
   shadows: "off" | "on" | "high" = "on";
   readonly light: Light = { elevation: 30, night: 0, fog: DAY_FOG.clone(), wet: 0 };
   private readonly sunDir = new THREE.Vector3();
+  /** The low sun as it lights the air: where it is, its colour and how strongly shafts show. */
+  readonly shafts = { direction: this.sunDir, color: this.sun.color, strength: 0 };
   private readonly moonOffset = new THREE.Vector3();
   private readonly shadowFocus = new THREE.Vector3();
   private readonly cloudNoise: THREE.DataTexture;
@@ -409,6 +413,9 @@ export class Atmosphere {
     this.flare.visible = elevation > 1 && cloudy < 0.5;
     const flareScale = weather === "changing" ? 1 - smoothstep(0, 0.5, cloudy) : 1;
     this.flareElements.forEach(({ element, size }) => { element.size = size * flareScale; });
+    // the flare switches on just above the horizon, so the shafts make way for it gradually
+    const flareLight = this.flare.visible ? flareScale * smoothstep(1, 3, elevation) : 0;
+    this.shafts.strength = sunShaftStrength(elevation, cloudy, flareLight);
     this.moonOffset.copy(this.sunDir).multiplyScalar(-60).setY(Math.abs(this.sunDir.y) * 60 + 20);
     // (a moonlit night: enough cool light to read the hills and the road edge by)
     this.moon.intensity = (0.06 + 0.3 * (0.5 + 0.5 * Math.cos(this.moonDisc.material.uniforms.phase.value))) * night * (1 - cloudy * 0.8);
@@ -609,6 +616,13 @@ export class Atmosphere {
     }
   }
 
+  /** The flare's parts, for frames that have to draw it themselves; null until the hour is set. */
+  get lensFlare(): Flare | null {
+    return this.flareParts;
+  }
+
+  private flareParts: Flare | null = null;
+
   /** The sun seen through a lens: a soft glow round it and faint ghosts across the picture. */
   private flare: Lensflare | null = null;
   private flareTextures: THREE.Texture[] = [];
@@ -639,7 +653,10 @@ export class Atmosphere {
     const ghost = tex("rgba(255,255,255,0.5)", "rgba(255,255,255,0.12)");
     const halo = tex("rgba(255,240,210,0.18)", "", true);
     const f = new Lensflare();
+    const parts: LensflareElement[] = [];
+    this.flareParts = { lens: f, elements: parts };
     const add = (element: LensflareElement) => {
+      parts.push(element);
       this.flareElements.push({ element, size: element.size });
       f.addElement(element);
     };

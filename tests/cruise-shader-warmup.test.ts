@@ -95,7 +95,7 @@ describe("shader warm-up", () => {
       renderer,
       post: Object.assign(Object.create(PostPipeline.prototype), {
         renderer, composer, samples: 4, glowAllowed: true, scattering: [], bloom: { enabled: false },
-        output: { uniforms: { amount: { value: 0 }, glow: { value: 0 } } },
+        output: { uniforms: { amount: { value: 0 }, glow: { value: 0 }, scatter: { value: 0 }, tScatter: { value: null }, tDepth: { value: null } } },
       }),
       camera: new THREE.PerspectiveCamera(),
       carRoot: { position: new THREE.Vector3() },

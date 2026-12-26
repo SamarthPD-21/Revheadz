@@ -10,7 +10,9 @@ describe("speed blur fused into the output pass", () => {
     // five taps of the frame, each with its glow, through the one helper (its own declaration aside)
     expect(src.match(/(?<!vec4 )\blit\(/g)).toHaveLength(5);
     expect(src.match(/texture2D\(tDiffuse/g)).toHaveLength(1);
-    expect(src.match(/texture2D\(/g)).toHaveLength(2);
+    // the glow, and the scattering's own depth and colour
+    expect(src.match(/texture2D\(/g)).toHaveLength(4);
+    expect(src.indexOf("color.rgb += scattered()")).toBeLessThan(src.indexOf("sRGBTransferOETF( gl_FragColor )"));
   });
 
   it("exposes an amount uniform that is zero by default", () => {
@@ -18,6 +20,10 @@ describe("speed blur fused into the output pass", () => {
     expect(pass.uniforms.amount.value).toBe(0);
     expect(pass.material.uniforms.amount).toBe(pass.uniforms.amount);
     pass.dispose();
+  });
+
+  it("reads the scene and scattering depths at high precision", () => {
+    expect(fuseSpeedBlur(OutputShader.fragmentShader)).toContain("uniform highp sampler2D tScatter, tDepth;");
   });
 
   it("refuses an output shader it cannot patch", () => {

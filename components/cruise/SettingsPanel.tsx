@@ -83,6 +83,11 @@ const COLOR_GRADE: { id: Settings["colorGrade"]; label: string; title: string }[
   { id: "off", label: "Off", title: "Ungraded colour" },
 ];
 
+const VOLUMETRICS: { id: Settings["volumetrics"]; label: string; title: string }[] = [
+  { id: "auto", label: "Auto", title: "Sun shafts and headlight beams in damp air, at High and Ultra graphics quality" },
+  { id: "off", label: "Off", title: "Haze and fog only" },
+];
+
 export function isPlainEscape(e: KeyboardEvent): boolean {
   return e.key === "Escape" && !e.defaultPrevented && !e.repeat && !e.isComposing &&
     !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;
@@ -266,6 +271,8 @@ export function SettingsPanel({ settings: s, update, fps, renderScale, accent, c
           <Segmented label="Surface detail" options={SURFACE_DETAIL} value={s.surfaceDetail} onPick={(surfaceDetail) => update({ surfaceDetail })} />
           <Row label="Planar reflections" />
           <Segmented label="Planar reflections" options={PLANAR_REFLECTIONS} value={s.planarReflections} onPick={(planarReflections) => update({ planarReflections })} />
+          <Row label="Volumetric lighting" />
+          <Segmented label="Volumetric lighting" options={VOLUMETRICS} value={s.volumetrics} onPick={(volumetrics) => update({ volumetrics })} />
           <Row label="Color grade" />
           <Segmented label="Color grade" options={COLOR_GRADE} value={s.colorGrade} onPick={(colorGrade) => update({ colorGrade })} />
           <div className="cruise-row cruise-toggles">

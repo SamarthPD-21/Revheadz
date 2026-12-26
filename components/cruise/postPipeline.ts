@@ -2,7 +2,9 @@ import * as THREE from "three";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import type { Pass } from "three/examples/jsm/postprocessing/Pass.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
-import { compileInSceneTarget, dropPostDepth, pinSceneTarget, sceneSampleCount, setSceneSamples } from "./composerTargets";
+import { compileInSceneTarget, depthResolveSupported, dropPostDepth, pinSceneTarget, sceneSampleCount, setSceneDepth, setSceneSamples } from "./composerTargets";
+import { ScatterInputs, VolumetricPass } from "./volumetricPass";
+import { FlareOverlay, type Flare } from "./flareOverlay";
 import { BLOOM_SIGNAL, EmissiveBloom } from "./emissiveBloom";
 import { primeOutput, speedBlurOutputPass } from "./speedBlur";
 import { bloomLevels } from "../../lib/cruise/bloom";
@@ -29,11 +31,13 @@ export interface PipelineFrame {
   glow: boolean;
   blur: number;
   scattering: boolean;
+  /** A sun flare that has to be drawn against the scene's depth. */
+  flare?: boolean;
 }
 
 /** Straight to the antialiased canvas unless an effect needs the composer and it can keep the edges smooth. */
-export function selectPipeline({ samples, width, height, glow, blur, scattering }: PipelineFrame): "direct" | "composer" {
-  return samples > 0 && width > 0 && height > 0 && (glow || blur > 0 || scattering) ? "composer" : "direct";
+export function selectPipeline({ samples, width, height, glow, blur, scattering, flare }: PipelineFrame): "direct" | "composer" {
+  return samples > 0 && width > 0 && height > 0 && (glow || blur > 0 || scattering || flare) ? "composer" : "direct";
 }
 
 /**
@@ -53,6 +57,15 @@ export class PostPipeline {
   private readonly frame: PipelineFrame;
   /** The atmosphere's resolved grade, read at each frame. */
   grade: Grade | null = null;
+  /** The sun and lamp that light the air, written by the scene before each frame. */
+  readonly air = new ScatterInputs();
+  /** The sun's flare in the scene, drawn over composed frames that have the scene's depth. */
+  flare: Flare | null = null;
+  private readonly flareOverlay = new FlareOverlay();
+  /** Built the first time the settings ask for it, on a device that can resolve the scene's depth. */
+  private volumetric: VolumetricPass | null = null;
+  private depthResolves: boolean | null = null;
+  private warmed = false;
   private gradeAllowed = false;
   private glowAllowed = true;
   private blurAllowed = false;
@@ -81,7 +94,7 @@ export class PostPipeline {
       colorSpace: THREE.LinearSRGBColorSpace,
       depthBuffer: true,
       stencilBuffer: false,
-      // nothing samples the scene's depth, so resolving it would be a wasted copy
+      // depth is only copied out on the frames that scatter light
       resolveDepthBuffer: false,
     });
     this.composer = new EffectComposer(renderer, target);
@@ -96,11 +109,12 @@ export class PostPipeline {
   }
 
   /** What the settings allow; speed blur counts as camera movement, so it goes with the shake. */
-  configure({ bloom, bloomTier, motionBlur, shake, colorGrade }: { bloom: boolean; bloomTier?: QualityFeatures["bloom"]; motionBlur?: boolean; shake?: boolean; colorGrade?: QualityFeatures["colorGrade"] }): void {
+  configure({ bloom, bloomTier, motionBlur, shake, colorGrade, volumetrics }: { bloom: boolean; bloomTier?: QualityFeatures["bloom"]; motionBlur?: boolean; shake?: boolean; colorGrade?: QualityFeatures["colorGrade"]; volumetrics?: QualityFeatures["volumetrics"] }): void {
     this.gradeAllowed = colorGrade === "fused";
     this.glowAllowed = bloom;
     this.bloom.levels = bloomLevels(bloomTier);
     this.blurAllowed = (motionBlur ?? false) && (shake ?? true);
+    this.setVolumetrics(volumetrics ?? "off");
     if (this.unwarmed && this.composes()) void this.link();
   }
 
@@ -136,6 +150,7 @@ export class PostPipeline {
   async warm(draw: boolean, prepare: () => void): Promise<void> {
     await this.renderer.compileAsync(this.scene, this.camera);
     const composed = this.composes();
+    this.warmed = true;
     this.unwarmed = !composed && this.samples > 0;
     if (composed) await compileInSceneTarget(this.renderer, this.composer, this.scene, this.camera);
     if (!draw) {
@@ -151,8 +166,16 @@ export class PostPipeline {
     this.bloom.enabled = this.glowAllowed;
     this.output.uniforms.glow.value = this.glowAllowed ? this.glowAmount() : 0;
     this.output.uniforms.amount.value = 0;
+    // the scattering draws once too, with nothing to add, so its program and depth copy are ready
+    const volumetric = this.volumetric;
+    if (volumetric) volumetric.warming = true;
+    this.prepareScattering(true);
     pinSceneTarget(this.composer);
-    this.composer.render(0);
+    try {
+      this.composer.render(0);
+    } finally {
+      if (volumetric) volumetric.warming = false;
+    }
   }
 
   render(dt: number, blur: number): void {
@@ -163,7 +186,9 @@ export class PostPipeline {
     this.bloom.enabled = glow;
     this.output.uniforms.glow.value = glow ? this.glowAmount() : 0;
     this.shareGrade(glow);
-    let scattering = false;
+    const volumetric = this.volumetric;
+    volumetric?.prepare();
+    let scattering = volumetric?.enabled ?? false;
     for (let i = 0; i < this.scattering.length; i++) scattering ||= this.scattering[i].enabled;
     const frame = this.frame;
     frame.width = this.buffer.x;
@@ -171,13 +196,77 @@ export class PostPipeline {
     frame.glow = glow;
     frame.blur = amount;
     frame.scattering = scattering;
+    // wherever the scene's depth can be had, the overlay owns the flare, light to scatter or not
+    const owned = volumetric && volumetric.quality !== "off" && this.flare?.lens.visible ? this.flare : null;
+    frame.flare = owned !== null;
     this.composed = !this.linking && selectPipeline(frame) === "composer";
+    const flare = this.composed && owned && this.flareOverlay.aim(owned, this.camera) ? owned : null;
+    this.prepareScattering(this.composed, flare !== null);
     if (this.composed) {
       pinSceneTarget(this.composer);
       BLOOM_SIGNAL.value = glow ? 1 : 0;
+      if (flare) flare.lens.visible = false;
       this.composer.render(dt);
       BLOOM_SIGNAL.value = 0;
+      if (flare) {
+        flare.lens.visible = true;
+        const depth = this.composer.renderTarget2.depthTexture!;
+        this.flareOverlay.draw(this.renderer, flare, depth, this.buffer.x, this.buffer.y);
+      }
     } else this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Copies the scene's depth out only for a frame that reads it, and lays any scattering over it. */
+  private prepareScattering(composed: boolean, flare = false): void {
+    const volumetric = this.volumetric;
+    const active = composed && Boolean(volumetric?.active);
+    this.composer.renderTarget2.resolveDepthBuffer = active || flare;
+    const { scatter, tScatter, tDepth, uClip, uScatterSize } = this.output.uniforms;
+    scatter.value = active ? 1 : 0;
+    if (!active) return;
+    const { target } = volumetric!;
+    tScatter.value = target.texture;
+    tDepth.value = this.composer.renderTarget2.depthTexture;
+    const { near, far } = this.camera as THREE.PerspectiveCamera;
+    uClip.value.set(near, far);
+    uScatterSize.value.set(target.width, target.height);
+  }
+
+  private setVolumetrics(quality: QualityFeatures["volumetrics"]): void {
+    if (quality !== "off") this.depthResolves ??= depthResolveSupported(this.renderer, this.samples);
+    const on = quality !== "off" && this.depthResolves === true;
+    setSceneDepth(this.composer, on);
+    if (!on) {
+      if (!this.volumetric) return;
+      this.volumetric.quality = "off";
+      this.volumetric.enabled = this.volumetric.active = false;
+      this.volumetric.target.dispose();
+      this.output.uniforms.tScatter.value = this.output.uniforms.tDepth.value = null;
+      return;
+    }
+    const added = !this.volumetric;
+    this.volumetric ??= new VolumetricPass(this.camera as THREE.PerspectiveCamera, this.composer.renderTarget2, this.air);
+    this.volumetric.quality = quality;
+    if (!added) return;
+    this.composer.insertPass(this.volumetric, this.composer.passes.indexOf(this.bloom));
+    // switched on mid-drive: link ahead of the first frame that needs it
+    if (this.warmed && !this.unwarmed) void this.compileScattering();
+  }
+
+  private async compileScattering(): Promise<void> {
+    const volumetric = this.volumetric!;
+    const renderer = this.renderer;
+    const previous = renderer.getRenderTarget();
+    let linked: Promise<unknown>;
+    try {
+      renderer.setRenderTarget(volumetric.target);
+      linked = renderer.compileAsync(new THREE.Mesh(QUAD, volumetric.material), this.camera);
+    } finally {
+      renderer.setRenderTarget(previous);
+    }
+    await linked.catch(() => {
+      /* the first frame that draws it compiles it instead */
+    });
   }
 
   /** Tied to the glow, so that speed blur taking a frame into the composer never changes its colour. */
@@ -214,13 +303,16 @@ export class PostPipeline {
 
   dispose(): void {
     this.disposed = true;
+    this.composer.renderTarget2.depthTexture?.dispose();
     for (const pass of this.composer.passes) pass.dispose();
     this.composer.dispose();
     this.spare?.dispose();
+    this.flareOverlay.dispose();
   }
 
   private composes(): boolean {
-    return this.samples > 0 && (this.glowAllowed || this.blurAllowed || this.scattering.length > 0);
+    const volumetric = (this.volumetric?.quality ?? "off") !== "off";
+    return this.samples > 0 && (this.glowAllowed || this.blurAllowed || volumetric || this.scattering.length > 0);
   }
 
   /** An effect switched on after the warm-up: stay on the canvas until everything it draws with is ready. */
@@ -252,6 +344,7 @@ export class PostPipeline {
     for (const material of bloom.materials) glow.add(new THREE.Mesh(QUAD, material));
     primeOutput(renderer, output, this.composer);
     const pending: Promise<unknown>[] = [];
+    if (this.volumetric && this.volumetric.quality !== "off") pending.push(this.compileScattering());
     try {
       renderer.setRenderTarget(bloom.targets[0]);
       pending.push(renderer.compileAsync(glow, this.camera));

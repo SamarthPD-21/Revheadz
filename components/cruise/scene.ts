@@ -7,6 +7,7 @@ import { ShadowDirty } from "../../lib/cruise/shadowDirty";
 import { speedBlurAmount, windBuffet, type RoadFeedback } from "../../lib/cruise/roadFeel";
 import type { AcousticSample } from "../../lib/cruise/acoustics";
 import { headlampProjection } from "./carLighting";
+import { airScatter } from "../../lib/cruise/scattering";
 import { BEAM_ANGLE, BEAM_DECAY, BEAM_PENUMBRA, BEAM_PROFILES, adaptGlare, headlightsOn, type Headlights, type Beam } from "../../lib/cruise/headlights";
 import { NightRoad } from "./nightRoad";
 import { DistantLights } from "./distantLights";
@@ -65,6 +66,8 @@ export interface Graphics {
   planarReflections?: boolean;
   /** "lighting" colours the lights and fog; "fused" also grades composed frames. */
   colorGrade?: QualityFeatures["colorGrade"];
+  /** Sun shafts and headlight beams in the air. */
+  volumetrics?: QualityFeatures["volumetrics"];
 }
 
 /** What the scene needs from the car and the driver each frame. */
@@ -1020,6 +1023,13 @@ export class CruiseScene {
     this.world.roadReflection.updateTail(carPosition, this.applied.yaw, this.car.length,
       enabled && !this.formula ? night : 0, this.formula ? 0 : night * drive.brake);
     this.setBeamActive(projects);
+    const air = this.post.air;
+    const shafts = this.atmo.shafts;
+    air.sunDirection.copy(shafts.direction);
+    air.sunColor.copy(shafts.color);
+    air.sunStrength = shafts.strength;
+    this.post.flare = this.atmo.lensFlare;
+    air.beamDensity = 0;
     if (!projects) {
       this.world.roadReflection.turnOff();
       return;
@@ -1037,6 +1047,14 @@ export class CruiseScene {
       Math.cos(this.applied.yaw) * level, Math.sin(this.applied.tiltP), Math.sin(this.applied.yaw) * level,
     ));
     this.world.roadReflection.update(this.beamMaps[this.beam], this.beam, beam.position, beam.target.position, Math.max(0.45, dim));
+    air.lampPosition.copy(beam.position);
+    air.lampTarget.copy(beam.target.position);
+    air.lampColor.copy(beam.color);
+    air.lampMap = beam.map;
+    air.lampPower = beam.intensity;
+    air.beam = this.beam;
+    air.beamDensity = airScatter(this.weather);
+    air.fogDensity = this.scene.fog instanceof THREE.FogExp2 ? this.scene.fog.density : 0;
   }
 
   private applyLook(look: Look, force: boolean) {

@@ -139,6 +139,7 @@ export function graphicsOf(s: Settings): Graphics {
     clouds: s.clouds,
     surfaceDetail: s.surfaceDetail !== "off",
     colorGrade: resolveQuality(s).colorGrade,
+    volumetrics: resolveQuality(s).volumetrics,
     planarReflections: resolveQuality(s).planarReflections === "half",
     fov: s.fov,
     shake: s.shake,
