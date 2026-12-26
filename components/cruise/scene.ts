@@ -53,6 +53,8 @@ export interface Graphics {
   fov: number;
   shake?: boolean;
   motionBlur?: boolean;
+  /** Relief and varied shine on the ground. */
+  surfaceDetail?: boolean;
 }
 
 /** What the scene needs from the car and the driver each frame. */
@@ -517,6 +519,7 @@ export class CruiseScene {
       this.applySize();
     }
     this.world.setRange(g.range);
+    this.world.setSurfaceDetail(g.surfaceDetail ?? true);
     this.atmo.setQuality(g.shadows, g.clouds);
     this.fovBase = g.fov;
     this.shakeAllowed = g.shake ?? true;

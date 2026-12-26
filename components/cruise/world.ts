@@ -9,6 +9,8 @@ import { SEASONS, type Season } from "../../lib/cruise/seasons";
 import { treeGeometry, treeMaterial, treeShape, type Tree } from "./trees";
 import { barrierMaterial } from "./barrierMaterials";
 import { ALBEDO_HEIGHT, ALBEDO_WIDTH, SurfaceDetail, detailTier } from "./surfaceTextures";
+import { SURFACE_BLOCK, SURFACE_DECLARATIONS, SURFACE_NORMAL, SURFACE_ROUGHNESS } from "./surfaceTextures";
+import { SURFACE_TIERS, surfaceTier } from "../../lib/cruise/surfaceNoise";
 import { IMPOSTOR_SIZE, impostorMaterial, sceneryLod, sceneryTexture, sceneryTransition } from "./impostors";
 import { PlantSectors, PlantSlab, type SlabCell } from "../../lib/cruise/plantSlab";
 import { selectPlantBatches, packPlantBatches, type PlantBatch, type PlantSelection } from "../../lib/cruise/plantBatches";
@@ -423,6 +425,9 @@ export class World {
   private readonly groundQuality = { value: 0 };
   private readonly season = { value: 1 };
   private readonly surfaces: THREE.Texture[] = [];
+  private groundRelief = true;
+  /** On, reach of the packed relief (m), ledges on cliffs. */
+  private readonly surface = { value: new THREE.Vector3() };
   /** Wind for every swaying plant: time, and how hard it's blowing. */
   private readonly wind = { uTime: { value: 0 }, uWind: { value: 1 } };
   private readonly ripples: THREE.DataTexture;
@@ -592,6 +597,7 @@ export class World {
     }
 
     this.detailGround(maxAnisotropy);
+    this.updateSurface();
     this.far = this.makeFar();
 
     this.ripples = rippleNormals();
@@ -658,14 +664,21 @@ export class World {
       shader.uniforms.uDirt = { value: this.surfaces[1] };
       shader.uniforms.uRock = { value: this.surfaces[2] };
       shader.uniforms.uGroundQuality = this.groundQuality;
+      shader.uniforms.uSurface = this.surface;
+      shader.uniforms.uSurfaceTile = this.surfaceDetail.ground;
+      shader.uniforms.uRoadWet = this.roadWet;
       shader.vertexShader = shader.vertexShader
         .replace("#include <common>", "#include <common>\nattribute float verge; varying vec3 vGround; varying vec3 vSlope; varying float vVerge;")
         .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvGround = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz; vSlope = normalize(mat3(modelMatrix) * normal); vVerge = verge;");
       shader.fragmentShader = shader.fragmentShader
-        .replace("#include <common>", "#include <common>\nuniform sampler2D uDetail, uGrass, uDirt, uRock; uniform float uGroundQuality; uniform float uSeason;\nvarying vec3 vGround; varying vec3 vSlope; varying float vVerge;")
+        .replace("#include <common>", "#include <common>\nuniform sampler2D uDetail, uGrass, uDirt, uRock; uniform float uGroundQuality; uniform float uSeason;\nvarying vec3 vGround; varying vec3 vSlope; varying float vVerge;\n" + SURFACE_DECLARATIONS)
+        .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>\n${SURFACE_ROUGHNESS}`)
+        .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>\n${SURFACE_NORMAL}`)
         .replace(
           "#include <color_fragment>",
           `#include <color_fragment>
+          float surfaceRough = -1.0;
+          vec3 surfaceTilt = vec3(0.0);
           {
             float dist = length( vGround - cameraPosition );
             float fine = texture2D( uDetail, vGround.xz / 7.0 ).r;
@@ -720,14 +733,30 @@ export class World {
               float flower = (1.0 - smoothstep(0.035, 0.075, length(fract(vGround.xz * 2.0) - vec2(0.5)))) * step(0.94, flowerSeed);
               c = mix(c, flowerSeed > 0.98 ? vec3(0.95,0.58,0.68) : vec3(0.95,0.91,0.65), flower * green * (1.0 - stone) * (1.0 - verge) * (1.0 - smoothstep(25.0, 65.0, dist)));
             }
+            float snow = 0.0;
             if (uSeason > 2.5) {
-              float snow = smoothstep(0.45, 0.88, abs(normalize(vSlope).y)) * (0.88 + fine * 0.12);
+              snow = smoothstep(0.45, 0.88, abs(normalize(vSlope).y)) * (0.88 + fine * 0.12);
               c = mix(c, vec3(0.73, 0.80, 0.86) * (0.86 + 0.16 * clump + 0.05 * fine), snow);
             }
+            ${SURFACE_BLOCK}
             diffuseColor.rgb = c;
           }`,
         );
     };
+  }
+
+  /** Off: baked surfaces only, on the ground, the road and the barriers. */
+  setSurfaceDetail(on: boolean): void {
+    if (on === this.groundRelief) return;
+    this.groundRelief = on;
+    this.updateSurface();
+  }
+
+  private updateSurface(): void {
+    const tier = surfaceTier(this.range.ring);
+    const on = this.groundRelief;
+    this.surface.value.set(on ? 1 : 0, on ? SURFACE_TIERS[tier].reach : 0, on && tier === "ultra" ? 1 : 0);
+    this.surfaceDetail.setTier(on ? detailTier(this.range.ring) : 0);
   }
 
   /** The far ground's mesh at the current reach: positions and colours filled in when it's centred. */
@@ -765,7 +794,7 @@ export class World {
     const old = this.range;
     if (old.ring === range.ring && old.trees === range.trees && old.grass === range.grass && old.far === range.far && old.density === range.density) return;
     this.range = range;
-    this.surfaceDetail.setTier(detailTier(range.ring));
+    this.updateSurface();
     this.shadowEpoch++;
     this.farWork = null;
     if (old.far !== range.far) {

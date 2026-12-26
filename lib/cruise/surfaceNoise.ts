@@ -11,7 +11,7 @@
  *
  * Row j of every buffer is v = (j + 0.5) / height. All fields repeat in v, the prop tiles in u too.
  */
-import { hash2, smoothstep } from "./noise";
+import { clamp, hash2, lerp, smoothstep } from "./noise";
 
 export const SURFACE_SEED = 1907;
 
@@ -230,6 +230,105 @@ export function* buildRoadAlbedo(width: number, height: number): Generator<void,
       data[k + 3] = 255;
     }
     if (j % SLICE_ROWS === SLICE_ROWS - 1 || j === height - 1) yield;
+  }
+  return data;
+}
+
+/* ---- the ground: one tile that repeats in u and v, R and G = micro-normal x and y, B = grit ---- */
+
+/** Soil, grass, rock: the order of every per-material triple here. */
+export type SurfaceMix = readonly [number, number, number];
+
+/** Tile edge in texels and how far the relief is drawn, m, by graphics tier. */
+export const SURFACE_TIERS = {
+  low: { size: 0, reach: 0 },
+  medium: { size: 256, reach: 45 },
+  high: { size: 512, reach: 80 },
+  ultra: { size: 512, reach: 120 },
+} as const;
+export type SurfaceTier = keyof typeof SURFACE_TIERS;
+export const surfaceTier = (ring: number): SurfaceTier => (ring <= 3 ? "low" : ring <= 4 ? "medium" : ring <= 5 ? "high" : "ultra");
+
+/** How much of the fade is spent at full strength. */
+export const FADE_FROM = 0.45;
+export const ROUGHNESS = { soil: 0.93, dampSoil: 0.68, grass: 0.86, dryGrass: 0.99, rock: 0.76, snow: 0.7 } as const;
+export const RELIEF = { soil: 0.55, grass: 0.4, rock: 0.85 } as const;
+/** Share of the relief that snow buries. */
+export const SNOW_BURIES = 0.82;
+
+export function surfaceWeights(stone: number, green: number, verge: number): SurfaceMix {
+  const rock = clamp(stone, 0, 1);
+  const grass = (1 - rock) * clamp(green, 0, 1) * (1 - clamp(verge, 0, 1) * 0.8);
+  return [1 - rock - grass, grass, rock];
+}
+
+/** How much each axis plane (seen along x, y, z) contributes on a slope with this normal. */
+export function projectionWeights(x: number, y: number, z: number): [number, number, number] {
+  const wx = x ** 4, wy = y ** 4, wz = z ** 4;
+  const total = Math.max(0.001, wx + wy + wz);
+  return [wx / total, wy / total, wz / total];
+}
+
+export const surfaceFade = (dist: number, reach: number): number => 1 - smoothstep(reach * FADE_FROM, reach, dist);
+
+export function surfaceRoughness([soil, grass, rock]: SurfaceMix, at: { dry: number; moist: number; snow: number }): number {
+  const bare = soil * lerp(ROUGHNESS.soil, ROUGHNESS.dampSoil, at.moist)
+    + grass * lerp(ROUGHNESS.grass, ROUGHNESS.dryGrass, at.dry)
+    + rock * ROUGHNESS.rock;
+  return lerp(bare, ROUGHNESS.snow, at.snow);
+}
+
+export const reliefStrength = ([soil, grass, rock]: SurfaceMix, snow: number): number =>
+  (soil * RELIEF.soil + grass * RELIEF.grass + rock * RELIEF.rock) * (1 - SNOW_BURIES * snow);
+
+/** Root-mean-square tilt of the ground's packed normals, before a material scales it. */
+const GROUND_TILT = 0.4;
+/** Height octaves of the ground tile: lattice cells across it, and amplitude. */
+const GRAIN = [[9, 0.5], [21, 0.34], [47, 0.22], [64, 0.12]] as const;
+const grain = GRAIN.map((_, k) => periodicNoise(SURFACE_SEED + 10 + k));
+const gritBroad = periodicNoise(SURFACE_SEED + 14);
+const gritFine = periodicNoise(SURFACE_SEED + 15);
+
+/** The packed ground tile, `size` texels square. */
+export function* buildGround(size: number): Generator<void, Uint8Array<ArrayBuffer>> {
+  const height = new Float32Array(size * size);
+  const data = new Uint8Array(size * size * 4);
+  for (let j = 0; j < size; j++) {
+    const v = j / size;
+    for (let i = 0; i < size; i++) {
+      const u = i / size;
+      let h = 0;
+      for (let k = 0; k < GRAIN.length; k++) {
+        const [f, amp] = GRAIN[k];
+        h += grain[k](u * f, v * f, f, f) * amp;
+      }
+      height[j * size + i] = h;
+      data[(j * size + i) * 4 + 2] = Math.round((gritBroad(u * 13, v * 13, 13, 13) * 0.6 + gritFine(u * 53, v * 53, 53, 53) * 0.4) * 255);
+    }
+    if (j % SLICE_ROWS === SLICE_ROWS - 1 || j === size - 1) yield;
+  }
+  const slopes = new Float32Array(size * size * 2);
+  let square = 0;
+  for (let j = 0; j < size; j++) {
+    const below = ((j + size - 1) % size) * size, above = ((j + 1) % size) * size;
+    for (let i = 0; i < size; i++) {
+      const k = (j * size + i) * 2;
+      slopes[k] = height[j * size + ((i + size - 1) % size)] - height[j * size + ((i + 1) % size)];
+      slopes[k + 1] = height[below + i] - height[above + i];
+      square += slopes[k] ** 2 + slopes[k + 1] ** 2;
+    }
+  }
+  const gain = GROUND_TILT / Math.sqrt(square / (size * size));
+  for (let j = 0; j < size; j++) {
+    for (let i = 0; i < size; i++) {
+      const at = j * size + i;
+      const x = slopes[at * 2] * gain, y = slopes[at * 2 + 1] * gain;
+      const limit = Math.min(1, 1 / Math.max(1e-6, Math.hypot(x, y)));
+      data[at * 4] = Math.round((x * limit + 1) * 127.5);
+      data[at * 4 + 1] = Math.round((y * limit + 1) * 127.5);
+      data[at * 4 + 3] = 255;
+    }
+    if (j % SLICE_ROWS === SLICE_ROWS - 1 || j === size - 1) yield;
   }
   return data;
 }

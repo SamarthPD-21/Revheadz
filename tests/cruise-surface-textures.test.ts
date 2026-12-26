@@ -4,8 +4,12 @@ import { barrierMaterial } from "../components/cruise/barrierMaterials";
 import { RoadReflection } from "../components/cruise/roadReflection";
 import { SurfaceDetail, detailTier } from "../components/cruise/surfaceTextures";
 import { World, RANGES } from "../components/cruise/world";
+import { DEFAULTS, graphicsOf, PRESETS } from "../components/cruise/settings";
 import { Landscape } from "../lib/cruise/terrain";
-import { DETAIL_KINDS, buildDetail, buildRoadAlbedo, periodicNoise, unpackNormal, type DetailKind } from "../lib/cruise/surfaceNoise";
+import {
+  DETAIL_KINDS, buildDetail, buildGround, buildRoadAlbedo, periodicNoise, projectionWeights, reliefStrength,
+  SURFACE_TIERS, surfaceFade, surfaceRoughness, surfaceTier, surfaceWeights, unpackNormal, type DetailKind,
+} from "../lib/cruise/surfaceNoise";
 
 function drain<T>(work: Generator<void, T>): T {
   let step = work.next();
@@ -99,10 +103,12 @@ describe("surface detail textures", () => {
   });
 
   it("uses linear mipmapped data textures sized by tier, within the memory budget", () => {
-    for (const [tier, road, prop] of [[1, 256, 128], [2, 512, 256]] as const) {
+    for (const [tier, road, prop, ground] of [[1, 256, 128, 256], [2, 512, 256, 512]] as const) {
       const surface = ready(tier);
       const textures = surface.textures() as THREE.DataTexture[];
-      expect(textures).toHaveLength(4);
+      expect(textures).toHaveLength(5);
+      expect([textures[4].image.width, textures[4].image.height, textures[4].wrapS]).toEqual([ground, ground, THREE.RepeatWrapping]);
+      expect(surface.ground.value).toBe(textures[4]);
       expect([textures[0].image.width, textures[0].image.height]).toEqual([road, road * 2]);
       for (const t of textures) {
         expect(t.colorSpace).toBe(THREE.NoColorSpace);
@@ -113,7 +119,7 @@ describe("surface detail textures", () => {
       }
       expect(textures[0].wrapS).toBe(THREE.ClampToEdgeWrapping);
       expect(textures[0].anisotropy).toBe(8);
-      for (const t of textures.slice(1)) expect([t.image.width, t.image.height, t.wrapS]).toEqual([prop, prop, THREE.RepeatWrapping]);
+      for (const t of textures.slice(1, 4)) expect([t.image.width, t.image.height, t.wrapS]).toEqual([prop, prop, THREE.RepeatWrapping]);
       expect(textures.reduce((sum, t) => sum + (t.image.width * t.image.height * 4 * 4) / 3, 0)).toBeLessThan(6 * 1024 * 1024);
       surface.dispose();
     }
@@ -290,4 +296,95 @@ describe("world surface textures", () => {
     }
     world.dispose();
   }, 60_000);
+});
+
+const sum = (v: readonly number[]) => v.reduce((a, b) => a + b, 0);
+const STEPS = [0, 0.25, 0.5, 0.75, 1];
+
+describe("packed ground surface tile", () => {
+  it("wraps without a seam and keeps unit-length micro normals", () => {
+    const n = 128, data = drain(buildGround(n));
+    expect(data.length).toBe(n * n * 4);
+    for (let channel = 0; channel < 3; channel++) {
+      let seam = 0, inside = 0;
+      for (let i = 0; i < n; i++) {
+        const at = (x: number, y: number) => data[(y * n + x) * 4 + channel];
+        seam += Math.abs(at(0, i) - at(n - 1, i)) + Math.abs(at(i, 0) - at(i, n - 1));
+        inside += Math.abs(at(64, i) - at(63, i)) + Math.abs(at(i, 64) - at(i, 63));
+      }
+      expect(seam).toBeLessThan(inside * 1.5);
+      expect(inside).toBeGreaterThan(0);
+    }
+    for (let k = 0; k < data.length; k += 4) {
+      expect(Math.hypot(data[k] / 127.5 - 1, data[k + 1] / 127.5 - 1)).toBeLessThanOrEqual(1.01);
+    }
+  });
+
+  it("is deterministic and stays inside the texture memory allowance", () => {
+    expect(drain(buildGround(64))).toEqual(drain(buildGround(64)));
+    const largest = Math.max(...Object.values(SURFACE_TIERS).map((t) => t.size));
+    expect((largest * largest * 4 * 4) / 3).toBeLessThanOrEqual(2 * 1024 * 1024);
+  });
+});
+
+describe("surface response", () => {
+  it("picks a tier from how far out the world is built", () => {
+    expect([3, 4, 5, 7].map(surfaceTier)).toEqual(["low", "medium", "high", "ultra"]);
+    expect(SURFACE_TIERS.low).toEqual({ size: 0, reach: 0 });
+    expect(SURFACE_TIERS.medium).toEqual({ size: 256, reach: 45 });
+    expect(SURFACE_TIERS.high).toEqual({ size: 512, reach: 80 });
+    expect(SURFACE_TIERS.ultra).toEqual({ size: 512, reach: 120 });
+  });
+
+  it("splits the ground into soil, grass and rock that always add to one", () => {
+    for (const stone of STEPS) for (const green of STEPS) for (const verge of STEPS) {
+      const w = surfaceWeights(stone, green, verge);
+      expect(sum(w)).toBeCloseTo(1);
+      for (const v of w) expect(v).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  it("keeps the slope projection finite for any normal", () => {
+    for (const n of [[0, 1, 0], [1, 0, 0], [0, 0, -1], [0.7, 0.1, 0.7], [0, 0, 0]] as const) {
+      const w = projectionWeights(n[0], n[1], n[2]);
+      for (const v of w) expect(Number.isFinite(v)).toBe(true);
+      if (n.some(Boolean)) expect(sum(w)).toBeCloseTo(1);
+    }
+  });
+
+  it("fades the relief out smoothly before its reach", () => {
+    expect(surfaceFade(0, 45)).toBe(1);
+    expect(surfaceFade(45, 45)).toBe(0);
+    expect(surfaceFade(300, 45)).toBe(0);
+    let last = 1;
+    for (let d = 0; d <= 45; d += 0.5) {
+      const f = surfaceFade(d, 45);
+      expect(f).toBeLessThanOrEqual(last);
+      expect(last - f).toBeLessThan(0.05);
+      last = f;
+    }
+  });
+
+  it("orders roughness wet below dry and dry grass above lush", () => {
+    const soil = [1, 0, 0] as const, grass = [0, 1, 0] as const, rock = [0, 0, 1] as const;
+    const calm = { dry: 0, moist: 0, snow: 0 };
+    expect(surfaceRoughness(soil, { ...calm, moist: 1 })).toBeLessThan(surfaceRoughness(soil, calm));
+    expect(surfaceRoughness(grass, { ...calm, dry: 1 })).toBeGreaterThan(surfaceRoughness(grass, calm));
+    expect(surfaceRoughness(rock, calm)).toBeLessThan(surfaceRoughness(soil, calm));
+  });
+
+  it("flattens fine relief under snow and gives rock the deepest", () => {
+    expect(reliefStrength([0, 0, 1], 0)).toBeGreaterThan(reliefStrength([1, 0, 0], 0));
+    expect(reliefStrength([1, 0, 0], 0)).toBeGreaterThan(reliefStrength([0, 1, 0], 0));
+    for (const w of [[1, 0, 0], [0, 1, 0], [0, 0, 1]] as const) expect(reliefStrength(w, 1)).toBeLessThan(reliefStrength(w, 0) * 0.3);
+  });
+});
+
+describe("surface detail setting", () => {
+  it("defaults to auto, also for saves that predate it, and no preset touches it", () => {
+    expect(DEFAULTS.surfaceDetail).toBe("auto");
+    expect(graphicsOf({ ...DEFAULTS, ...JSON.parse('{"distance":"far"}') }).surfaceDetail).toBe(true);
+    expect(graphicsOf({ ...DEFAULTS, surfaceDetail: "off" }).surfaceDetail).toBe(false);
+    for (const p of PRESETS) expect("surfaceDetail" in p.q).toBe(false);
+  });
 });

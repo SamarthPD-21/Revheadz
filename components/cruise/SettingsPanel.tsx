@@ -68,6 +68,11 @@ const SHADOWS: { id: Settings["shadows"]; label: string }[] = [
   { id: "high", label: "High" },
 ];
 
+const SURFACE_DETAIL: { id: Settings["surfaceDetail"]; label: string; title: string }[] = [
+  { id: "auto", label: "Auto", title: "Grit, rock relief and worn surfaces, to suit the graphics quality" },
+  { id: "off", label: "Off", title: "Plain surface lighting" },
+];
+
 export function isPlainEscape(e: KeyboardEvent): boolean {
   return e.key === "Escape" && !e.defaultPrevented && !e.repeat && !e.isComposing &&
     !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;
@@ -247,6 +252,8 @@ export function SettingsPanel({ settings: s, update, fps, renderScale, accent, c
           <Segmented label="Trees and grass" options={LEVELS.map((l) => ({ ...l, title: `${l.label} density` }))} value={s.vegetation} onPick={(vegetation) => update({ vegetation })} />
           <Row label="Shadows" />
           <Segmented label="Shadows" options={SHADOWS.map((o) => ({ ...o, title: o.id === "high" ? "A finer shadow map: crisper edges" : o.label }))} value={s.shadows} onPick={(shadows) => update({ shadows })} />
+          <Row label="Surface detail" />
+          <Segmented label="Surface detail" options={SURFACE_DETAIL} value={s.surfaceDetail} onPick={(surfaceDetail) => update({ surfaceDetail })} />
           <div className="cruise-row cruise-toggles">
             <Toggle label="Glow (bloom)" on={s.bloom} onToggle={() => update({ bloom: !s.bloom })} />
             <Toggle label="Clouds" on={s.clouds} onToggle={() => update({ clouds: !s.clouds })} />

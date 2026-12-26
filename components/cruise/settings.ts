@@ -136,6 +136,7 @@ export function graphicsOf(s: Settings): Graphics {
     shadows: s.shadows,
     bloom: s.bloom,
     clouds: s.clouds,
+    surfaceDetail: s.surfaceDetail !== "off",
     fov: s.fov,
     shake: s.shake,
     motionBlur: s.distance === "far" || s.distance === "extreme",

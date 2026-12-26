@@ -1,5 +1,8 @@
 import * as THREE from "three";
-import { DETAIL_KINDS, NOMINAL_ROUGHNESS, albedoSlices, buildDetail, buildRoadAlbedo, detailSlices, type DetailKind } from "../../lib/cruise/surfaceNoise";
+import {
+  DETAIL_KINDS, FADE_FROM, NOMINAL_ROUGHNESS, RELIEF, ROUGHNESS, SNOW_BURIES, SURFACE_TIERS,
+  albedoSlices, buildDetail, buildGround, buildRoadAlbedo, detailSlices, type DetailKind,
+} from "../../lib/cruise/surfaceNoise";
 
 /** 0: baked albedo only (no extra texture fetch). 1: 256×512 road, 128² props. 2: 512×1024, 256². */
 export type DetailTier = 0 | 1 | 2;
@@ -9,9 +12,9 @@ export const detailTier = (ring: number): DetailTier => (ring <= 3 ? 0 : ring ==
 export const ALBEDO_WIDTH = 512;
 export const ALBEDO_HEIGHT = 1024;
 
-const SIZE: Record<1 | 2, { road: [number, number]; prop: [number, number] }> = {
-  1: { road: [256, 512], prop: [128, 128] },
-  2: { road: [512, 1024], prop: [256, 256] },
+const SIZE: Record<1 | 2, { road: [number, number]; prop: [number, number]; ground: number }> = {
+  1: { road: [256, 512], prop: [128, 128], ground: SURFACE_TIERS.medium.size },
+  2: { road: [512, 1024], prop: [256, 256], ground: SURFACE_TIERS.high.size },
 };
 
 /** Albedo change per unit of roughness away from nominal: pits and checks are darker, bright spangles smoother. */
@@ -75,6 +78,9 @@ export class SurfaceDetail {
   private readonly flat = {} as Record<DetailKind, THREE.DataTexture>;
   private readonly uniforms = {} as Record<DetailKind, { value: THREE.DataTexture }>;
   private readonly materials = new Set<THREE.Material>();
+  private readonly flatGround = data(1, 1, new Uint8Array([128, 128, 128, 255]), THREE.RepeatWrapping, 1);
+  /** The ground's packed tile: flat until built, and on the lowest tier. */
+  readonly ground: { value: THREE.DataTexture } = { value: this.flatGround };
   private albedoWork: Generator<void, void> | null = null;
   private albedoLeft = 0;
   private detailWork: Generator<void, void> | null = null;
@@ -101,7 +107,7 @@ export class SurfaceDetail {
 
   /** The built maps, road first; none on the lowest tier or before the first build ends. */
   textures(): THREE.DataTexture[] {
-    return this.builtTier ? DETAIL_KINDS.map((kind) => this.uniforms[kind].value) : [];
+    return this.builtTier ? [...DETAIL_KINDS.map((kind) => this.uniforms[kind].value), this.ground.value] : [];
   }
 
   /** At least one slice, then more until `budgetMs` is spent. */
@@ -151,6 +157,7 @@ export class SurfaceDetail {
     this.albedoLeft = this.detailLeft = 0;
     this.free();
     for (const kind of DETAIL_KINDS) this.flat[kind].dispose();
+    this.flatGround.dispose();
     this.materials.clear();
   }
 
@@ -237,7 +244,7 @@ export class SurfaceDetail {
       return;
     }
     this.detailWork = this.buildMaps(tier);
-    this.detailLeft = detailSlices(SIZE[tier].road[1]) + 3 * detailSlices(SIZE[tier].prop[1]);
+    this.detailLeft = detailSlices(SIZE[tier].road[1]) + 3 * detailSlices(SIZE[tier].prop[1]) + detailSlices(SIZE[tier].ground);
   }
 
   private *buildAlbedo(repaint: ((base: Uint8ClampedArray) => void)[]): Generator<void, void> {
@@ -256,8 +263,11 @@ export class SurfaceDetail {
       const pixels = yield* buildDetail(kind, width, height);
       maps[kind] = data(width, height, pixels, road ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping, road ? this.anisotropy : Math.min(4, this.anisotropy));
     }
+    const size = SIZE[tier].ground;
+    const ground = data(size, size, yield* buildGround(size), THREE.RepeatWrapping, Math.min(4, this.anisotropy));
     this.free();
     for (const kind of DETAIL_KINDS) this.uniforms[kind].value = maps[kind];
+    this.ground.value = ground;
     this.builtTier = tier;
   }
 
@@ -267,6 +277,76 @@ export class SurfaceDetail {
       this.uniforms[kind].value.dispose();
       this.uniforms[kind].value = this.flat[kind];
     }
+    this.ground.value.dispose();
+    this.ground.value = this.flatGround;
     this.builtTier = 0;
   }
 }
+
+const f = (v: number) => v.toFixed(3);
+
+/** `uSurface`: on, reach of the packed relief (m), ledges on cliffs. */
+export const SURFACE_DECLARATIONS = "uniform sampler2D uSurfaceTile; uniform vec3 uSurface; uniform float uRoadWet;";
+
+/**
+ * Runs at the end of the ground's colour block, using its distances, derivatives and weights.
+ * Leaves `surfaceRough` (negative: keep the material's) and a world-space `surfaceTilt`.
+ */
+export const SURFACE_BLOCK = `
+if (uSurface.x > 0.5) {
+  float rockW = stone;
+  float grassW = (1.0 - stone) * green * (1.0 - verge * 0.8);
+  float soilW = 1.0 - rockW - grassW;
+  float moist = clamp(max(lush * 0.55, uRoadWet), 0.0, 1.0) * (1.0 - snow);
+  float rough = soilW * mix(${f(ROUGHNESS.soil)}, ${f(ROUGHNESS.dampSoil)}, moist)
+    + grassW * mix(${f(ROUGHNESS.grass)}, ${f(ROUGHNESS.dryGrass)}, dry)
+    + rockW * ${f(ROUGHNESS.rock)};
+  rough = mix(rough, ${f(ROUGHNESS.snow)}, snow) + (fine - 0.5) * 0.14 * (1.0 - snow * 0.6);
+  c *= 1.0 - 0.18 * moist * (soilW + grassW * 0.35);
+  if (dist < uSurface.y) {
+    float fade = 1.0 - smoothstep(uSurface.y * ${f(FADE_FROM)}, uSurface.y, dist);
+    vec3 n = normalize(vSlope);
+    vec3 tilt = vec3(0.0);
+    float grit = 0.0;
+    if (rockW < 0.99) {
+      vec4 ground = textureGrad(uSurfaceTile, vGround.xz / 3.1, gx.xz / 3.1, gy.xz / 3.1);
+      vec2 slopeXZ = ground.rg * 2.0 - 1.0;
+      tilt = vec3(slopeXZ.x, 0.0, slopeXZ.y) * (soilW * ${f(RELIEF.soil)} + grassW * ${f(RELIEF.grass)});
+      grit = (ground.b - 0.5) * (1.0 - rockW);
+    }
+    if (rockW > 0.01) {
+      vec3 planes = pow(abs(n), vec3(4.0));
+      planes /= max(0.001, planes.x + planes.y + planes.z);
+      vec4 top = textureGrad(uSurfaceTile, vGround.xz / 5.5, gx.xz / 5.5, gy.xz / 5.5);
+      vec2 s = top.rg * 2.0 - 1.0;
+      vec3 face = vec3(s.x, 0.0, s.y) * planes.y;
+      float pit = top.b * planes.y;
+      if (planes.y < 0.95) {
+        vec4 alongX = textureGrad(uSurfaceTile, vGround.zy / 5.5, gx.zy / 5.5, gy.zy / 5.5);
+        vec4 alongZ = textureGrad(uSurfaceTile, vGround.xy / 5.5, gx.xy / 5.5, gy.xy / 5.5);
+        s = alongX.rg * 2.0 - 1.0;
+        face += vec3(0.0, s.y, s.x) * planes.x;
+        s = alongZ.rg * 2.0 - 1.0;
+        face += vec3(s.x, s.y, 0.0) * planes.z;
+        pit += alongX.b * planes.x + alongZ.b * planes.z;
+        if (uSurface.z > 0.5) {
+          vec2 ledge = vec2(17.0, 4.5);
+          s = textureGrad(uSurfaceTile, vGround.zy / ledge, gx.zy / ledge, gy.zy / ledge).rg * 2.0 - 1.0;
+          face += vec3(0.0, s.y, s.x * 0.3) * planes.x * 0.8;
+          s = textureGrad(uSurfaceTile, vGround.xy / ledge, gx.xy / ledge, gy.xy / ledge).rg * 2.0 - 1.0;
+          face += vec3(s.x * 0.3, s.y, 0.0) * planes.z * 0.8;
+        }
+      } else {
+        pit /= max(0.001, planes.y);
+      }
+      tilt += face * rockW * ${f(RELIEF.rock)};
+      grit += (pit - 0.5) * rockW;
+    }
+    surfaceTilt = (tilt - n * dot(tilt, n)) * fade * (1.0 - ${f(SNOW_BURIES)} * snow);
+    rough += grit * 0.3 * fade * (1.0 - snow * 0.7);
+  }
+  surfaceRough = clamp(rough, 0.55, 1.0);
+}`;
+
+export const SURFACE_ROUGHNESS = "if (surfaceRough >= 0.0) roughnessFactor = surfaceRough;";
+export const SURFACE_NORMAL = "normal = normalize(normal + mat3(viewMatrix) * surfaceTilt);";
