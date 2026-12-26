@@ -58,3 +58,18 @@ export function roadPuddle(wet: number, x: number, z: number): number {
   const pool = Math.sin(x * 0.21 + Math.sin(z * 0.17)) * Math.sin(z * 0.31);
   return smoothstep(0.35, 0.8, pool) * smoothstep(0.35, 1, wet);
 }
+
+/** How the sky's cloud layer looks: the share covered, how thick it is and how dark underneath, 0-1. */
+export interface CloudCover {
+  coverage: number;
+  density: number;
+  darkness: number;
+}
+
+/** Scattered cumulus on a clear day, building with the cloud, and a heavy overcast in rain. */
+export function cloudCover({ cloud, rain }: Pick<Forecast, "cloud" | "rain">, out: CloudCover = { coverage: 0, density: 0, darkness: 0 }): CloudCover {
+  out.coverage = Math.min(1, 0.36 + 0.56 * cloud + 0.08 * rain);
+  out.density = Math.min(1, 0.45 + 0.35 * cloud + 0.2 * rain);
+  out.darkness = Math.min(1, 0.35 * cloud + 0.45 * rain);
+  return out;
+}

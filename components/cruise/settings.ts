@@ -137,6 +137,7 @@ export function graphicsOf(s: Settings): Graphics {
     bloom: s.bloom,
     bloomTier: resolveQuality(s).bloom,
     clouds: s.clouds,
+    cloudTier: resolveQuality(s).clouds,
     surfaceDetail: s.surfaceDetail !== "off",
     colorGrade: resolveQuality(s).colorGrade,
     volumetrics: resolveQuality(s).volumetrics,

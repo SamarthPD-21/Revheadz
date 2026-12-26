@@ -56,6 +56,7 @@ export interface Graphics {
   /** How wide the glow spreads; the narrowest where not given. */
   bloomTier?: QualityFeatures["bloom"];
   clouds: boolean;
+  cloudTier?: QualityFeatures["clouds"];
   /** Field of view, degrees. */
   fov: number;
   shake?: boolean;
@@ -348,6 +349,7 @@ export class CruiseScene {
       wet: 0,
       signature: 0,
     };
+    this.post.addCapture(() => this.atmo.renderClouds(this.camera));
     this.post.addCapture(() => this.reflect());
   }
 
@@ -576,7 +578,7 @@ export class CruiseScene {
     }
     this.world.setRange(g.range);
     this.world.setSurfaceDetail(g.surfaceDetail ?? true);
-    this.atmo.setQuality(g.shadows, g.clouds);
+    this.atmo.setQuality(g.shadows, g.clouds, g.cloudTier);
     this.atmo.grading = g.colorGrade !== "off";
     this.fovBase = g.fov;
     this.shakeAllowed = g.shake ?? true;

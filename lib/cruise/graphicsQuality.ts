@@ -4,7 +4,11 @@ export type Tier = "low" | "medium" | "high" | "ultra";
 /** A visual feature follows the quality tier, or stays off. */
 export type FeatureChoice = "auto" | "off";
 
+/** A static map, a lit flat layer, or a raymarched slab at a quarter or half of the frame. */
+export type CloudQuality = "dome" | "layered" | "quarter" | "half";
+
 export interface QualityFeatures {
+  clouds: CloudQuality;
   surfaceDetail: "basic" | "standard" | "high";
   planarReflections: "off" | "half";
   volumetrics: "off" | "quarter" | "quarter-enhanced";
@@ -14,10 +18,10 @@ export interface QualityFeatures {
 
 /** What "auto" means on each tier. */
 export const TIERS: Record<Tier, QualityFeatures> = {
-  low: { surfaceDetail: "basic", planarReflections: "off", volumetrics: "off", colorGrade: "lighting", bloom: "off" },
-  medium: { surfaceDetail: "standard", planarReflections: "off", volumetrics: "off", colorGrade: "lighting", bloom: "compact" },
-  high: { surfaceDetail: "high", planarReflections: "off", volumetrics: "quarter", colorGrade: "fused", bloom: "standard" },
-  ultra: { surfaceDetail: "high", planarReflections: "half", volumetrics: "quarter-enhanced", colorGrade: "fused", bloom: "enhanced" },
+  low: { clouds: "dome", surfaceDetail: "basic", planarReflections: "off", volumetrics: "off", colorGrade: "lighting", bloom: "off" },
+  medium: { clouds: "layered", surfaceDetail: "standard", planarReflections: "off", volumetrics: "off", colorGrade: "lighting", bloom: "compact" },
+  high: { clouds: "quarter", surfaceDetail: "high", planarReflections: "off", volumetrics: "quarter", colorGrade: "fused", bloom: "standard" },
+  ultra: { clouds: "half", surfaceDetail: "high", planarReflections: "half", volumetrics: "quarter-enhanced", colorGrade: "fused", bloom: "enhanced" },
 };
 
 /** The longest a frame may take at 60 a second, and the part of it the GPU should aim to use (ms). */
@@ -39,6 +43,7 @@ export function resolveQuality(s: Settings): QualityFeatures & { tier: Tier } {
   const auto = TIERS[tier];
   return {
     tier,
+    clouds: auto.clouds,
     surfaceDetail: s.surfaceDetail === "off" ? "basic" : auto.surfaceDetail,
     planarReflections: s.planarReflections === "off" ? "off" : auto.planarReflections,
     volumetrics: s.volumetrics === "off" ? "off" : auto.volumetrics,

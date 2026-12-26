@@ -13,13 +13,15 @@ import { sunBloomWeight } from "../../lib/cruise/bloom";
 import { createGrade, resolveGrade, type Rgb } from "../../lib/cruise/colorGrade";
 import { sunShaftStrength } from "../../lib/cruise/scattering";
 import type { Flare } from "./flareOverlay";
+import type { CloudQuality } from "../../lib/cruise/graphicsQuality";
 
 const WINTER_SUN = new THREE.Color(0xc4d8ed);
 const WINTER_GROUND = new THREE.Color(0x9caebd);
 const WINTER_HAZE = new THREE.Color(0xb0c5d4);
 const AUTUMN_HAZE = new THREE.Color(0xc0a080);
 
-import { weatherAt, type Forecast, type Weather } from "../../lib/cruise/forecast";
+import { cloudCover, weatherAt, type CloudCover, type Forecast, type Weather } from "../../lib/cruise/forecast";
+import { CloudLayer, type CloudLight, type CloudMode } from "./clouds";
 export type { Weather };
 
 /** A colour picked as sRGB (three.js works in linear light). */
@@ -41,7 +43,7 @@ const GROUND_DAY = srgb(0.2, 0.24, 0.17);
 const ENV_NIGHT = new THREE.Color(0.01, 0.015, 0.035);
 const WEATHER = { clear: 0, haze: 1, fog: 2, rain: 3 };
 const DENSITY = { clear: 0.00036, haze: 0.0007, fog: 0.0045, rain: 0.0022 };
-const COVERAGE = { clear: 0.44, haze: 0.55, fog: 0.72, rain: 0.97 };
+const CLOUD_MOON = new THREE.Color(0.09, 0.12, 0.19);
 export function sunElevation(hour: number, season: Season): number {
   const dayFrac = (hour - 6) / 13.5;
   const nightFrac = (((hour - 19.5) % 24) + 24) % 24 / 10.5;
@@ -122,7 +124,9 @@ export class Atmosphere {
   private readonly stars: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
   private readonly moonDisc: THREE.Mesh<THREE.CircleGeometry, THREE.ShaderMaterial>;
   private readonly environmentMoon: THREE.Mesh<THREE.CircleGeometry, THREE.ShaderMaterial>;
-  private readonly clouds: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
+  private readonly clouds: CloudLayer;
+  private readonly cover: CloudCover = { coverage: 0, density: 0, darkness: 0 };
+  private readonly cloudLight: CloudLight = { direction: new THREE.Vector3(0, 1, 0), sun: new THREE.Color(), ambient: new THREE.Color(), horizon: new THREE.Color(), lining: 0 };
   /** A band of haze along the horizon, the fog's colour, so distant land melts into the sky. */
   private readonly haze: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
   private readonly pmrem: EnvironmentFilter;
@@ -163,20 +167,8 @@ export class Atmosphere {
   readonly shafts = { direction: this.sunDir, color: this.sun.color, strength: 0 };
   private readonly moonOffset = new THREE.Vector3();
   private readonly shadowFocus = new THREE.Vector3();
-  private readonly cloudNoise: THREE.DataTexture;
 
   constructor(private readonly renderer: THREE.WebGLRenderer, seed = 42) {
-    const noise = new Uint8Array(256 * 256);
-    for (let y = 0; y < 256; y++) {
-      for (let x = 0; x < 256; x++) {
-        const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
-        noise[y * 256 + x] = Math.floor((n - Math.floor(n)) * 255);
-      }
-    }
-    this.cloudNoise = new THREE.DataTexture(noise, 256, 256, THREE.RedFormat);
-    this.cloudNoise.wrapS = this.cloudNoise.wrapT = THREE.RepeatWrapping;
-    this.cloudNoise.minFilter = this.cloudNoise.magFilter = THREE.LinearFilter;
-    this.cloudNoise.needsUpdate = true;
     this.sky.scale.setScalar(4500);
     markSunDisc(this.sky, this.sunBloom);
     const u = this.sky.material.uniforms;
@@ -230,8 +222,8 @@ export class Atmosphere {
           }`,
       }),
     );
-    // after the night dome, before the clouds
-    this.haze.renderOrder = 0;
+    // after the night dome, stars and moon, before the clouds
+    this.haze.renderOrder = -0.5;
     this.group.add(this.haze);
 
     const rand = mulberry32(seed);
@@ -252,6 +244,7 @@ export class Atmosphere {
     sg.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
     sg.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
     this.stars = new THREE.Points(sg, new THREE.PointsMaterial({ size: 1.6, sizeAttenuation: false, vertexColors: true, transparent: true, opacity: 0, depthWrite: false, fog: false }));
+    this.stars.renderOrder = -0.75;
     this.group.add(this.stars);
 
     this.moonDisc = new THREE.Mesh(new THREE.CircleGeometry(60, 32), new THREE.ShaderMaterial({
@@ -268,92 +261,15 @@ export class Atmosphere {
         }`,
       transparent: true, depthWrite: false,
     }));
+    this.moonDisc.renderOrder = -0.75;
     this.group.add(this.moonDisc);
     this.environmentMoon = new THREE.Mesh(this.moonDisc.geometry, this.moonDisc.material.clone());
     this.environmentMoon.name = "moon reflection";
     this.environmentMoon.scale.setScalar(0.25);
 
-    // clouds: one wide layer high overhead, its shapes drawn per pixel from noise in world space
-    // (so they stay put as you drive under them, drifting on the wind), lit by the sun
-    this.clouds = new THREE.Mesh(
-      new THREE.PlaneGeometry(16000, 16000).rotateX(Math.PI / 2),
-      new THREE.ShaderMaterial({
-        transparent: true,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-        forceSinglePass: true,
-        fog: false,
-        uniforms: {
-          uTime: { value: 0 },
-          uCoverage: { value: 0.4 },
-          uNoise: { value: this.cloudNoise },
-          uSunDir: { value: new THREE.Vector3(0, 1, 0) },
-          uSunColor: { value: new THREE.Color(1, 1, 1) },
-          uSky: { value: new THREE.Color(0.5, 0.6, 0.8) },
-          uDark: { value: 0 },
-        },
-        vertexShader: `
-          varying vec3 vWorld;
-          void main() {
-            vec4 w = modelMatrix * vec4(position, 1.0);
-            vWorld = w.xyz;
-            gl_Position = projectionMatrix * viewMatrix * w;
-          }`,
-        fragmentShader: `
-          uniform float uTime, uCoverage, uDark;
-          uniform vec3 uSunDir, uSunColor, uSky;
-          varying vec3 vWorld;
-          uniform sampler2D uNoise;
-          float noise(vec2 p) {
-            vec2 i = floor(p), f = fract(p);
-            vec2 u = f * f * (3.0 - 2.0 * f);
-            return texture2D(uNoise, (i + u + 0.5) / 256.0).r;
-          }
-          float fbm(vec2 p, int octaves) {
-            float s = 0.0, a = 0.5;
-            for (int i = 0; i < 5; i++) {
-              if (i >= octaves) break;
-              s += a * noise(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p + vec2(17.1, 9.3); a *= 0.5;
-            }
-            return s;
-          }
-          void main() {
-            vec2 p = vWorld.xz / 1500.0 + vec2(uTime * 0.0012, uTime * 0.0005);
-            // warp the noise by itself, so the clouds billow instead of looking like smudges
-            vec2 warp = vec2(fbm(p * 0.6 + 3.1, 3), fbm(p * 0.6 - 5.7, 3)) - 0.5;
-            vec2 q = p + warp * 0.55;
-            float n = fbm(q, 5);
-            float threshold = mix(0.64, 0.22, uCoverage);
-            float density = smoothstep(threshold, threshold + 0.11, n);
-            // thicker cloud just towards the sun shades this bit: a cheap self-shadow
-            vec2 toSun = normalize(uSunDir.xz + 1e-4);
-            float toward = fbm(q + toSun * 0.04, 3) + (n - fbm(q, 3));
-            float shade = clamp(1.0 - (toward - n) * 6.0, 0.35, 1.2);
-            // thick middles are darker underneath; thin edges glow with the light through them
-            float core = smoothstep(0.0, 0.28, n - threshold);
-            vec3 view = normalize(vWorld - cameraPosition);
-            float sunward = pow(max(dot(view, uSunDir), 0.0), 5.0);
-            vec3 col = uSunColor * shade * (1.0 - core * 0.4) + uSky * (0.5 + core * 0.15);
-            col += uSunColor * sunward * (1.0 - core) * 0.9; // the silver lining
-            col *= 1.0 - uDark * 0.55;
-            // high cirrus: thin streaks drawn out along the wind, far above the heaps
-            vec2 c = vWorld.xz / 2600.0 + vec2(uTime * 0.0018, 0.0);
-            float streak = fbm(vec2(c.x * 0.45 + c.y * 0.2, c.y * 3.2 - c.x * 0.6), 4);
-            float cirrus = smoothstep(0.52, 0.78, streak) * (1.0 - density) * (1.0 - uDark) * 0.38;
-            vec3 cirrusCol = uSunColor * 1.05 + uSky * 0.35;
-            // per pixel: the layer is two huge triangles, so a distance worked out at its corners is useless
-            float fade = 1.0 - smoothstep(4500.0, 8200.0, length(vWorld.xz - cameraPosition.xz));
-            float a = density * 0.94 + cirrus;
-            gl_FragColor = vec4(mix(cirrusCol, col, density / max(a, 1e-4) * 0.94), a * fade);
-            #include <tonemapping_fragment>
-            #include <colorspace_fragment>
-          }`,
-      }),
-    );
-    this.clouds.position.y = 650;
-    this.clouds.renderOrder = 1;
-    this.group.add(this.clouds);
-    for (const part of [this.sky, this.night, this.haze, this.stars, this.moonDisc, this.clouds]) part.layers.enable(REFLECTION_LAYER);
+    this.clouds = new CloudLayer(renderer);
+    this.group.add(this.clouds.group);
+    for (const part of [this.sky, this.night, this.haze, this.stars, this.moonDisc]) part.layers.enable(REFLECTION_LAYER);
 
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(1024, 1024);
@@ -457,6 +373,7 @@ export class Atmosphere {
       air.b = grey + (air.b - grey) * grade.saturation;
       tintColor(air, grade.sky);
     }
+    this.lightClouds(air, current, elevation, day, night, golden);
     const density = (current.snow ?? 0) > 0 ? DENSITY.clear + current.haze * (DENSITY.fog - DENSITY.clear) : weather === "changing" ? DENSITY.clear + current.haze * (DENSITY.fog - DENSITY.clear) : DENSITY[weather];
     // the same fog object, changed in place (a new one would make every material re-check its shader)
     if (scene.fog instanceof THREE.FogExp2) {
@@ -469,15 +386,6 @@ export class Atmosphere {
     (hu.uSunColor.value as THREE.Color).copy(this.sun.color).multiplyScalar(day * (1 - cloudy * 0.8)).lerp(air, 0.35);
     hu.uSunDir.value.copy(this.sunDir);
     hu.uThick.value = Math.min(1, 0.25 + cloudy * 0.9 + golden * 0.3);
-
-    const cu = this.clouds.material.uniforms;
-    cu.uCoverage.value = weather === "changing" ? COVERAGE.clear + cloudy * (COVERAGE.rain - COVERAGE.clear) : COVERAGE[weather];
-    cu.uSunDir.value.copy(this.sunDir);
-    // lit gold and pink from underneath at the ends of the day (fading as the sun sinks well below),
-    // grey-white at noon, a dim blue at night
-    (cu.uSunColor.value as THREE.Color).copy(this.sun.color).multiplyScalar((0.25 + 0.9 * day) * smoothstep(-6, -1, elevation)).lerp(CLOUD_NIGHT, night);
-    (cu.uSky.value as THREE.Color).copy(this.hemi.color).multiplyScalar(0.25 + 0.5 * day);
-    cu.uDark.value = weather === "changing" ? cloudy * 0.65 + current.rain * 0.35 : weather === "rain" ? 1 : weather === "fog" ? 0.4 : 0;
 
     this.night.material.uniforms.opacity.value = night * 0.97;
     (this.night.material.uniforms.horizon.value as THREE.Color).copy(air).lerp(HORIZON, 0.5);
@@ -531,6 +439,27 @@ export class Atmosphere {
       }
       scene.environment = next.texture;
     }
+  }
+
+  /** Lights the clouds, and draws the air along the horizon towards their colour as they close over. */
+  private lightClouds(air: THREE.Color, current: Forecast, elevation: number, day: number, night: number, golden: number): void {
+    const cover = cloudCover(current, this.cover);
+    const light = this.cloudLight;
+    const byMoon = elevation < -6;
+    if (byMoon) {
+      const lit = 0.3 + 0.35 * (1 + Math.cos(this.moonDisc.material.uniforms.phase.value));
+      light.direction.copy(this.moonOffset).normalize();
+      light.sun.copy(CLOUD_MOON).multiplyScalar(lit * (1 - smoothstep(-9, -6, elevation)));
+    } else {
+      light.direction.copy(this.sunDir);
+      light.sun.copy(this.sun.color).multiplyScalar((0.25 + 0.9 * day) * smoothstep(-6, -1, elevation));
+    }
+    light.ambient.copy(this.hemi.color).multiplyScalar(0.25 + 0.5 * day).lerp(CLOUD_NIGHT, night * 0.85);
+    light.lining = byMoon ? 0.5 : 0.35 + golden * 1.2;
+    light.horizon.copy(light.ambient).lerp(light.sun, 0.3 * (1 - cover.darkness)).multiplyScalar(1 - cover.darkness * 0.4);
+    air.lerp(light.horizon, 0.3 * smoothstep(0.5, 1, cover.coverage));
+    light.horizon.lerp(air, 0.65);
+    this.clouds.setLight(light, cover);
   }
 
   private setEnvironmentGround(day: number, night: number, fog: THREE.Color): void {
@@ -599,6 +528,7 @@ export class Atmosphere {
 
   /** The flare draws its own shaders, so render it once while loading. */
   warmFlare(scene: THREE.Scene, camera: THREE.Camera): void {
+    this.renderClouds(camera);
     const flare = this.flare!;
     const visible = flare.visible;
     const shadowUpdate = this.sun.shadow.autoUpdate;
@@ -669,8 +599,13 @@ export class Atmosphere {
     return f;
   }
 
-  /** Shadow quality and whether the cloud layer is drawn (the graphics settings). */
-  setQuality(shadows: "off" | "on" | "high", clouds: boolean): void {
+  /** Draws what the sky needs ahead of the frame: the raymarched clouds, on the tiers that have them. */
+  renderClouds(camera: THREE.Camera): void {
+    this.clouds.render(camera as THREE.PerspectiveCamera);
+  }
+
+  /** Shadow quality and how the cloud layer is drawn, if at all (the graphics settings). */
+  setQuality(shadows: "off" | "on" | "high", clouds: boolean, tier: CloudQuality = "layered"): void {
     if (shadows !== this.shadows) {
       const size = shadows === "high" ? 2048 : 1024;
       if (this.sun.shadow.mapSize.x !== size) {
@@ -681,7 +616,8 @@ export class Atmosphere {
       }
       this.shadows = shadows;
     }
-    this.clouds.visible = clouds;
+    const mode: CloudMode = clouds ? tier : "off";
+    this.clouds.setMode(mode);
   }
 
   /** Writes everything that decides the sun's shadow map into `out`; returns the count. */
@@ -699,7 +635,7 @@ export class Atmosphere {
 
   /** Keeps the sky and its lights centred on the camera (and the sun's shadow on the car). */
   follow(camera: THREE.Vector3, focus: THREE.Vector3, time = 0): void {
-    this.clouds.material.uniforms.uTime.value = time;
+    this.clouds.follow(camera, time);
     this.group.position.copy(camera);
     snapShadowFocus(focus, this.sunDir, 96, this.sun.shadow.mapSize.x, this.shadowFocus);
     this.sun.target.position.copy(this.shadowFocus);
@@ -730,9 +666,7 @@ export class Atmosphere {
     this.moonDisc.geometry.dispose();
     this.haze.geometry.dispose();
     this.haze.material.dispose();
-    this.clouds.geometry.dispose();
-    this.clouds.material.dispose();
-    this.cloudNoise.dispose();
+    this.clouds.dispose();
     this.moonDisc.material.dispose();
     this.environmentMoon.material.dispose();
   }

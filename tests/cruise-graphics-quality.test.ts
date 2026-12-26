@@ -32,10 +32,10 @@ describe("existing presets", () => {
 describe("quality tiers", () => {
   it("resolves each preset to its own tier's table", () => {
     expect(["low", "medium", "high", "ultra"].map((id) => resolveQuality(preset(id)))).toEqual([
-      { tier: "low", surfaceDetail: "basic", planarReflections: "off", volumetrics: "off", colorGrade: "lighting", bloom: "off" },
-      { tier: "medium", surfaceDetail: "standard", planarReflections: "off", volumetrics: "off", colorGrade: "lighting", bloom: "compact" },
-      { tier: "high", surfaceDetail: "high", planarReflections: "off", volumetrics: "quarter", colorGrade: "fused", bloom: "standard" },
-      { tier: "ultra", surfaceDetail: "high", planarReflections: "half", volumetrics: "quarter-enhanced", colorGrade: "fused", bloom: "enhanced" },
+      { tier: "low", clouds: "dome", surfaceDetail: "basic", planarReflections: "off", volumetrics: "off", colorGrade: "lighting", bloom: "off" },
+      { tier: "medium", clouds: "layered", surfaceDetail: "standard", planarReflections: "off", volumetrics: "off", colorGrade: "lighting", bloom: "compact" },
+      { tier: "high", clouds: "quarter", surfaceDetail: "high", planarReflections: "off", volumetrics: "quarter", colorGrade: "fused", bloom: "standard" },
+      { tier: "ultra", clouds: "half", surfaceDetail: "high", planarReflections: "half", volumetrics: "quarter-enhanced", colorGrade: "fused", bloom: "enhanced" },
     ]);
     expect(Object.keys(TIERS)).toEqual(["low", "medium", "high", "ultra"]);
   });
@@ -49,7 +49,7 @@ describe("quality tiers", () => {
 
   it("lets explicit choices override the tier", () => {
     const off = resolveQuality({ ...preset("ultra"), surfaceDetail: "off", planarReflections: "off", volumetrics: "off", colorGrade: "off", bloom: false });
-    expect(off).toEqual({ tier: "ultra", surfaceDetail: "basic", planarReflections: "off", volumetrics: "off", colorGrade: "off", bloom: "off" });
+    expect(off).toEqual({ tier: "ultra", clouds: "half", surfaceDetail: "basic", planarReflections: "off", volumetrics: "off", colorGrade: "off", bloom: "off" });
     expect(resolveQuality({ ...preset("low"), bloom: true }).bloom).toBe("compact");
   });
 
