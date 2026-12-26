@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { CAMERA_MODES } from "./scene";
 import { CAMERA_LABEL } from "./cameraMode";
 import type { Aids } from "../../lib/cruise/handling";
-import { PRESETS, presetOf, type Settings } from "./settings";
+import { PRESETS, presetOf, presetPatch, type Settings } from "./settings";
 import { askTiltPermission } from "./tiltSteer";
 
 interface Props {
@@ -228,7 +228,7 @@ export function SettingsPanel({ settings: s, update, fps, renderScale, accent, c
           <input type="range" min={0} max={1} step={0.05} value={s.worldVolume} aria-label="Wind and rain volume" style={{ accentColor: accent }} onChange={(e) => update({ worldVolume: Number(e.target.value) })} />
           </MenuSection>
           <MenuSection label="Graphics" value={PRESETS.find((p) => p.id === preset)?.label ?? "Custom"}><Row label="Graphics quality" hint={preset ? undefined : "Custom"} />
-            <Segmented label="Quality preset" options={PRESETS} value={preset ?? ""} onPick={(id) => update({ ...PRESETS.find((p) => p.id === id)!.q })} />
+            <Segmented label="Quality preset" options={PRESETS} value={preset ?? ""} onPick={(id) => update(presetPatch(id))} />
             <details className="menu-more"><summary>More graphics options</summary>
           <Row label="Resolution limit" hint={`drawing at ${Math.round(renderScale * 100)}%`} />
           <Segmented label="Resolution" options={SCALES} value={s.scale} onPick={(scale) => update({ scale, ...(scale === "auto" ? { adaptiveResolution: true } : {}) })} />

@@ -45,10 +45,10 @@ import { DriveHintMachine, DriveHintRouter, hintForDriveMode, type HintDevice, t
 import { DriveHintControls, DriveHints } from "./DriveHints";
 import hintStyles from "./DriveHints.module.css";
 import { isPlainEscape, SettingsPanel } from "./SettingsPanel";
-import { CAMERA_LABEL, cameraModeOf, nextCameraMode } from "./cameraMode";
+import { CAMERA_LABEL, nextCameraMode } from "./cameraMode";
 import { HudWriter } from "./hudWriter";
 import { Odometer } from "./Odometer";
-import { DEFAULTS, type Settings } from "./settings";
+import { DEFAULTS, restoreSettings, type Settings } from "./settings";
 import { NO_STEER, steerHold, type SteerHeld } from "./touchSteer";
 import { useGestureResume } from "../useGestureResume";
 import { blockTouchMenu } from "../press";
@@ -96,13 +96,7 @@ function loadSettings(): Settings {
   if (bench) return benchSettings(bench);
   try {
     const raw = localStorage.getItem(STORE_KEY);
-    if (raw) {
-      const saved = JSON.parse(raw) as Partial<Settings> & { autoGears?: boolean };
-      // the old on/off "auto gears" switch becomes the gearbox choice
-      if (!saved.gears && saved.autoGears !== undefined) saved.gears = saved.autoGears ? "auto" : "manual";
-      delete saved.autoGears;
-      return { ...DEFAULTS, ...saved, camera: cameraModeOf(saved.camera) };
-    }
+    if (raw) return restoreSettings(JSON.parse(raw));
   } catch {
     /* private mode or blocked storage: defaults */
   }

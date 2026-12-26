@@ -36,3 +36,23 @@ it("summarises a capture and starts a new one on reset", () => {
   t.reset();
   expect(benchReport(t).frames).toBe(0);
 });
+
+it("reports missing GPU timing apart from an empty capture and a real reading", () => {
+  const t = new FrameTimings();
+  expect(benchReport(t, null).gpu).toBeNull();
+  const empty = { count: 0, disjoint: 0, mean: () => null, percentile: () => null };
+  expect(benchReport(t, empty).gpu).toEqual({ samples: 0, disjoint: 0, mean: null, p50: null, p95: null });
+  const zero = { count: 3, disjoint: 1, mean: () => 0, percentile: () => 0 };
+  expect(benchReport(t, zero).gpu).toEqual({ samples: 3, disjoint: 1, mean: 0, p50: 0, p95: 0 });
+});
+
+it("reports how the drawn resolution was spread, and forgets it on reset", () => {
+  const t = new FrameTimings();
+  t.drawnAt(0.5);
+  expect(benchReport(t).scales).toEqual({});
+  t.enabled = true;
+  for (const s of [1, 1, 1, 0.9]) t.drawnAt(s);
+  expect(benchReport(t).scales).toEqual({ "0.90": 0.25, "1.00": 0.75 });
+  t.reset();
+  expect(benchReport(t).scales).toEqual({});
+});

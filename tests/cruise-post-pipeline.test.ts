@@ -65,6 +65,18 @@ describe("post pipeline", () => {
     }
   });
 
+  it("reports the samples and passes the last frame really drew", () => {
+    const { post, gl, path } = build();
+    Object.assign(gl, { getParameter: () => 2 });
+    post.configure({ bloom: true, motionBlur: true });
+    post.bloom.strength = 0;
+    path();
+    expect(post.lastFrame()).toEqual({ msaaSamples: 2, effects: { composer: false, bloom: false, motionBlur: false, scattering: false } });
+    post.bloom.strength = 0.3;
+    path(0.002);
+    expect(post.lastFrame()).toEqual({ msaaSamples: 4, effects: { composer: true, bloom: true, motionBlur: true, scattering: false } });
+  });
+
   it("takes the most samples the hardware offers, up to four", () => {
     expect(build({ counts: [2] }).post.composer.renderTarget2.samples).toBe(2);
     expect(build({ counts: [16, 8, 4, 2] }).post.samples).toBe(4);

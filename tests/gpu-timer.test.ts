@@ -42,3 +42,69 @@ describe("GpuTimer", () => {
     expect(u.disjoint).toBe(1);
   });
 });
+
+function countingGl() {
+  const state = { created: 0, deleted: 0, ready: false, disjoint: false, ns: 2_000_000 };
+  const gl = {
+    QUERY_RESULT_AVAILABLE: 1,
+    QUERY_RESULT: 2,
+    getExtension: () => ({ TIME_ELAPSED_EXT: 10, GPU_DISJOINT_EXT: 11 }),
+    createQuery: () => ({ n: ++state.created }),
+    beginQuery() {}, endQuery() {}, deleteQuery() { state.deleted++; },
+    getQueryParameter: (_q: object, p: number) => (p === 1 ? state.ready : state.ns),
+    getParameter: () => { const d = state.disjoint; state.disjoint = false; return d; },
+  };
+  return { state, gl: gl as unknown as WebGL2RenderingContext };
+}
+const frame = (t: GpuTimer) => { t.begin(); t.end(); };
+
+describe("GpuTimer query reuse and reporting", () => {
+  it("allocates its queries once and recycles them", () => {
+    const { state, gl } = countingGl();
+    const t = new GpuTimer(gl);
+    state.ready = true;
+    for (let i = 0; i < 100; i++) frame(t);
+    expect(state.created).toBe(8);
+    expect(state.deleted).toBe(0);
+    t.dispose();
+    expect(state.deleted).toBe(8);
+  });
+
+  it("drops every query that was in flight when the GPU was disjoint", () => {
+    const { state, gl } = countingGl();
+    const t = new GpuTimer(gl);
+    frame(t); frame(t); frame(t);
+    state.ready = state.disjoint = true;
+    frame(t);
+    expect(t.count).toBe(0);
+    expect(t.disjoint).toBe(3);
+    frame(t);
+    expect(t.count).toBe(1);
+  });
+
+  it("tells no measurement from a measured zero", () => {
+    const { state, gl } = countingGl();
+    const t = new GpuTimer(gl);
+    expect(t.mean()).toBeNull();
+    expect(t.percentile(0.95)).toBeNull();
+    state.ready = true;
+    state.ns = 0;
+    frame(t); frame(t);
+    expect(t.mean()).toBe(0);
+    expect(t.percentile(0.95)).toBe(0);
+  });
+
+  it("starts a new capture without counting frames begun before it", () => {
+    const { state, gl } = countingGl();
+    const t = new GpuTimer(gl);
+    frame(t); frame(t);
+    t.reset();
+    state.ready = true;
+    frame(t);
+    expect(t.count).toBe(0);
+    state.ns = 5_000_000;
+    frame(t);
+    expect(t.count).toBe(1);
+    expect(t.percentile(0.5)).toBe(5);
+  });
+});

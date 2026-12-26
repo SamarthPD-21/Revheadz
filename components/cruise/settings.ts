@@ -1,6 +1,8 @@
 import type { CameraMode, Graphics, Weather } from "./scene";
 import type { Season } from "../../lib/cruise/seasons";
 import { RANGES } from "./world";
+import { cameraModeOf } from "./cameraMode";
+import type { FeatureChoice } from "../../lib/cruise/graphicsQuality";
 
 /** Everything the cruise screen remembers between visits. */
 export interface Settings {
@@ -38,6 +40,10 @@ export interface Settings {
   /** Glow round lights at night and in the rain. */
   bloom: boolean;
   clouds: boolean;
+  surfaceDetail: FeatureChoice;
+  planarReflections: FeatureChoice;
+  volumetrics: FeatureChoice;
+  colorGrade: FeatureChoice;
   /** Field of view, degrees. */
   fov: number;
   shake: boolean;
@@ -72,6 +78,10 @@ export const DEFAULTS: Settings = {
   shadows: "on",
   bloom: true,
   clouds: true,
+  surfaceDetail: "auto",
+  planarReflections: "auto",
+  volumetrics: "auto",
+  colorGrade: "auto",
   fov: 60,
   shake: true,
   showFps: false,
@@ -88,6 +98,26 @@ export const PRESETS: { id: string; label: string; title: string; q: Quality }[]
   { id: "high", label: "High", title: "Further view with lighter distant foliage", q: { scale: "auto", distance: "far", vegetation: "high", shadows: "on", bloom: true, clouds: true } },
   { id: "ultra", label: "Ultra", title: "Everything out to the horizon, with finer shadows: for a strong graphics card", q: { scale: "100", distance: "extreme", vegetation: "high", shadows: "high", bloom: true, clouds: true } },
 ];
+
+const FEATURES = ["surfaceDetail", "planarReflections", "volumetrics", "colorGrade"] as const;
+const AUTO_FEATURES: Pick<Settings, (typeof FEATURES)[number]> = { surfaceDetail: "auto", planarReflections: "auto", volumetrics: "auto", colorGrade: "auto" };
+
+/** What picking a preset changes: its quality choices, with every feature back on automatic. */
+export function presetPatch(id: string): Partial<Settings> {
+  return { ...PRESETS.find((p) => p.id === id)?.q, ...AUTO_FEATURES };
+}
+
+/** Saved settings over the defaults; unknown keys are kept for whatever wrote them. */
+export function restoreSettings(value: unknown): Settings {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return DEFAULTS;
+  const saved = { ...value } as Partial<Settings> & { autoGears?: boolean };
+  // the old on/off "auto gears" switch becomes the gearbox choice
+  if (!saved.gears && saved.autoGears !== undefined) saved.gears = saved.autoGears ? "auto" : "manual";
+  delete saved.autoGears;
+  const s: Settings = { ...DEFAULTS, ...saved, camera: cameraModeOf(saved.camera) };
+  for (const key of FEATURES) if (s[key] !== "off") s[key] = "auto";
+  return s;
+}
 
 /** The preset these settings match, if any. */
 export function presetOf(s: Settings): string | null {

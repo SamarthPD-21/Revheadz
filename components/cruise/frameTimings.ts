@@ -24,9 +24,15 @@ export class FrameTimings {
   /** Ring of the last 512 rAF intervals (ms), allocated once; untouched unless enabled. */
   readonly intervals = new Float32Array(512);
   intervalCount = 0;
-  /** Starts a fresh capture: forgets the intervals and the section totals. */
+  /** Ring of the resolution share of the last 512 drawn frames; untouched unless enabled. */
+  readonly scales = new Float32Array(512);
+  scaleCount = 0;
+  drawnAt(scale: number): void {
+    if (this.enabled) this.scales[this.scaleCount++ % this.scales.length] = scale;
+  }
+  /** Starts a fresh capture: forgets the intervals, scales and section totals. */
   reset(): void {
-    this.intervalCount = 0;
+    this.intervalCount = this.scaleCount = 0;
     this.lastTick = 0;
     for (const k of Object.keys(this.samples) as TimingName[]) this.samples[k] = { count: 0, totalMs: 0, maxMs: 0 };
   }

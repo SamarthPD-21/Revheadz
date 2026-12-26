@@ -16,6 +16,7 @@ import type { ClusterSample, GripSample, HudWriter, MapOptions } from "./hudWrit
 import { startLoad, type LoadHandle, type LoadOptions } from "./loadSequence";
 import { CruiseScene, type Drive, type Look } from "./scene";
 import { graphicsOf, presetOf, type Settings } from "./settings";
+import { resolveQuality } from "../../lib/cruise/graphicsQuality";
 
 /** Allows the 220 ms overlay fade to finish before the startup handoff. */
 export const OVERLAY_SETTLE_MS = 240;
@@ -454,17 +455,31 @@ class RoadRun {
 
   private readonly onLeave = (): void => this.saver.end({ ready: this.ready, failed: this.loader.failed });
 
+  private graphicsSummary() {
+    const drawn = this.scene.graphics();
+    return {
+      ...drawn,
+      effects: { ...drawn.effects, shadows: this.settings.shadows, clouds: this.settings.clouds },
+      preset: presetOf(this.settings),
+      quality: resolveQuality(this.settings),
+    };
+  }
+
   /** In development, or with ?debug in the address: lets a test drive measure the renderer. */
   private exposeMeasurements(gpu: boolean): void {
     const { scene } = this;
     if (gpu) scene.enableGpuProfiling();
     const report = () => ({
-      ...benchReport(scene.timings),
+      ...benchReport(scene.timings, scene.gpuTimer),
       gpuMs: scene.gpuTimer?.mean() ?? null, latePrograms: scene.programWatch?.late ?? null, environments: scene.envWatch?.report() ?? null,
       ...scene.counters(),
-      graphics: { ...scene.graphics(), preset: presetOf(this.settings) },
+      graphics: this.graphicsSummary(),
     });
-    Object.assign(window, { __cruise: scene, __bench: { reset: () => scene.timings.reset(), report } });
+    const reset = () => {
+      scene.timings.reset();
+      scene.gpuTimer?.reset();
+    };
+    Object.assign(window, { __cruise: scene, __bench: { reset, report } });
   }
 }
 

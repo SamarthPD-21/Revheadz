@@ -54,6 +54,7 @@ export class PostPipeline {
   private spare: THREE.WebGLRenderTarget | null = null;
   /** The warm-up left the scene target's programs out, as nothing then allowed the composer. */
   private unwarmed = false;
+  private composed = false;
   private linking = false;
   private disposed = false;
 
@@ -159,10 +160,26 @@ export class PostPipeline {
     frame.glow = glow;
     frame.blur = amount;
     frame.scattering = scattering;
-    if (!this.linking && selectPipeline(frame) === "composer") {
+    this.composed = !this.linking && selectPipeline(frame) === "composer";
+    if (this.composed) {
       pinSceneTarget(this.composer);
       this.composer.render(dt);
     } else this.renderer.render(this.scene, this.camera);
+  }
+
+  /** The samples and passes of the last frame drawn; allocates, call only when reporting. */
+  lastFrame() {
+    const composer = this.composed;
+    const gl = this.renderer.getContext();
+    return {
+      msaaSamples: composer ? this.composer.renderTarget2.samples : (gl.getParameter(gl.SAMPLES) as number),
+      effects: {
+        composer,
+        bloom: composer && this.frame.glow,
+        motionBlur: composer && this.frame.blur > 0,
+        scattering: composer && this.frame.scattering,
+      },
+    };
   }
 
   dispose(): void {

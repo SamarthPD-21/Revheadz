@@ -125,9 +125,10 @@ export class CruiseScene {
     this.gpuTimer ??= GpuTimer.create(this.renderer.getContext() as WebGL2RenderingContext);
     this.renderer.info.autoReset = false;
   }
-  /** Buffer size, samples, shadow map and a scenery fingerprint, for comparing runs. */
+  /** Buffer size, samples, shadow map, what the last frame ran and a scenery fingerprint, for comparing runs. */
   graphics() {
-    return graphicsReport(this.renderer, this.scene, [this.post.composer.renderTarget1, this.post.composer.renderTarget2]);
+    const targets = [this.post.composer.renderTarget1, this.post.composer.renderTarget2];
+    return { ...graphicsReport(this.renderer, this.scene, targets), ...this.post.lastFrame() };
   }
   /** Draw calls, triangles and live GPU resources for the last full frame. */
   counters() {
@@ -731,6 +732,7 @@ export class CruiseScene {
     if (this.gpuTimer) { this.renderer.info.reset(); this.gpuTimer.begin(); }
     this.post.render(dt, blur);
     this.gpuTimer?.end();
+    this.timings.drawnAt(this.renderScale);
     this.programWatch?.poll(this.renderer.info.programs, ++this.watchFrame);
     this.timings.end("render", renderAt);
     this.environmentFrameCost = performance.now() - this.environmentFrameAt;
@@ -1429,6 +1431,7 @@ export class CruiseScene {
     this.puffs.dispose();
     this.flames.dispose();
     this.skids.dispose();
+    this.gpuTimer?.dispose();
     this.post.dispose();
     this.renderer.dispose();
   }
