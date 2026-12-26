@@ -9,6 +9,7 @@ import { EnvWatch } from "./envWatch";
 import { EnvironmentFilter } from "./environmentFilter";
 import { BLOOM_SIGNAL } from "./emissiveBloom";
 import { sunBloomWeight } from "../../lib/cruise/bloom";
+import { createGrade, resolveGrade, type Rgb } from "../../lib/cruise/colorGrade";
 
 const WINTER_SUN = new THREE.Color(0xc4d8ed);
 const WINTER_GROUND = new THREE.Color(0x9caebd);
@@ -84,6 +85,12 @@ function fogColor(fog: THREE.Color, grey: THREE.Color, elevation: number, day: n
   return fog;
 }
 
+function tintColor(color: THREE.Color, tint: Rgb): void {
+  color.r *= tint.r;
+  color.g *= tint.g;
+  color.b *= tint.b;
+}
+
 /** What the time of day and weather do to the light, worked out once per change. */
 export interface Light {
   /** Sun height above the horizon, degrees. */
@@ -139,6 +146,12 @@ export class Atmosphere {
   private readonly flarePosition = new THREE.Vector3();
   private readonly flareAim = new THREE.Vector3();
   private readonly greyFog = new THREE.Color();
+  /** Whether the time of day and weather colour the lights, fog and exposure. */
+  grading = true;
+  readonly grade = createGrade();
+  private readonly gradeInput = { elevation: 0, cloud: 0, haze: 0, wet: 0, rain: 0, winter: 0 };
+  /** The fog as seen: graded, where `light.fog` (which the reflections are filtered with) is not. */
+  private readonly air = new THREE.Color();
   /** The sun's shadows: none, ordinary, or a finer map. */
   shadows: "off" | "on" | "high" = "on";
   readonly light: Light = { elevation: 30, night: 0, fog: DAY_FOG.clone(), wet: 0 };
@@ -416,16 +429,35 @@ export class Atmosphere {
       this.sun.intensity *= 0.92;
       this.hemi.intensity *= 1.12;
     }
+    const input = this.gradeInput;
+    input.elevation = elevation;
+    input.cloud = cloudy;
+    input.haze = current.haze;
+    input.wet = current.wet;
+    input.rain = current.rain;
+    input.winter = season === "winter" ? 0.6 + 0.4 * (current.snow ?? 0) : 0;
+    const grade = resolveGrade(this.grade, input);
+    const air = this.air.copy(fog);
+    if (this.grading) {
+      tintColor(this.sun.color, grade.sun);
+      tintColor(this.hemi.color, grade.sky);
+      tintColor(this.hemi.groundColor, grade.shadow);
+      const grey = 0.2126 * air.r + 0.7152 * air.g + 0.0722 * air.b;
+      air.r = grey + (air.r - grey) * grade.saturation;
+      air.g = grey + (air.g - grey) * grade.saturation;
+      air.b = grey + (air.b - grey) * grade.saturation;
+      tintColor(air, grade.sky);
+    }
     const density = (current.snow ?? 0) > 0 ? DENSITY.clear + current.haze * (DENSITY.fog - DENSITY.clear) : weather === "changing" ? DENSITY.clear + current.haze * (DENSITY.fog - DENSITY.clear) : DENSITY[weather];
     // the same fog object, changed in place (a new one would make every material re-check its shader)
     if (scene.fog instanceof THREE.FogExp2) {
-      scene.fog.color.copy(fog);
+      scene.fog.color.copy(air);
       scene.fog.density = density;
-    } else scene.fog = new THREE.FogExp2(fog, density);
+    } else scene.fog = new THREE.FogExp2(air, density);
 
     const hu = this.haze.material.uniforms;
-    (hu.uColor.value as THREE.Color).copy(fog);
-    (hu.uSunColor.value as THREE.Color).copy(this.sun.color).multiplyScalar(day * (1 - cloudy * 0.8)).lerp(fog, 0.35);
+    (hu.uColor.value as THREE.Color).copy(air);
+    (hu.uSunColor.value as THREE.Color).copy(this.sun.color).multiplyScalar(day * (1 - cloudy * 0.8)).lerp(air, 0.35);
     hu.uSunDir.value.copy(this.sunDir);
     hu.uThick.value = Math.min(1, 0.25 + cloudy * 0.9 + golden * 0.3);
 
@@ -439,7 +471,7 @@ export class Atmosphere {
     cu.uDark.value = weather === "changing" ? cloudy * 0.65 + current.rain * 0.35 : weather === "rain" ? 1 : weather === "fog" ? 0.4 : 0;
 
     this.night.material.uniforms.opacity.value = night * 0.97;
-    (this.night.material.uniforms.horizon.value as THREE.Color).copy(fog).lerp(HORIZON, 0.5);
+    (this.night.material.uniforms.horizon.value as THREE.Color).copy(air).lerp(HORIZON, 0.5);
     this.stars.material.opacity = night * (1 - cloudy);
     this.moonDisc.material.uniforms.opacity.value = night * (1 - cloudy * 0.8);
     this.moonDisc.position.copy(this.moonOffset).normalize().multiplyScalar(3900);
@@ -453,7 +485,7 @@ export class Atmosphere {
     // up to keep the road readable, until it's properly night, which is left dark
     const lit = this.sun.intensity * Math.max(0, this.sunDir.y) + this.hemi.intensity;
     const adapted = Math.min(1.35, 0.62 * Math.sqrt(3.5 / Math.max(lit, 0.1)));
-    this.exposureBase = THREE.MathUtils.lerp(Math.max(0.62, adapted), 0.97, night);
+    this.exposureBase = THREE.MathUtils.lerp(Math.max(0.62, adapted), 0.97, night) * (this.grading ? grade.exposure : 1);
     this.setGlare(this.glare);
     this.light.elevation = elevation;
     this.light.night = night;

@@ -6,6 +6,7 @@ import { compileInSceneTarget, dropPostDepth, pinSceneTarget, sceneSampleCount, 
 import { BLOOM_SIGNAL, EmissiveBloom } from "./emissiveBloom";
 import { primeOutput, speedBlurOutputPass } from "./speedBlur";
 import { bloomLevels } from "../../lib/cruise/bloom";
+import { fusedStrength, type Grade } from "../../lib/cruise/colorGrade";
 import type { QualityFeatures } from "../../lib/cruise/graphicsQuality";
 
 /** How strongly the glow is laid over the frame, for a strength of 1. */
@@ -50,6 +51,9 @@ export class PostPipeline {
   private readonly scattering: Pass[] = [];
   private readonly buffer = new THREE.Vector2();
   private readonly frame: PipelineFrame;
+  /** The atmosphere's resolved grade, read at each frame. */
+  grade: Grade | null = null;
+  private gradeAllowed = false;
   private glowAllowed = true;
   private blurAllowed = false;
   private width = 0;
@@ -92,7 +96,8 @@ export class PostPipeline {
   }
 
   /** What the settings allow; speed blur counts as camera movement, so it goes with the shake. */
-  configure({ bloom, bloomTier, motionBlur, shake }: { bloom: boolean; bloomTier?: QualityFeatures["bloom"]; motionBlur?: boolean; shake?: boolean }): void {
+  configure({ bloom, bloomTier, motionBlur, shake, colorGrade }: { bloom: boolean; bloomTier?: QualityFeatures["bloom"]; motionBlur?: boolean; shake?: boolean; colorGrade?: QualityFeatures["colorGrade"] }): void {
+    this.gradeAllowed = colorGrade === "fused";
     this.glowAllowed = bloom;
     this.bloom.levels = bloomLevels(bloomTier);
     this.blurAllowed = (motionBlur ?? false) && (shake ?? true);
@@ -157,6 +162,7 @@ export class PostPipeline {
     this.output.uniforms.amount.value = amount;
     this.bloom.enabled = glow;
     this.output.uniforms.glow.value = glow ? this.glowAmount() : 0;
+    this.shareGrade(glow);
     let scattering = false;
     for (let i = 0; i < this.scattering.length; i++) scattering ||= this.scattering[i].enabled;
     const frame = this.frame;
@@ -172,6 +178,19 @@ export class PostPipeline {
       this.composer.render(dt);
       BLOOM_SIGNAL.value = 0;
     } else this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Tied to the glow, so that speed blur taking a frame into the composer never changes its colour. */
+  private shareGrade(glow: boolean): void {
+    const { uGrade, uGradeShadow, uGradeHighlight } = this.output.uniforms;
+    const grade = this.grade;
+    if (!grade || !this.gradeAllowed || !glow) {
+      uGrade.value.z = 0;
+      return;
+    }
+    uGrade.value.set(grade.contrast, grade.saturation, fusedStrength(this.bloom.strength));
+    uGradeShadow.value.set(grade.shadow.r, grade.shadow.g, grade.shadow.b);
+    uGradeHighlight.value.set(grade.highlight.r, grade.highlight.g, grade.highlight.b);
   }
 
   private glowAmount(): number {

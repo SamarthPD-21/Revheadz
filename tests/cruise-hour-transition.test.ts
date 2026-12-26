@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { easeHour, hourArc } from "../lib/cruise/hourTransition";
+import { sunElevation } from "../components/cruise/atmosphere";
+import { createGrade, resolveGrade } from "../lib/cruise/colorGrade";
 
 describe("time of day transitions", () => {
   it("takes the shorter route across midnight in either direction", () => {
@@ -20,5 +22,19 @@ describe("time of day transitions", () => {
     const shown = easeHour(10, 18, 0.7);
     expect(easeHour(shown, 6.5, 0)).toBeCloseTo(shown);
     expect(hourArc(12, 12.001)).toBeCloseTo(0.001);
+  });
+  it("moves the colour grade smoothly while a jump from dusk to dawn eases across midnight", () => {
+    const grade = createGrade();
+    const at = (elapsed: number) => {
+      const elevation = sunElevation(easeHour(19, 7, elapsed), "summer");
+      resolveGrade(grade, { elevation, cloud: 0, haze: 0, wet: 0, rain: 0, winter: 0 });
+      return [grade.exposure, grade.saturation, grade.shadow.b, grade.highlight.r];
+    };
+    let last = at(0);
+    for (let elapsed = 1 / 60; elapsed <= 2; elapsed += 1 / 60) {
+      const next = at(elapsed);
+      next.forEach((v, i) => expect(Math.abs(v - last[i])).toBeLessThan(0.03));
+      last = next;
+    }
   });
 });

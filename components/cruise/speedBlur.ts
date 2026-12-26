@@ -1,9 +1,11 @@
-import type * as THREE from "three";
+import * as THREE from "three";
 import type { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { OutputShader } from "three/examples/jsm/shaders/OutputShader.js";
+import { GRADE_GLSL } from "../../lib/cruise/colorGrade";
 
 const SAMPLE = "gl_FragColor = texture2D( tDiffuse, vUv );";
+const TRANSFER = "#ifdef SRGB_TRANSFER";
 
 // the glow is added wherever the frame is read, so the blur smears it along with the scene
 const BLUR = `uniform float amount;
@@ -29,20 +31,29 @@ const BLUR = `uniform float amount;
       }`;
 
 export function fuseSpeedBlur(shader: string): string {
-  if (!shader.includes(SAMPLE)) throw new Error("output shader changed: cannot fuse speed blur");
+  if (!shader.includes(SAMPLE) || !shader.includes(TRANSFER)) throw new Error("output shader changed: cannot fuse speed blur");
   return shader
-    .replace("varying vec2 vUv;", `varying vec2 vUv;\n${BLUR}`)
+    .replace("varying vec2 vUv;", `varying vec2 vUv;\n${BLUR}\n      ${GRADE_GLSL}`)
     .replace(SAMPLE, "main_blur(gl_FragColor);")
+    // tone mapped and still linear here
+    .replace(TRANSFER, `gl_FragColor.rgb = applyGrade(gl_FragColor.rgb);\n\n\t\t\t${TRANSFER}`)
     // the scene's alpha marks glow sources; the canvas must stay solid
     .replace(/\}\s*$/, "  gl_FragColor.a = 1.0;\n\t\t}");
 }
 
 /**
  * Output pass (tone map + colour transfer) that also adds `tBloom` when `glow` > 0 and applies the
- * radial speed blur when `amount` > 0.
+ * radial speed blur when `amount` > 0. The colour grade follows the tone map, at strength `uGrade.z`.
  */
 export type SpeedBlurOutputPass = OutputPass & {
-  uniforms: { amount: { value: number }; glow: { value: number }; tBloom: { value: THREE.Texture | null } };
+  uniforms: {
+    amount: { value: number };
+    glow: { value: number };
+    tBloom: { value: THREE.Texture | null };
+    uGradeShadow: { value: THREE.Vector3 };
+    uGradeHighlight: { value: THREE.Vector3 };
+    uGrade: { value: THREE.Vector3 };
+  };
 };
 
 export function speedBlurOutputPass(): SpeedBlurOutputPass {
@@ -50,6 +61,9 @@ export function speedBlurOutputPass(): SpeedBlurOutputPass {
   pass.uniforms.amount = { value: 0 };
   pass.uniforms.glow = { value: 0 };
   pass.uniforms.tBloom = { value: null };
+  pass.uniforms.uGradeShadow = { value: new THREE.Vector3(1, 1, 1) };
+  pass.uniforms.uGradeHighlight = { value: new THREE.Vector3(1, 1, 1) };
+  pass.uniforms.uGrade = { value: new THREE.Vector3(0, 1, 0) };
   pass.material.fragmentShader = fuseSpeedBlur(OutputShader.fragmentShader);
   return pass;
 }

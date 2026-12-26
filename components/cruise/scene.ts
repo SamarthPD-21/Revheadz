@@ -59,6 +59,8 @@ export interface Graphics {
   motionBlur?: boolean;
   /** Relief and varied shine on the ground. */
   surfaceDetail?: boolean;
+  /** "lighting" colours the lights and fog; "fused" also grades composed frames. */
+  colorGrade?: QualityFeatures["colorGrade"];
 }
 
 /** What the scene needs from the car and the driver each frame. */
@@ -319,6 +321,7 @@ export class CruiseScene {
 
     this.post = new PostPipeline(this.renderer, this.scene, this.camera);
     this.post.variants = (compile) => this.shaderVariants(compile);
+    this.post.grade = this.atmo.grade;
   }
 
   /** Builds the world around the start (slow: do it behind a loading screen). */
@@ -527,6 +530,7 @@ export class CruiseScene {
     this.world.setRange(g.range);
     this.world.setSurfaceDetail(g.surfaceDetail ?? true);
     this.atmo.setQuality(g.shadows, g.clouds);
+    this.atmo.grading = g.colorGrade !== "off";
     this.fovBase = g.fov;
     this.shakeAllowed = g.shake ?? true;
     this.post.configure(g);

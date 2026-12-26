@@ -138,6 +138,7 @@ export function graphicsOf(s: Settings): Graphics {
     bloomTier: resolveQuality(s).bloom,
     clouds: s.clouds,
     surfaceDetail: s.surfaceDetail !== "off",
+    colorGrade: resolveQuality(s).colorGrade,
     fov: s.fov,
     shake: s.shake,
     motionBlur: s.distance === "far" || s.distance === "extreme",
