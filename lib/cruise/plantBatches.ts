@@ -65,7 +65,7 @@ export function selectPlantBatches<T extends PlantCell>(
 const byDistance = (a: PlantBatch, b: PlantBatch) => a.distance - b.distance;
 
 /** Sorts nearest first when asked (shadow casters), then fits the cells into `capacity` instances. `takes` is cleared and refilled. */
-export function packPlantBatches<T extends PlantCell>(batches: PlantBatch<T>[], capacity: number, nearestFirst: boolean, takes: number[] = []): { takes: number[]; used: number; shadowCount: number } {
+export function packPlantBatches<T extends PlantCell>(batches: PlantBatch<T>[], capacity: number, nearestFirst: boolean, takes: number[] = [], out = { takes, used: 0, shadowCount: 0 }): { takes: number[]; used: number; shadowCount: number } {
   if (nearestFirst) batches.sort(byDistance);
   takes.length = 0;
   let n = 0;
@@ -77,5 +77,8 @@ export function packPlantBatches<T extends PlantCell>(batches: PlantBatch<T>[], 
     n += take;
     if (distance <= 40 + SCENERY_CELL / Math.SQRT2 + SCENERY_LOOKAHEAD) shadowCount = n;
   }
-  return { takes, used: n, shadowCount };
+  out.takes = takes;
+  out.used = n;
+  out.shadowCount = shadowCount;
+  return out;
 }

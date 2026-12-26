@@ -45,7 +45,7 @@ export class PlantSlab {
     const prev = this.slots;
     let n = 0;
     let dirtyLo = Infinity, dirtyHi = 0;
-    let lo = Infinity, hi = -Infinity, loY = Infinity, hiY = -Infinity, loZ = Infinity, hiZ = -Infinity, scale2 = 0;
+    let lo = Infinity, hi = -Infinity, loY = Infinity, hiY = -Infinity, loZ = Infinity, hiZ = -Infinity, scale = 0;
     for (let b = 0; b < takes.length; b++) {
       const { src } = batches[b];
       const take = takes[b];
@@ -60,7 +60,9 @@ export class PlantSlab {
           e[0] = Math.min(e[0], mats[i + 12]); e[1] = Math.max(e[1], mats[i + 12]);
           e[2] = Math.min(e[2], mats[i + 13]); e[3] = Math.max(e[3], mats[i + 13]);
           e[4] = Math.min(e[4], mats[i + 14]); e[5] = Math.max(e[5], mats[i + 14]);
-          e[6] = Math.max(e[6], mats[i] ** 2 + mats[i + 1] ** 2 + mats[i + 2] ** 2, mats[i + 4] ** 2 + mats[i + 5] ** 2 + mats[i + 6] ** 2, mats[i + 8] ** 2 + mats[i + 9] ** 2 + mats[i + 10] ** 2);
+          // a leaning crown's shear stretches past its columns, so it is added on top
+          const column = Math.max(mats[i] ** 2 + mats[i + 1] ** 2 + mats[i + 2] ** 2, mats[i + 5] ** 2, mats[i + 8] ** 2 + mats[i + 9] ** 2 + mats[i + 10] ** 2);
+          e[6] = Math.max(e[6], Math.sqrt(column) + Math.sqrt(mats[i + 4] ** 2 + mats[i + 6] ** 2));
         }
         slot.src = src; slot.take = take; slot.offset = n;
         dirtyLo = Math.min(dirtyLo, n); dirtyHi = Math.max(dirtyHi, n + take);
@@ -68,13 +70,13 @@ export class PlantSlab {
       lo = Math.min(lo, e[0]); hi = Math.max(hi, e[1]);
       loY = Math.min(loY, e[2]); hiY = Math.max(hiY, e[3]);
       loZ = Math.min(loZ, e[4]); hiZ = Math.max(hiZ, e[5]);
-      scale2 = Math.max(scale2, e[6]);
+      scale = Math.max(scale, e[6]);
       n += take;
     }
     for (let b = takes.length; b < this.used && prev[b]; b++) prev[b].src = null;
     this.used = takes.length;
     this.mesh.count = n;
-    this.fitBounds(n, lo, hi, loY, hiY, loZ, hiZ, Math.sqrt(scale2));
+    this.fitBounds(n, lo, hi, loY, hiY, loZ, hiZ, scale);
     uploadSpan(this.mesh.instanceMatrix, dirtyLo, dirtyHi);
     if (this.ranks) uploadSpan(this.ranks, dirtyLo, dirtyHi);
     uploadSpan(this.mesh.instanceColor!, dirtyLo, dirtyHi);
@@ -95,5 +97,67 @@ export class PlantSlab {
   dispose(): void {
     this.mesh.dispose();
     this.mesh.geometry.dispose();
+  }
+}
+
+/** Compass wedges the far trees are split into, round a core that surrounds the camera. */
+const SECTORS = 6;
+/** Room in the core and in each wedge, as a share of the whole; what does not fit goes to the overflow. */
+const CORE_SHARE = 1 / 3;
+const SECTOR_SHARE = 1 / 6;
+
+/**
+ * One kind of distant plant as several slabs that are each culled on their own: the core, the wedges, and
+ * last an overflow as large as the whole capacity, so a crowded wedge never drops a plant.
+ */
+export class PlantSectors {
+  readonly slabs: PlantSlab[];
+  private readonly batches: PlantBatch<SlabCell>[][];
+  private readonly takes: number[][];
+  private readonly filled = new Int32Array(SECTORS + 2);
+  private readonly lengths = new Int32Array(SECTORS + 2);
+
+  constructor(geometry: THREE.BufferGeometry, material: THREE.Material, capacity: number) {
+    this.slabs = Array.from({ length: SECTORS + 2 }, (_, i) => {
+      const share = i === 0 ? CORE_SHARE : i <= SECTORS ? SECTOR_SHARE : 1;
+      // each slab hangs its own rank attribute on its geometry, so none can be shared
+      return new PlantSlab(i ? geometry.clone() : geometry, material, Math.ceil(capacity * share), true);
+    });
+    for (const { mesh } of this.slabs) mesh.visible = false;
+    this.batches = this.slabs.map(() => []);
+    this.takes = this.slabs.map(() => []);
+  }
+
+  /**
+   * Shares out batches already packed to the global capacity (`takes` in step with `batches`), by where each
+   * cell stands from (x, z): within `core` metres, else by compass wedge.
+   */
+  write(batches: PlantBatch<SlabCell>[], takes: number[], x: number, z: number, core: number): number {
+    const { filled, lengths } = this;
+    const overflow = SECTORS + 1;
+    filled.fill(0);
+    lengths.fill(0);
+    for (let i = 0; i < takes.length; i++) {
+      const batch = batches[i];
+      const dx = batch.src.x - x, dz = batch.src.z - z;
+      let at = 0;
+      if (dx * dx + dz * dz >= core * core) {
+        // the "diamond angle", 0..4 round the compass: near enough equal wedges without atan2 for every cell
+        const along = dx / (Math.abs(dx) + Math.abs(dz));
+        at = 1 + Math.min(SECTORS - 1, Math.floor((dz < 0 ? 3 + along : 1 - along) * (SECTORS / 4)));
+      }
+      if (filled[at] + takes[i] > this.slabs[at].capacity) at = overflow;
+      filled[at] += takes[i];
+      this.batches[at][lengths[at]] = batch;
+      this.takes[at][lengths[at]++] = takes[i];
+    }
+    let n = 0;
+    for (let at = 0; at < this.slabs.length; at++) {
+      this.takes[at].length = lengths[at];
+      const slab = this.slabs[at];
+      n += slab.write(this.batches[at], this.takes[at]);
+      slab.mesh.visible = slab.mesh.count > 0;
+    }
+    return n;
   }
 }

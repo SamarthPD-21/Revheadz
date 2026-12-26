@@ -4,12 +4,16 @@ import { RANGES, World } from "../components/cruise/world";
 import { Landscape } from "../lib/cruise/terrain";
 import { SCENERY_CELL, SCENERY_LOOKAHEAD } from "../lib/cruise/streaming";
 import { sceneryLod } from "../components/cruise/impostors";
+import { packPlantBatches, selectPlantBatches } from "../lib/cruise/plantBatches";
+import type { SlabCell } from "../lib/cruise/plantSlab";
 
 describe("Cruise vegetation", () => {
   let world: World;
   let x: number;
   let z: number;
   const mesh = (name: string) => world.group.children.find((m) => m.name === name) as InstancedMesh;
+  const batches = (name: string) => world.group.children.filter((m) => m.name === name) as InstancedMesh[];
+  const planted = (name: string) => batches(name).reduce((n, m) => n + m.count, 0);
 
   beforeAll(() => {
     const context = new Proxy({ createLinearGradient: () => ({ addColorStop() {} }), createRadialGradient: () => ({ addColorStop() {} }) }, {
@@ -32,8 +36,7 @@ describe("Cruise vegetation", () => {
   });
 
   it("fills forest patches with thousands of trees within a modest triangle budget", () => {
-    const trees = [mesh("pine"), mesh("broad"), mesh("pine distant"), mesh("broad distant")];
-    expect(trees.reduce((n, m) => n + m.count, 0)).toBeGreaterThan(2500);
+    expect(["pine", "broad", "pine distant", "broad distant"].reduce((n, name) => n + planted(name), 0)).toBeGreaterThan(2500);
     const plants = world.group.children.filter((m): m is InstancedMesh => m instanceof InstancedMesh);
     const triangles = plants.reduce((n, m) => n + m.count * (m.geometry.index?.count ?? m.geometry.getAttribute("position").count) / 3, 0);
     // The new country bend crosses a denser part of this seeded forest.
@@ -51,9 +54,8 @@ describe("Cruise vegetation", () => {
   it("keeps meadow detail local and uses solid trees only near the camera", () => {
     const matrix = new Matrix4();
     for (const name of ["grass", "flower", "pine", "broad", "bush", "rock", "pine distant", "broad distant", "bush distant", "rock distant"]) {
-      const m = mesh(name);
-      if (name !== "bush" && name !== "rock") expect(m.count).toBeGreaterThan(0);
-      for (let i = 0; i < m.count; i++) {
+      if (name !== "bush" && name !== "rock") expect(planted(name)).toBeGreaterThan(0);
+      for (const m of batches(name)) for (let i = 0; i < m.count; i++) {
         m.getMatrixAt(i, matrix);
         const distance = Math.hypot(matrix.elements[12] - x, matrix.elements[14] - z);
         const padding = SCENERY_LOOKAHEAD + SCENERY_CELL * Math.SQRT2;
@@ -133,13 +135,93 @@ describe("Cruise vegetation", () => {
     }
   });
 
+  it("splits distant trees into culling batches sharing a material", () => {
+    for (const name of ["pine distant", "broad distant"]) {
+      const parts = batches(name);
+      expect(parts.length).toBe(8);
+      expect(new Set(parts.map((m) => m.material)).size).toBe(1);
+      expect(parts.filter((m) => m.count).length).toBeGreaterThan(2);
+    }
+    for (const name of ["bush distant", "rock distant"]) expect(batches(name).length).toBe(1);
+  });
+
+  it("draws exactly the distant plants one global packing would, on every preset and driving back", () => {
+    type Inner = {
+      tiles: Map<string, { ix: number; iz: number; ready: Record<string, SlabCell[]> }>;
+      camTile: { x: number; z: number };
+      plantCentre: { x: number; y: number };
+    };
+    const caps = { pine: 18000, broad: 18000, bush: 12000, rock: 12000 };
+    const land = new Landscape(21);
+    land.road.ensure(2500);
+    const other = new World(land, 1);
+    const inner = other as unknown as Inner;
+    for (const range of [RANGES.near, RANGES.medium, RANGES.far, RANGES.extreme]) {
+      other.setRange(range);
+      for (const s of [1500, 1900, 1500]) {
+        const p = land.road.at(s);
+        other.warmUp(p.x, p.z, s);
+        const [start, end] = sceneryLod(range.ring > 3);
+        for (const [kind, cap] of Object.entries(caps)) {
+          const chosen = selectPlantBatches<SlabCell>({
+            tiles: [...inner.tiles.values()].map((t) => ({ ix: t.ix, iz: t.iz, ready: t.ready[kind] })),
+            camTile: inner.camTile, centre: inner.plantCentre, tileSize: 160, ringLimit: range.ring + 0.5,
+            meadow: false, distant: true, start, end, density: range.density, reach: (range.ring - 0.5) * 160, grassReach: 60,
+          });
+          const { takes, used } = packPlantBatches(chosen, cap, false);
+          const want: string[] = [];
+          takes.forEach((take, b) => {
+            const { mats, cols } = chosen[b].src;
+            for (let i = 0; i < take; i++) want.push(`${mats.subarray(i * 16, i * 16 + 16).join()} ${cols.subarray(i * 3, i * 3 + 3).join()}`);
+          });
+          const got: string[] = [];
+          for (const m of other.group.children) {
+            if (!(m instanceof InstancedMesh) || m.name !== `${kind} distant`) continue;
+            const mats = m.instanceMatrix.array as Float32Array, cols = m.instanceColor!.array as Float32Array;
+            for (let i = 0; i < m.count; i++) got.push(`${mats.subarray(i * 16, i * 16 + 16).join()} ${cols.subarray(i * 3, i * 3 + 3).join()}`);
+          }
+          expect(got.length, `${kind} at ${s}, ring ${range.ring}`).toBe(used);
+          expect(got.sort()).toEqual(want.sort());
+        }
+      }
+    }
+    other.dispose();
+  }, 60_000);
+
+  it("gives each close tree and its distant card the identical transform", () => {
+    const matrix = new Matrix4();
+    for (const kind of ["pine", "broad"]) {
+      const cards = new Set<string>();
+      for (const m of batches(`${kind} distant`)) for (let i = 0; i < m.count; i++) {
+        m.getMatrixAt(i, matrix);
+        cards.add(matrix.elements.join());
+      }
+      const near = mesh(kind);
+      let matched = 0;
+      for (let i = 0; i < near.count; i++) {
+        near.getMatrixAt(i, matrix);
+        if (cards.has(matrix.elements.join())) matched++;
+      }
+      expect(matched).toBe(near.count);
+    }
+  });
+
+  it("uploads nothing when the plants are refilled unchanged", () => {
+    const versions = () => world.group.children.flatMap((m) => m instanceof InstancedMesh ? [m.instanceMatrix.version, m.instanceColor!.version] : []);
+    const before = versions();
+    const inner = world as unknown as { distantDirty: boolean; fillPlants(): void };
+    inner.distantDirty = true;
+    inner.fillPlants();
+    expect(versions()).toEqual(before);
+  });
+
   it("reduces forest and meadow work for a touch device even at the largest range", () => {
-    const desktopTrees = mesh("pine distant").count + mesh("broad distant").count;
+    const desktopTrees = planted("pine distant") + planted("broad distant");
     const desktopGrass = mesh("grass").count;
     vi.stubGlobal("matchMedia", () => ({ matches: true }));
     world.setRange(RANGES.extreme);
     world.warmUp(x, z, 1500);
-    expect(mesh("pine distant").count + mesh("broad distant").count).toBeLessThan(desktopTrees * 0.6);
+    expect(planted("pine distant") + planted("broad distant")).toBeLessThan(desktopTrees * 0.6);
     expect(mesh("grass").count).toBeLessThan(desktopGrass * 0.6);
     const matrix = new Matrix4();
     for (const name of ["pine", "broad"]) {

@@ -8,8 +8,8 @@ import { SEASONS, type Season } from "../../lib/cruise/seasons";
 import { treeGeometry, treeMaterial, treeShape, type Tree } from "./trees";
 import { barrierMaterial } from "./barrierMaterials";
 import { IMPOSTOR_SIZE, impostorMaterial, sceneryLod, sceneryTexture, sceneryTransition } from "./impostors";
-import { PlantSlab, type SlabCell } from "../../lib/cruise/plantSlab";
-import { selectPlantBatches, packPlantBatches, type PlantBatch } from "../../lib/cruise/plantBatches";
+import { PlantSectors, PlantSlab, type SlabCell } from "../../lib/cruise/plantSlab";
+import { selectPlantBatches, packPlantBatches, type PlantBatch, type PlantSelection } from "../../lib/cruise/plantBatches";
 import { mergeVerticesSteps, runSlice, SCENERY_LOOKAHEAD } from "../../lib/cruise/streaming";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { gradientNoise, hash2, mulberry32, smoothstep } from "../../lib/cruise/noise";
@@ -23,7 +23,7 @@ import { tileJob, type TileData, type TileJob } from "../../lib/cruise/tileJob";
 import { TileQueue } from "../../lib/cruise/tileQueue";
 import type { FarRequest, TileResponse, WorkerResponse } from "../../lib/cruise/tileWorker";
 import { lin, sampleFarPoint, sampleTileRow } from "../../lib/cruise/tileSample";
-import { readyPlants, type PlantBand } from "../../lib/cruise/plantPrep";
+import { crownFor, readyPlants, type PlantBand } from "../../lib/cruise/plantPrep";
 
 /** Near ground comes in square tiles this wide, m, with this many quads a side (4 m apart). */
 const TILE = 160;
@@ -90,6 +90,8 @@ export function roadMarkingMask(anisotropy: number, solid: boolean, highway: boo
 }
 
 const SECTION = ROAD_SECTION;
+const PLAIN_LOD = sceneryLod(false);
+const DETAILED_LOD = sceneryLod(true);
 
 type TreeKind = "pine" | "broad" | "bush" | "rock" | "grass" | "flower";
 
@@ -406,7 +408,7 @@ export class World {
   private readonly tileIndex: Uint16Array;
   private readonly slabs = new Map<THREE.InstancedMesh, PlantSlab>();
   private readonly plants = {} as Record<TreeKind, THREE.InstancedMesh>;
-  private readonly distantPlants: Partial<Record<TreeKind, THREE.InstancedMesh>> = {};
+  private readonly distantPlants: Partial<Record<TreeKind, { material: THREE.Material; write(bands: PlantBatch<SlabCell>[], takes: number[]): void }>> = {};
   private plantsDirty = false;
   private distantDirty = true;
   private tilesPending = true;
@@ -430,6 +432,11 @@ export class World {
   private readonly plantTakes: number[] = [];
   private readonly plantTile = { ix: 0, iz: 0, ready: [] as SlabCell[] };
   private readonly plantCentre = new THREE.Vector2(Infinity, Infinity);
+  private readonly plantPacked = { takes: this.plantTakes, used: 0, shadowCount: 0 };
+  /** One set of selection arguments, rewritten for every refill. */
+  private readonly plantSelection: PlantSelection & { tiles: Iterable<{ ix: number; iz: number; ready: SlabCell[] }> } = {
+    tiles: [], camTile: { x: 0, z: 0 }, centre: this.plantCentre, tileSize: TILE, ringLimit: 0, meadow: false, distant: false, start: 0, end: 0, density: 1, reach: 0, grassReach: 60,
+  };
   private readonly sceneryCentre = { value: new THREE.Vector2() };
   private readonly sceneryReach = { value: (RANGES.medium.ring - 0.5) * TILE };
   private readonly sceneryShare = { value: 1 };
@@ -578,13 +585,15 @@ export class World {
         sceneryTransition(cardMat, this.groundQuality, true, this.sceneryReach, this.sceneryShare);
         const [width, height, bottom] = IMPOSTOR_SIZE[cardKind];
         const card = new THREE.PlaneGeometry(width, height).translate(0, bottom + height / 2, 0);
-        const farSlab = new PlantSlab(card, cardMat, CAP[kind], true);
-        const far = farSlab.mesh;
-        this.slabs.set(far, farSlab);
-        far.name = `${kind} distant`;
-        far.frustumCulled = true;
-        this.distantPlants[kind] = far;
-        this.group.add(far);
+        // only the far trees are numerous enough to repay the extra draw calls of culling in parts
+        const sectors = kind === "pine" || kind === "broad" ? new PlantSectors(card, cardMat, CAP[kind]) : undefined;
+        const slabs = sectors?.slabs ?? [new PlantSlab(card, cardMat, CAP[kind], true)];
+        for (const { mesh: far } of slabs) {
+          far.name = `${kind} distant`;
+          far.frustumCulled = true;
+          this.group.add(far);
+        }
+        this.distantPlants[kind] = { material: cardMat, write: sectors ? (bands, takes) => sectors.write(bands, takes, (this.camTile.x + 0.5) * TILE, (this.camTile.z + 0.5) * TILE, Math.max(TILE, this.sceneryReach.value * 0.3)) : (bands, takes) => slabs[0].write(bands, takes) };
       }
     }
 
@@ -846,8 +855,8 @@ export class World {
       const map = (mesh.material as THREE.MeshStandardMaterial).map;
       if (map) textures.push(map);
     }
-    for (const mesh of Object.values(this.distantPlants)) {
-      const mat = mesh.material as THREE.MeshStandardMaterial;
+    for (const { material } of Object.values(this.distantPlants)) {
+      const mat = material as THREE.MeshStandardMaterial;
       if (mat.map) textures.push(mat.map);
       if (mat.normalMap) textures.push(mat.normalMap);
     }
@@ -1323,7 +1332,7 @@ export class World {
     }
     const ready = {} as NonNullable<Tile["ready"]>;
     for (const kind of KINDS) {
-      ready[kind] = yield* readyPlants(plants[kind], this.land.seed + KINDS.indexOf(kind));
+      ready[kind] = yield* readyPlants(plants[kind], this.land.seed + KINDS.indexOf(kind), crownFor(kind));
       yield;
     }
     const previous = this.tiles.get(key);
@@ -1395,31 +1404,30 @@ export class World {
     this.plantsDirty = false;
     const refreshDistant = this.distantDirty;
     this.distantDirty = false;
-    const [start, end] = sceneryLod(this.groundQuality.value > 0.5);
+    const [start, end] = this.groundQuality.value > 0.5 ? DETAILED_LOD : PLAIN_LOD;
+    const selection = this.plantSelection;
+    selection.camTile = this.camTile;
+    selection.start = start;
+    selection.end = end;
+    selection.density = this.range.density;
+    selection.reach = this.sceneryReach.value;
     for (const kind of KINDS) {
-      for (let pass = 0; pass < 2; pass++) {
-        const distant = pass === 1;
-        const mesh = distant ? this.distantPlants[kind] : this.plants[kind];
-        if (!mesh || (distant && !refreshDistant)) continue;
-        const meadow = kind === "grass" || kind === "flower";
-        const bands = selectPlantBatches({
-          tiles: this.tilePlants(kind),
-          camTile: this.camTile,
-          centre: this.plantCentre,
-          tileSize: TILE,
-          ringLimit: meadow ? this.range.grass : this.range.ring + 0.5,
-          meadow,
-          distant,
-          start,
-          end,
-          density: this.range.density,
-          reach: this.sceneryReach.value,
-          grassReach: 60,
-        }, this.plantBands, this.plantPool);
-        const { takes, shadowCount } = packPlantBatches(bands, mesh.instanceMatrix.count, mesh.castShadow, this.plantTakes);
-        this.slabs.get(mesh)!.write(bands, takes);
-        mesh.userData.shadowCount = shadowCount;
-      }
+      const meadow = kind === "grass" || kind === "flower";
+      selection.meadow = meadow;
+      selection.ringLimit = meadow ? this.range.grass : this.range.ring + 0.5;
+      const mesh = this.plants[kind];
+      selection.distant = false;
+      selection.tiles = this.tilePlants(kind);
+      const near = selectPlantBatches(selection, this.plantBands, this.plantPool);
+      mesh.userData.shadowCount = packPlantBatches(near, mesh.instanceMatrix.count, mesh.castShadow, this.plantTakes, this.plantPacked).shadowCount;
+      this.slabs.get(mesh)!.write(near, this.plantTakes);
+      const distant = this.distantPlants[kind];
+      if (!distant || !refreshDistant) continue;
+      selection.distant = true;
+      selection.tiles = this.tilePlants(kind);
+      const far = selectPlantBatches(selection, this.plantBands, this.plantPool);
+      packPlantBatches(far, CAP[kind], false, this.plantTakes, this.plantPacked);
+      distant.write(far, this.plantTakes);
     }
   }
 
@@ -2031,8 +2039,8 @@ export class World {
       (this.plants[kind].material as THREE.Material).dispose();
       this.plants[kind].customDepthMaterial?.dispose();
     }
-    for (const mesh of Object.values(this.distantPlants)) {
-      const mat = mesh.material as THREE.MeshStandardMaterial;
+    for (const { material } of Object.values(this.distantPlants)) {
+      const mat = material as THREE.MeshStandardMaterial;
       mat.map?.dispose();
       mat.normalMap?.dispose();
       mat.dispose();

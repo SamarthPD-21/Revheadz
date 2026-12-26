@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { PlantSlab } from "../lib/cruise/plantSlab";
+import { PlantSectors, PlantSlab } from "../lib/cruise/plantSlab";
 
 const cell = (n: number, seed: number, fraction = 0) => ({
   x: 0,
@@ -99,5 +99,81 @@ describe("plant slab incremental writes", () => {
     slab.write([b, a].map(batch), [2, 2]);
     slab.write([b, a].map(batch), [2, 3]);
     expect(m.updateRanges).toEqual([{ start: 2 * 16, count: 3 * 16 }]);
+  });
+});
+
+describe("sheared instance bounds", () => {
+  it("covers a leaning crown whose matrix stretches further than any one column", () => {
+    const mats = Float32Array.from([2, 0, 0, 0, 0.5, 2, 0.5, 0, 0, 0, 2, 0, 0, 0, 0, 1]);
+    const slab = new PlantSlab(new THREE.BoxGeometry(2, 10, 2).translate(0, 5, 0), new THREE.MeshBasicMaterial(), 1, false);
+    slab.write([{ src: { x: 0, z: 0, fraction: 0, mats, cols: new Float32Array(3) }, distance: 0, count: 1 }], [1]);
+    const corner = new THREE.Vector3();
+    const matrix = new THREE.Matrix4().fromArray(mats);
+    for (const x of [-1, 1]) for (const y of [0, 10]) for (const z of [-1, 1]) {
+      expect(slab.mesh.boundingSphere!.containsPoint(corner.set(x, y, z).applyMatrix4(matrix))).toBe(true);
+    }
+  });
+});
+
+describe("plant sectors", () => {
+  const cellAt = (x: number, z: number, n: number) => ({
+    x, z, fraction: 0.5,
+    mats: Float32Array.from({ length: n * 16 }, (_, i) => (i % 16 === 0 || i % 16 === 5 || i % 16 === 10 || i % 16 === 15 ? 1 : i % 16 === 12 ? x : i % 16 === 14 ? z : 0)),
+    cols: new Float32Array(n * 3),
+  });
+  const make = (capacity: number) => new PlantSectors(new THREE.PlaneGeometry(), new THREE.MeshBasicMaterial(), capacity);
+  const batchesFor = (cells: ReturnType<typeof cellAt>[]) => cells.map((src) => ({ src, distance: 0, count: src.cols.length / 3 }));
+  const total = (s: PlantSectors) => s.slabs.reduce((n, slab) => n + slab.mesh.count, 0);
+  const ring = Array.from({ length: 12 }, (_, i) => cellAt(Math.cos((i + 0.5) * Math.PI / 6) * 400, Math.sin((i + 0.5) * Math.PI / 6) * 400, 5));
+
+  it("splits cells by where they stand, each batch bounded round its own part", () => {
+    const sectors = make(600);
+    const cells = [cellAt(10, 10, 4), ...ring];
+    expect(sectors.write(batchesFor(cells), cells.map((c) => c.cols.length / 3), 0, 0, 150)).toBe(64);
+    expect(total(sectors)).toBe(64);
+    const used = sectors.slabs.filter((s) => s.mesh.count);
+    expect(used.length).toBe(sectors.slabs.length - 1);
+    expect(sectors.slabs.at(-1)!.mesh.count).toBe(0);
+    for (const { mesh } of sectors.slabs) {
+      expect(mesh.frustumCulled).toBe(true);
+      expect(mesh.visible).toBe(mesh.count > 0);
+      const m = new THREE.Matrix4(), p = new THREE.Vector3();
+      for (let i = 0; i < mesh.count; i++) {
+        mesh.getMatrixAt(i, m);
+        expect(mesh.boundingSphere!.containsPoint(p.setFromMatrixPosition(m))).toBe(true);
+      }
+    }
+    for (const { mesh } of used.slice(1)) expect(mesh.boundingSphere!.radius).toBeLessThan(200);
+  });
+
+  it("spills a crowded sector into the overflow batch without losing a plant", () => {
+    const capacity = 600;
+    const sectors = make(capacity);
+    const cells = Array.from({ length: 60 }, (_, i) => cellAt(400 + (i % 6), 20 + (i % 5), 10));
+    expect(sectors.write(batchesFor(cells), cells.map(() => 10), 0, 0, 150)).toBe(capacity);
+    expect(total(sectors)).toBe(capacity);
+    expect(sectors.slabs.at(-1)!.mesh.count).toBeGreaterThan(0);
+    expect(sectors.slabs.at(-1)!.capacity).toBe(capacity);
+  });
+
+  it("uploads nothing for an unchanged refill and empties batches that lost their cells", () => {
+    const sectors = make(600);
+    const takes = ring.map(() => 5);
+    sectors.write(batchesFor(ring), takes, 0, 0, 150);
+    const versions = () => sectors.slabs.flatMap(({ mesh }) => [mesh.instanceMatrix.version, mesh.instanceColor!.version, mesh.geometry.getAttribute("sceneryRank") instanceof THREE.InstancedBufferAttribute ? (mesh.geometry.getAttribute("sceneryRank") as THREE.InstancedBufferAttribute).version : -1]);
+    const before = versions();
+    sectors.write(batchesFor(ring), takes, 0, 0, 150);
+    expect(versions()).toEqual(before);
+    expect(sectors.write(batchesFor(ring.slice(0, 1)), [5], 0, 0, 150)).toBe(5);
+    expect(total(sectors)).toBe(5);
+  });
+
+  it("gives every batch its own geometry and releases each once", () => {
+    const sectors = make(60);
+    expect(new Set(sectors.slabs.map((s) => s.mesh.geometry)).size).toBe(sectors.slabs.length);
+    let disposed = 0;
+    for (const { mesh } of sectors.slabs) mesh.geometry.addEventListener("dispose", () => disposed++);
+    sectors.slabs.forEach((s) => s.dispose());
+    expect(disposed).toBe(sectors.slabs.length);
   });
 });
