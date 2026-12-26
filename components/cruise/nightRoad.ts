@@ -1,3 +1,4 @@
+import { REFLECTION_LAYER } from "./planarReflection";
 import type { CameraFade } from "./cameraFade";
 import * as THREE from "three";
 import type { Landscape } from "../../lib/cruise/terrain";
@@ -95,6 +96,7 @@ export class NightRoad {
     this.group.name = "road lamps";
     this.group.add(this.poles, this.arms, this.heads, this.pools, this.studs, this.haze);
     this.haze.frustumCulled = false;
+    for (const part of [this.poles, this.arms, this.heads]) part.layers.enable(REFLECTION_LAYER);
   }
 
   update(s: number, night: number, projects = false): void {

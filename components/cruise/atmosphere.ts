@@ -1,3 +1,4 @@
+import { REFLECTION_LAYER } from "./planarReflection";
 import { moonlightAmbient, moonPhase } from "../../lib/cruise/headlights";
 import * as THREE from "three";
 import { SEASONS, type Season } from "../../lib/cruise/seasons";
@@ -348,6 +349,7 @@ export class Atmosphere {
     this.clouds.position.y = 650;
     this.clouds.renderOrder = 1;
     this.group.add(this.clouds);
+    for (const part of [this.sky, this.night, this.haze, this.stars, this.moonDisc, this.clouds]) part.layers.enable(REFLECTION_LAYER);
 
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(1024, 1024);

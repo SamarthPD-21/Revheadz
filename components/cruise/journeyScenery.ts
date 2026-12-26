@@ -1,3 +1,4 @@
+import { REFLECTION_LAYER } from "./planarReflection";
 import * as THREE from "three";
 import { landmarkSteps, villageLots, LANDMARK_SPACING, type Landmark } from "../../lib/cruise/landmarks";
 import type { Landscape } from "../../lib/cruise/terrain";
@@ -14,6 +15,8 @@ export class JourneyScenery {
   landmarks: Landmark[] = [];
   constructor(private readonly land: Landscape) {
     this.group.add(this.walls, this.roofs);
+    this.walls.layers.enable(REFLECTION_LAYER);
+    this.roofs.layers.enable(REFLECTION_LAYER);
     this.walls.count = this.roofs.count = 0;
   }
   update(s: number, budgetMs = Infinity): number {

@@ -73,6 +73,11 @@ const SURFACE_DETAIL: { id: Settings["surfaceDetail"]; label: string; title: str
   { id: "off", label: "Off", title: "Plain surface lighting" },
 ];
 
+const PLANAR_REFLECTIONS: { id: Settings["planarReflections"]; label: string; title: string }[] = [
+  { id: "auto", label: "Auto", title: "Mirrored scenery in water and on wet roads, at the highest graphics quality" },
+  { id: "off", label: "Off", title: "Sky reflections only" },
+];
+
 const COLOR_GRADE: { id: Settings["colorGrade"]; label: string; title: string }[] = [
   { id: "auto", label: "Auto", title: "Colour that follows the time of day and weather" },
   { id: "off", label: "Off", title: "Ungraded colour" },
@@ -259,6 +264,8 @@ export function SettingsPanel({ settings: s, update, fps, renderScale, accent, c
           <Segmented label="Shadows" options={SHADOWS.map((o) => ({ ...o, title: o.id === "high" ? "A finer shadow map: crisper edges" : o.label }))} value={s.shadows} onPick={(shadows) => update({ shadows })} />
           <Row label="Surface detail" />
           <Segmented label="Surface detail" options={SURFACE_DETAIL} value={s.surfaceDetail} onPick={(surfaceDetail) => update({ surfaceDetail })} />
+          <Row label="Planar reflections" />
+          <Segmented label="Planar reflections" options={PLANAR_REFLECTIONS} value={s.planarReflections} onPick={(planarReflections) => update({ planarReflections })} />
           <Row label="Color grade" />
           <Segmented label="Color grade" options={COLOR_GRADE} value={s.colorGrade} onPick={(colorGrade) => update({ colorGrade })} />
           <div className="cruise-row cruise-toggles">

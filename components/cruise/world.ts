@@ -2,6 +2,7 @@ import { CameraFade } from "./cameraFade";
 import { RoadDetails, RoadsideDecor, decorBatch, propWriter, showDecor, type DecorBatch } from "./roadDetails";
 import { DECOR_RADIUS, decorTier, familyCapacity, roadsideSteps, weathering, type RoadsideSite } from "../../lib/cruise/roadsideProps";
 import { RoadReflection } from "./roadReflection";
+import { applyPlanar, PlanarUniforms, REFLECTION_LAYER } from "./planarReflection";
 import { roadSurfaceAt } from "../../lib/cruise/roadFeel";
 import { AcousticChunk, type AcousticSample } from "../../lib/cruise/acoustics";
 import * as THREE from "three";
@@ -354,6 +355,9 @@ export class World {
   private readonly terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0, envMapIntensity: 0.35 });
   readonly cameraFade = new CameraFade();
   readonly roadReflection = new RoadReflection();
+  /** The mirrored view that wet road and water show, filled in by the scene. */
+  readonly planar = new PlanarUniforms();
+  private readonly mirrored = { x: 0, z: 0, reach: 0 };
   private readonly roadDetails: RoadDetails;
   private readonly decor = new RoadsideDecor();
   private readonly highwayMat: THREE.MeshStandardMaterial;
@@ -513,6 +517,7 @@ export class World {
     this.roadReflection.apply(this.highwayMat, 3, this.roadMarkings[2]);
     [this.roadMat, this.roadMatSolid, this.highwayMat].forEach((mat, i) => {
       this.surfaceDetail.apply(mat, "road", { season: this.season, markings: this.roadMarkings[i] });
+      applyPlanar(mat, this.planar, "road");
     });
 
     const idx: number[] = [];
@@ -575,6 +580,7 @@ export class World {
         m.onAfterShadow = () => { m.count = count; };
       }
       m.frustumCulled = true;
+      if (kind === "pine" || kind === "broad") m.layers.enable(REFLECTION_LAYER);
       this.plants[kind] = m;
       this.group.add(m);
       if (kind in IMPOSTOR_SIZE) {
@@ -590,6 +596,8 @@ export class World {
         for (const { mesh: far } of slabs) {
           far.name = `${kind} distant`;
           far.frustumCulled = true;
+          // the cards are the forest on the hills, and cheap enough to mirror
+          if (kind === "pine" || kind === "broad") far.layers.enable(REFLECTION_LAYER);
           this.group.add(far);
         }
         this.distantPlants[kind] = { material: cardMat, write: sectors ? (bands, takes) => sectors.write(bands, takes, (this.camTile.x + 0.5) * TILE, (this.camTile.z + 0.5) * TILE, Math.max(TILE, this.sceneryReach.value * 0.3)) : (bands, takes) => slabs[0].write(bands, takes) };
@@ -637,6 +645,7 @@ export class World {
           }`,
         );
     };
+    applyPlanar(waterMat, this.planar, "water");
     this.water = new THREE.Mesh(new THREE.PlaneGeometry(14000, 14000).rotateX(-Math.PI / 2), waterMat);
     this.water.position.y = WATER_Y;
     this.group.add(this.water);
@@ -776,6 +785,7 @@ export class World {
     fg.setAttribute("verge", new THREE.Float32BufferAttribute(new Float32Array(F * F).fill(1000), 1));
     const far = new THREE.Mesh(fg, this.terrainMat);
     far.frustumCulled = false;
+    far.layers.enable(REFLECTION_LAYER);
     this.group.add(far);
     return far;
   }
@@ -867,6 +877,32 @@ export class World {
       m.color.setScalar(1 - 0.35 * wet);
     }
   }
+
+  /** Mirrors only the ground and roadside within `radius` of a point: the rest costs more than it shows. */
+  limitReflection(x: number, z: number, radius: number): void {
+    const near = this.mirrored;
+    near.x = x;
+    near.z = z;
+    near.reach = radius;
+    this.tiles.forEach(this.limitTile);
+    this.chunks.forEach(this.limitChunk);
+  }
+
+  private readonly limitTile = ({ ix, iz, mesh }: Tile): void => {
+    const { x, z, reach } = this.mirrored;
+    if (Math.hypot((ix + 0.5) * TILE - x, (iz + 0.5) * TILE - z) < reach + TILE) mesh.layers.enable(REFLECTION_LAYER);
+    else mesh.layers.disable(REFLECTION_LAYER);
+  };
+
+  private readonly limitChunk = (group: THREE.Group): void => {
+    const { x, z, reach } = this.mirrored;
+    const near = Math.hypot(group.position.x - x, group.position.z - z) < reach + CHUNK * STEP;
+    const reflected = group.userData.reflected as THREE.Object3D[];
+    for (let i = 0; i < reflected.length; i++) {
+      if (near) reflected[i].layers.enable(REFLECTION_LAYER);
+      else reflected[i].layers.disable(REFLECTION_LAYER);
+    }
+  };
 
   /** Builds everything around the camera at once (behind a loading screen). */
   warmUp(camX: number, camZ: number, carS: number): void {
@@ -1287,6 +1323,7 @@ export class World {
     geo.setIndex(indices);
     geo.computeBoundingSphere();
     const mesh = new THREE.Mesh(geo, this.terrainMat);
+    mesh.layers.enable(REFLECTION_LAYER);
     mesh.position.set(x0, 0, z0);
     mesh.receiveShadow = true;
 
@@ -1716,7 +1753,9 @@ export class World {
     const deck: number[] = [];
     const support = (x: number, z: number) => this.land.supportHeight(x, z);
     const elevated = (p: RoadPoint) => bridgeAt(p, (x, z) => this.land.hills(x, z), support);
+    const details = group.children.length;
     yield* this.roadDetails.buildSteps(group, i0 * STEP, (i0 + CHUNK) * STEP, (s) => road.at(s), elevated);
+    const detailsEnd = group.children.length;
     yield;
     const approach = (p: RoadPoint): boolean | number => elevated(p) ? true : abutmentBlend(bridgeClearance(p, (x, z) => this.land.hills(x, z), support));
     const boundary = (s: number) => {
@@ -2072,6 +2111,11 @@ export class World {
         obstacles.push(e[12], e[13] - halfHeight, e[14], e[13] + height);
       }
     }
+    // what a wet road can mirror: the banks, bridges, barriers and posts, not the road or its flat markings
+    const reflected = group.children.filter((child, i) => child !== mesh && (i < details || i >= detailsEnd)
+      && child instanceof THREE.Mesh && child !== refl && child.material !== this.reflectorMat);
+    for (const child of reflected) child.layers.enable(REFLECTION_LAYER);
+    group.userData.reflected = reflected;
     group.userData.acoustics = new AcousticChunk(new Float32Array(deck), new Float32Array(cutting), new Float32Array(obstacles));
     const site: RoadsideSite = {
       at: (s) => road.at(s),

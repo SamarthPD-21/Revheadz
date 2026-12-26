@@ -13,8 +13,10 @@ import { DistantLights } from "./distantLights";
 import * as THREE from "three";
 import { drivingSeason, freshSnow, type Season } from "../../lib/cruise/seasons";
 import { PostPipeline } from "./postPipeline";
+import { PlanarReflection, REFLECTION_LAYER, type PlanarView } from "./planarReflection";
+import { bridgeAt } from "../../lib/cruise/verge";
 import { emissiveSignal } from "./emissiveBloom";
-import type { QualityFeatures } from "../../lib/cruise/graphicsQuality";
+import { FRAME_CEILING_MS, GPU_BUDGET_MS, type QualityFeatures } from "../../lib/cruise/graphicsQuality";
 import { easeHour, hourArc, HOURS_PER_S } from "../../lib/cruise/hourTransition";
 import { FIXED_WEATHER, forecastCloud, forecastPace, weatherAt } from "../../lib/cruise/forecast";
 import { mulberry32 } from "../../lib/cruise/noise";
@@ -59,6 +61,8 @@ export interface Graphics {
   motionBlur?: boolean;
   /** Relief and varied shine on the ground. */
   surfaceDetail?: boolean;
+  /** A mirrored view in the water and the wet road ahead. */
+  planarReflections?: boolean;
   /** "lighting" colours the lights and fog; "fused" also grades composed frames. */
   colorGrade?: QualityFeatures["colorGrade"];
 }
@@ -116,6 +120,12 @@ export class CruiseScene {
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(60, 1, 0.1, 9000);
   private readonly post: PostPipeline;
+  private readonly planar: PlanarReflection;
+  private readonly planarView: PlanarView;
+  private planarAllowed = false;
+  /** Set while the graphics card has no time to spare for the mirrored view. */
+  private planarHeld = false;
+  private planarGpuMs = 0;
   private readonly land: Landscape;
   private readonly world: World;
   readonly journeyScenery: JourneyScenery;
@@ -322,6 +332,39 @@ export class CruiseScene {
     this.post = new PostPipeline(this.renderer, this.scene, this.camera);
     this.post.variants = (compile) => this.shaderVariants(compile);
     this.post.grade = this.atmo.grade;
+    this.planar = new PlanarReflection(this.renderer, this.world.planar, this.post.samples);
+    const hills = (x: number, z: number) => this.land.hills(x, z);
+    const support = (x: number, z: number) => this.land.supportHeight(x, z);
+    this.planarView = {
+      road: this.land.road,
+      underwater: (x, z) => hills(x, z) + support(x, z) < WATER_Y - 0.5,
+      bridge: (p) => bridgeAt(p, hills, support),
+      limit: (x, z, radius) => this.world.limitReflection(x, z, radius),
+      s: 0,
+      car: this.carRoot.position,
+      wet: 0,
+      signature: 0,
+    };
+    this.post.addCapture(() => this.reflect());
+  }
+
+  /** The mirrored view, drawn ahead of the frame that shows it. */
+  private reflect(): void {
+    const gpu = this.gpuTimer?.latest;
+    if (gpu !== undefined && Number.isFinite(gpu)) {
+      this.planarGpuMs += (gpu - this.planarGpuMs) * 0.05;
+      if (this.planarGpuMs > FRAME_CEILING_MS) this.planarHeld = true;
+      else if (this.planarGpuMs < GPU_BUDGET_MS) this.planarHeld = false;
+    }
+    if (!this.planarAllowed || this.planarHeld) {
+      this.planar.off();
+      return;
+    }
+    const view = this.planarView;
+    view.s = this.body.s;
+    view.wet = this.atmo.light.wet;
+    view.signature = this.world.shadowEpoch * 100 + this.shownHour;
+    this.planar.update(this.scene, this.camera, view);
   }
 
   /** Builds the world around the start (slow: do it behind a loading screen). */
@@ -475,6 +518,7 @@ export class CruiseScene {
     const part = new THREE.Box3();
     const matrix = new THREE.Matrix4();
     inner.traverse((node) => {
+      node.layers.enable(REFLECTION_LAYER);
       if (!(node instanceof THREE.Mesh)) return;
       node.geometry.computeBoundingBox();
       matrix.multiplyMatrices(inverse, node.matrixWorld);
@@ -533,6 +577,7 @@ export class CruiseScene {
     this.atmo.grading = g.colorGrade !== "off";
     this.fovBase = g.fov;
     this.shakeAllowed = g.shake ?? true;
+    this.planarAllowed = g.planarReflections ?? false;
     this.post.configure(g);
     // the light is worked out again next frame (shadows and glow go with it)
     this.lastHour = NaN;
@@ -1445,6 +1490,7 @@ export class CruiseScene {
     this.flames.dispose();
     this.skids.dispose();
     this.gpuTimer?.dispose();
+    this.planar.dispose();
     this.post.dispose();
     this.renderer.dispose();
   }
