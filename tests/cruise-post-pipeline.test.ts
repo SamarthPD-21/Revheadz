@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 import { CopyShader } from "three/examples/jsm/shaders/CopyShader.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { BLOOM_SIGNAL } from "../components/cruise/emissiveBloom";
 import { lampHaze, roadGlow } from "../components/cruise/nightRoad";
 import { PostPipeline, selectPipeline } from "../components/cruise/postPipeline";
 import { DEFAULTS, PRESETS, graphicsOf } from "../components/cruise/settings";
@@ -24,7 +25,7 @@ function build(options?: Parameters<typeof stubRenderer>[0]) {
   return { ...stub, post, composed, path };
 }
 
-const bloomTargets = (post: PostPipeline) => [post.bloom.renderTargetBright, ...post.bloom.renderTargetsHorizontal, ...post.bloom.renderTargetsVertical];
+const bloomTargets = (post: PostPipeline) => [...post.bloom.targets];
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -130,7 +131,7 @@ describe("post pipeline", () => {
     post.resize(801, 401, 1.25);
     const { renderTarget1: ping, renderTarget2: scene } = post.composer;
     expect([scene.width, scene.height, ping.width, ping.height]).toEqual([1001, 501, 1001, 501]);
-    expect([post.bloom.renderTargetBright.width, post.bloom.renderTargetBright.height]).toEqual([501, 251]);
+    expect([post.bloom.targets[0].width, post.bloom.targets[0].height]).toEqual([501, 251]);
     renderer.setSize.mockClear();
     renderer.setPixelRatio.mockClear();
     const resized = vi.spyOn(post.composer, "setSize");
@@ -159,8 +160,8 @@ describe("post pipeline", () => {
       expect(draws[0]).toBe(post.composer.renderTarget2);
       expect(draws.filter((t) => t === null)).toHaveLength(1);
       expect(draws.at(-1)).toBeNull();
-      // bright pass, five mips both ways and their composite; no copy back over the scene
-      expect(draws).toHaveLength(glow ? 14 : 2);
+      // one extraction and two levels down and up; no copy back over the scene
+      expect(draws).toHaveLength(glow ? 7 : 2);
     }
   });
 
@@ -170,11 +171,24 @@ describe("post pipeline", () => {
     post.configure({ bloom: true, motionBlur: true });
     post.bloom.strength = 0.4;
     post.render(0, 0);
-    expect(output.uniforms.glow.value).toBe(1);
-    expect(output.uniforms.tBloom.value).toBe(post.bloom.renderTargetsHorizontal[0].texture);
+    expect(output.uniforms.glow.value).toBeCloseTo(0.4 * post.bloom.gain * 4);
+    expect(output.uniforms.tBloom.value).toBe(post.bloom.texture);
     post.bloom.strength = 0;
     post.render(0, 0.003);
     expect(output.uniforms.glow.value).toBe(0);
+  });
+
+  it("marks glow sources only while the scene of a glowing frame is drawn", () => {
+    const { post, composed } = build();
+    post.configure({ bloom: true, motionBlur: true });
+    const seen: number[] = [];
+    composed.mockImplementation(() => { seen.push(BLOOM_SIGNAL.value); });
+    post.bloom.strength = 0.4;
+    post.render(0, 0);
+    post.bloom.strength = 0;
+    post.render(0, 0.003);
+    expect(seen).toEqual([1, 0]);
+    expect(BLOOM_SIGNAL.value).toBe(0);
   });
 
   it("keeps several scattering passes out of the multisampled target", () => {
@@ -230,7 +244,7 @@ describe("post pipeline", () => {
     post.configure({ bloom: true });
     post.bloom.strength = 0.4;
     // the scene, the glow chain and the output, once each
-    expect(compiled).toEqual([post.composer.renderTarget2, post.bloom.renderTargetBright, null]);
+    expect(compiled).toEqual([post.composer.renderTarget2, post.bloom.targets[0], null]);
     // frames drawn meanwhile still go to the canvas
     expect(renderer.getRenderTarget()).toBeNull();
     expect(path()).toBe("direct");
@@ -264,8 +278,8 @@ describe("post pipeline", () => {
     const scene = post.composer.renderTarget2;
     expect(scenes).toEqual([["beam", scene], ["dark", scene]]);
     const output = (post.composer.passes.at(-1) as ShaderPass).material;
-    const glow = [post.bloom.materialHighPassFilter, ...post.bloom.separableBlurMaterials, post.bloom.compositeMaterial];
-    for (const material of glow) expect(materials.get(material)).toBe(post.bloom.renderTargetBright);
+    const glow = post.bloom.materials;
+    for (const material of glow) expect(materials.get(material)).toBe(post.bloom.targets[0]);
     expect(materials.get(output)).toBeNull();
     expect(materials.size).toBe(glow.length + 1);
     expect(renderer.getRenderTarget()).toBeNull();
@@ -334,7 +348,7 @@ describe("post pipeline", () => {
     const prepare = vi.fn();
     await post.warm(false, prepare);
     // nothing is drawn, so the passes are compiled by hand
-    expect(compiled).toEqual([null, post.composer.renderTarget2, post.bloom.renderTargetBright, null]);
+    expect(compiled).toEqual([null, post.composer.renderTarget2, post.bloom.targets[0], null]);
     expect(renderer.getRenderTarget()).toBeNull();
     expect(prepare).not.toHaveBeenCalled();
     expect(composed).not.toHaveBeenCalled();
@@ -372,7 +386,7 @@ describe("post pipeline", () => {
     post.addScattering(scattering);
     const owned = [
       post.composer.renderTarget1, post.composer.renderTarget2, ...bloomTargets(post),
-      post.bloom.materialHighPassFilter, post.bloom.compositeMaterial, post.bloom.blendMaterial, ...post.bloom.separableBlurMaterials,
+      ...post.bloom.materials,
       scattering.material,
     ];
     for (const item of owned) (item as THREE.EventDispatcher<{ dispose: object }>).addEventListener("dispose", () => freed.add(item));

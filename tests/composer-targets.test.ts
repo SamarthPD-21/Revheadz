@@ -1,7 +1,6 @@
 import * as THREE from "three";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { describe, expect, it } from "vitest";
-import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { stubRenderer } from "./stubRenderer";
 import { compileInSceneTarget, dropPostDepth, pinSceneTarget, sceneSampleCount, setSceneSamples } from "../components/cruise/composerTargets";
 
@@ -35,10 +34,8 @@ describe("composer targets", () => {
   });
   it("keeps depth only on the scene target", () => {
     const c = new EffectComposer(renderer);
-    const bloom = new UnrealBloomPass(new THREE.Vector2(64, 64), 0.3, 0.5, 0.9);
-    dropPostDepth(c, bloom);
-    const post = [c.renderTarget1, bloom.renderTargetBright, ...bloom.renderTargetsHorizontal, ...bloom.renderTargetsVertical];
-    expect(post.every((t) => !t.depthBuffer)).toBe(true);
+    dropPostDepth(c);
+    expect(c.renderTarget1.depthBuffer).toBe(false);
     expect(c.renderTarget2.depthBuffer).toBe(true);
   });
   it("compiles into the scene target and puts the previous target back", async () => {

@@ -2,7 +2,7 @@ import type { CameraMode, Graphics, Weather } from "./scene";
 import type { Season } from "../../lib/cruise/seasons";
 import { RANGES } from "./world";
 import { cameraModeOf } from "./cameraMode";
-import type { FeatureChoice } from "../../lib/cruise/graphicsQuality";
+import { resolveQuality, type FeatureChoice } from "../../lib/cruise/graphicsQuality";
 
 /** Everything the cruise screen remembers between visits. */
 export interface Settings {
@@ -135,6 +135,7 @@ export function graphicsOf(s: Settings): Graphics {
     range: { ...RANGES[s.distance], density: DENSITY[s.vegetation] },
     shadows: s.shadows,
     bloom: s.bloom,
+    bloomTier: resolveQuality(s).bloom,
     clouds: s.clouds,
     surfaceDetail: s.surfaceDetail !== "off",
     fov: s.fov,

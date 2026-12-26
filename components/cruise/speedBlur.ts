@@ -11,10 +11,7 @@ const BLUR = `uniform float amount;
       uniform sampler2D tBloom;
       vec4 lit(vec2 uv) {
         vec4 color = texture2D(tDiffuse, uv);
-        if (glow > 0.0) {
-          vec4 bloom = texture2D(tBloom, uv);
-          color.rgb += bloom.rgb * bloom.a;
-        }
+        if (glow > 0.0) color.rgb += texture2D(tBloom, uv).rgb * glow;
         return color;
       }
       void main_blur(out vec4 color) {
@@ -35,7 +32,9 @@ export function fuseSpeedBlur(shader: string): string {
   if (!shader.includes(SAMPLE)) throw new Error("output shader changed: cannot fuse speed blur");
   return shader
     .replace("varying vec2 vUv;", `varying vec2 vUv;\n${BLUR}`)
-    .replace(SAMPLE, "main_blur(gl_FragColor);");
+    .replace(SAMPLE, "main_blur(gl_FragColor);")
+    // the scene's alpha marks glow sources; the canvas must stay solid
+    .replace(/\}\s*$/, "  gl_FragColor.a = 1.0;\n\t\t}");
 }
 
 /**

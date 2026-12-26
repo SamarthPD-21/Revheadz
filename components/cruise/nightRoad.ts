@@ -5,9 +5,10 @@ import { roadHalfAt, surfaceY, type RoadPoint } from "../../lib/cruise/road";
 import { bridgeAt } from "../../lib/cruise/verge";
 import { REFLECTOR_RANGE } from "../../lib/cruise/headlights";
 import { RoadReflection } from "./roadReflection";
+import { emissiveSignal, preserveSignal } from "./emissiveBloom";
 
 export function roadGlow(color: THREE.ColorRepresentation): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
+  return preserveSignal(new THREE.ShaderMaterial({
     uniforms: { power: { value: 0 }, tint: { value: new THREE.Color(color) } },
     vertexShader: `varying float vDepth; varying vec2 vUv; void main(){ vUv=uv; vec4 p=vec4(position,1.0);
       #ifdef USE_INSTANCING
@@ -22,11 +23,11 @@ export function roadGlow(color: THREE.ColorRepresentation): THREE.ShaderMaterial
       }`,
     transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
     forceSinglePass: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
-  });
+  }));
 }
 
 export function lampHaze(color: THREE.ColorRepresentation): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
+  return preserveSignal(new THREE.ShaderMaterial({
     uniforms: { power: { value: 0 }, tint: { value: new THREE.Color(color) } },
     vertexShader: `varying float vHeight; varying float vRim; void main(){ vHeight=uv.y;
       vec4 eye=modelViewMatrix*instanceMatrix*vec4(position,1.0);
@@ -39,7 +40,7 @@ export function lampHaze(color: THREE.ColorRepresentation): THREE.ShaderMaterial
       #include <colorspace_fragment>
       }`,
     transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
-  });
+  }));
 }
 
 const CAPACITY = 28;
@@ -72,6 +73,7 @@ export class NightRoad {
   constructor(private readonly land: Landscape, fade?: CameraFade, reflection = new RoadReflection()) {
     fade?.apply(this.poleMaterial);
     fade?.apply(this.headMaterial);
+    emissiveSignal(this.headMaterial);
     const uv = new Float32Array(CAPACITY * 13 * 2 * 2);
     const indices: number[] = [];
     for (let lamp = 0; lamp < CAPACITY; lamp++) for (let row = 0; row <= 12; row++) {

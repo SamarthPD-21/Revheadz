@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import { BLOOM_SIGNAL } from "./emissiveBloom";
+import { REFLECTOR_FULL_GAIN, REFLECTOR_WEIGHT } from "../../lib/cruise/bloom";
 import { BEAM_ANGLE, REFLECTOR_RANGE, type Beam } from "../../lib/cruise/headlights";
 
 const PROJECTION_SCALE = 0.5 / Math.tan(BEAM_ANGLE);
@@ -110,7 +112,16 @@ export class RoadReflection {
             float retroGain = ${strength.toFixed(2)} * uRetroPower * mask * roadRetroreflection();
             ${markings ? "" : "retroGain = min(retroGain, 1.6);"}
             if (mask > 0.0) totalEmissiveRadiance += ${markings ? "vec3(0.95, 0.95, 0.89)" : "diffuseColor.rgb"} * retroGain;
+            ${markings ? "" : `vBloomWeight = ${REFLECTOR_WEIGHT.toFixed(3)} * clamp(retroGain / ${REFLECTOR_FULL_GAIN.toFixed(3)}, 0.0, 1.0);`}
           }`);
+      // reflectors glow faintly; painted lines never do
+      if (!markings) {
+        shader.uniforms.uBloomSignal = BLOOM_SIGNAL;
+        shader.fragmentShader = "uniform float uBloomSignal;\nfloat vBloomWeight = 0.0;\n" + shader.fragmentShader.replace("#include <opaque_fragment>", `#include <opaque_fragment>
+          #ifdef OPAQUE
+            gl_FragColor.a = 1.0 - vBloomWeight * uBloomSignal;
+          #endif`);
+      }
     };
   }
 }

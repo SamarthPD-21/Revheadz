@@ -1,7 +1,10 @@
 import * as THREE from "three";
+import { BLOOM_SIGNAL, emissiveSignal } from "./emissiveBloom";
 
 export function headlampMaterial(): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({ name: "head_lamp", color: 0x9ea5aa, emissive: 0xfff6e8, emissiveIntensity: 0.6, roughness: 0.2, side: THREE.DoubleSide });
+  const material = new THREE.MeshStandardMaterial({ name: "head_lamp", color: 0x9ea5aa, emissive: 0xfff6e8, emissiveIntensity: 0.6, roughness: 0.2, side: THREE.DoubleSide });
+  emissiveSignal(material);
+  return material;
 }
 
 export function fitHeadlamps(body: THREE.Group, head: THREE.MeshStandardMaterial, markers: THREE.Vector3[], length: number): THREE.ShaderMaterial | null {
@@ -49,24 +52,28 @@ export function fitHeadlamps(body: THREE.Group, head: THREE.MeshStandardMaterial
   if (!centres.length) return null;
 
   const lensGain = Math.min(0.13, 0.0015 / Math.max(0.001, projectedArea));
-  head.onBeforeCompile = (shader) => {
+  // over whatever is already hooked in, so the lens keeps its glow mark
+  const compile = head.onBeforeCompile;
+  const key = head.customProgramCacheKey();
+  head.onBeforeCompile = (shader, renderer) => {
+    compile.call(head, shader, renderer);
     shader.uniforms.lensGain = { value: lensGain };
     shader.fragmentShader = "uniform float lensGain;\n" + shader.fragmentShader.replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\n totalEmissiveRadiance *= lensGain;");
   };
-  head.customProgramCacheKey = () => "headlamp-lens";
+  head.customProgramCacheKey = () => `${key}:headlamp-lens`;
   head.needsUpdate = true;
 
   const material = new THREE.ShaderMaterial({
-    uniforms: { lampPower: { get value() { return head.emissiveIntensity; } } },
+    uniforms: { lampPower: { get value() { return head.emissiveIntensity; } }, uBloomSignal: BLOOM_SIGNAL },
     vertexShader: "varying vec2 lampUv; void main() { lampUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
     fragmentShader: `
-      uniform float lampPower;
+      uniform float lampPower, uBloomSignal;
       varying vec2 lampUv;
       void main() {
         float power = smoothstep(0.05, 1.0, lampPower);
         if (power < 0.001) discard;
         float edge = 1.0 - smoothstep(0.55, 1.0, length(lampUv * 2.0 - 1.0));
-        gl_FragColor = vec4(vec3(1.0, 0.96, 0.87) * 2.2 * power * edge, 1.0);
+        gl_FragColor = vec4(vec3(1.0, 0.96, 0.87) * 2.2 * power * edge, 1.0 - uBloomSignal);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,

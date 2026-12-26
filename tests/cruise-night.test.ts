@@ -354,7 +354,8 @@ describe("night driving", () => {
       }
     }
     expect(mesh.material.depthWrite).toBe(false);
-    expect(mesh.material.blending).toBe(THREE.AdditiveBlending);
+    // additive colour, leaving the glow mark under it alone
+    expect([mesh.material.blending, mesh.material.blendDst, mesh.material.blendDstAlpha]).toEqual([THREE.CustomBlending, THREE.OneFactor, THREE.OneFactor]);
     expect(mesh.material.fragmentShader).toContain("if(vDepth<0.5) discard");
     lamps.dispose();
   }, 60_000);

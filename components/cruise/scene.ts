@@ -13,6 +13,8 @@ import { DistantLights } from "./distantLights";
 import * as THREE from "three";
 import { drivingSeason, freshSnow, type Season } from "../../lib/cruise/seasons";
 import { PostPipeline } from "./postPipeline";
+import { emissiveSignal } from "./emissiveBloom";
+import type { QualityFeatures } from "../../lib/cruise/graphicsQuality";
 import { easeHour, hourArc, HOURS_PER_S } from "../../lib/cruise/hourTransition";
 import { FIXED_WEATHER, forecastCloud, forecastPace, weatherAt } from "../../lib/cruise/forecast";
 import { mulberry32 } from "../../lib/cruise/noise";
@@ -48,6 +50,8 @@ export interface Graphics {
   range: Range;
   shadows: "off" | "on" | "high";
   bloom: boolean;
+  /** How wide the glow spreads; the narrowest where not given. */
+  bloomTier?: QualityFeatures["bloom"];
   clouds: boolean;
   /** Field of view, degrees. */
   fov: number;
@@ -483,6 +487,8 @@ export class CruiseScene {
     const hit = ray.intersectObject(inner, true)[0];
     const bonnet = hit ? hit.point.clone().applyMatrix4(inverse).y : bounds.max.y * 0.7;
     this.bonnetEye.set(nose, bonnet + 0.36, 0);
+    // before the reflections take their copy of each material's hooks
+    for (const lamp of [this.car.head, this.car.tail, ...(this.car.reverseLenses ?? [])]) if (lamp) emissiveSignal(lamp);
     this.reflections.attach(inner);
     this.flames?.dispose();
     this.flames = new ExhaustFlames(this.car.exhausts);

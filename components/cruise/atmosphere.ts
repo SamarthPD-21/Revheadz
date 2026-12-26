@@ -7,6 +7,8 @@ import { mulberry32, smoothstep } from "../../lib/cruise/noise";
 import { snapShadowFocus } from "../../lib/cruise/shadows";
 import { EnvWatch } from "./envWatch";
 import { EnvironmentFilter } from "./environmentFilter";
+import { BLOOM_SIGNAL } from "./emissiveBloom";
+import { sunBloomWeight } from "../../lib/cruise/bloom";
 
 const WINTER_SUN = new THREE.Color(0xc4d8ed);
 const WINTER_GROUND = new THREE.Color(0x9caebd);
@@ -53,6 +55,17 @@ function solarDirection(out: THREE.Vector3, hour: number, elevation: number): vo
   out.setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - elevation), THREE.MathUtils.degToRad(azimuth));
 }
 
+/** Marks the sun's disc, and nothing else in the sky, as a glow source. */
+function markSunDisc(sky: Sky, weight: THREE.IUniform<number>): void {
+  const material = sky.material;
+  material.uniforms.uSunBloom = weight;
+  material.uniforms.uBloomSignal = BLOOM_SIGNAL;
+  material.fragmentShader = "uniform float uSunBloom, uBloomSignal;\n" + material.fragmentShader.replace(
+    "gl_FragColor = vec4( retColor, 1.0 );",
+    "gl_FragColor = vec4( retColor, 1.0 - sundisk * uSunBloom * uBloomSignal );",
+  );
+}
+
 function setSky(sky: Sky, direction: THREE.Vector3, elevation: number, cloudy: number): void {
   const u = sky.material.uniforms;
   u.sunPosition.value.copy(direction);
@@ -94,6 +107,7 @@ export class Atmosphere {
   readonly moon = new THREE.DirectionalLight(0x9fb4ff, 0.2);
   readonly hemi = new THREE.HemisphereLight(0xbfd6ff, 0x3a3020, 1);
   private readonly sky = new Sky();
+  private readonly sunBloom = { value: 0 };
   private readonly night: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
   private readonly stars: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
   private readonly moonDisc: THREE.Mesh<THREE.CircleGeometry, THREE.ShaderMaterial>;
@@ -146,6 +160,7 @@ export class Atmosphere {
     this.cloudNoise.minFilter = this.cloudNoise.magFilter = THREE.LinearFilter;
     this.cloudNoise.needsUpdate = true;
     this.sky.scale.setScalar(4500);
+    markSunDisc(this.sky, this.sunBloom);
     const u = this.sky.material.uniforms;
     u.mieDirectionalG.value = 0.8;
     this.group.add(this.sky);
@@ -356,6 +371,8 @@ export class Atmosphere {
     solarDirection(this.sunDir, hour, elevation);
     const cloudy = current.cloud;
     setSky(this.sky, this.sunDir, elevation, cloudy);
+    // only a low disc, and only where the lens flare (which adds to the alpha) is not already lighting it
+    this.sunBloom.value = sunBloomWeight(elevation, cloudy);
 
     const day = smoothstep(-4, 8, elevation);
     const night = 1 - smoothstep(-9, -1, elevation);

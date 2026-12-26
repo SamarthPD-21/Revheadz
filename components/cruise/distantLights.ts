@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { mulberry32 } from "../../lib/cruise/noise";
 import { villageLots, type Landmark } from "../../lib/cruise/landmarks";
 import type { Landscape } from "../../lib/cruise/terrain";
+import { emitAdditive } from "./emissiveBloom";
 
 const CAPACITY = 64;
 const CELL = 400;
@@ -37,12 +38,15 @@ export class DistantLights {
         gl_PointSize=clamp(px,${MIN_PX.toFixed(1)},110.0); gl_Position=projectionMatrix*eye; }`,
       fragmentShader: `uniform float power; varying vec3 vColor; varying float vFade;
         void main(){ vec2 p=gl_PointCoord*2.0-1.0; float r2=dot(p,p); if(r2>=1.0) discard; float a=exp(-r2*5.0)*(1.0-r2);
-        gl_FragColor=vec4(vColor*a*vFade*power,1.0);
+        gl_FragColor=vec4(vColor*a*vFade*power,a*vFade*min(power,1.0));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         }`,
       vertexColors: true, toneMapped: false, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
     });
+    emitAdditive(material, 0.6);
+    // the alpha is only the glow mark here: the light adds its colour as it is
+    material.blendSrc = THREE.OneFactor;
     this.points = new THREE.Points(geometry, material);
     this.points.name = "distant lights";
     this.points.frustumCulled = false;

@@ -3,8 +3,13 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import type { Pass } from "three/examples/jsm/postprocessing/Pass.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { compileInSceneTarget, dropPostDepth, pinSceneTarget, sceneSampleCount, setSceneSamples } from "./composerTargets";
-import { GlowPass } from "./glowPass";
+import { BLOOM_SIGNAL, EmissiveBloom } from "./emissiveBloom";
 import { primeOutput, speedBlurOutputPass } from "./speedBlur";
+import { bloomLevels } from "../../lib/cruise/bloom";
+import type { QualityFeatures } from "../../lib/cruise/graphicsQuality";
+
+/** How strongly the glow is laid over the frame, for a strength of 1. */
+const GLOW_GAIN = 4;
 
 /** Stands in for the passes' fullscreen triangle while their programs compile; never drawn. */
 const QUAD = new THREE.PlaneGeometry(2, 2);
@@ -37,7 +42,7 @@ export function selectPipeline({ samples, width, height, glow, blur, scattering 
  */
 export class PostPipeline {
   readonly composer: EffectComposer;
-  readonly bloom: GlowPass;
+  readonly bloom = new EmissiveBloom();
   /** For shaders compiled after the warm-up; the scene supplies the states it can switch between. */
   variants: Variants = (compile) => compile();
   private readonly output = speedBlurOutputPass();
@@ -80,16 +85,16 @@ export class PostPipeline {
     this.composer.setPixelRatio(1);
     setSceneSamples(this.composer, samples);
     this.composer.addPass(new RenderPass(scene, camera));
-    this.bloom = new GlowPass(new THREE.Vector2(256, 256), 0.35, 0.55, 0.92);
-    dropPostDepth(this.composer, this.bloom);
+    dropPostDepth(this.composer);
     this.composer.addPass(this.bloom);
     this.output.uniforms.tBloom.value = this.bloom.texture;
     this.composer.addPass(this.output);
   }
 
   /** What the settings allow; speed blur counts as camera movement, so it goes with the shake. */
-  configure({ bloom, motionBlur, shake }: { bloom: boolean; motionBlur?: boolean; shake?: boolean }): void {
+  configure({ bloom, bloomTier, motionBlur, shake }: { bloom: boolean; bloomTier?: QualityFeatures["bloom"]; motionBlur?: boolean; shake?: boolean }): void {
     this.glowAllowed = bloom;
+    this.bloom.levels = bloomLevels(bloomTier);
     this.blurAllowed = (motionBlur ?? false) && (shake ?? true);
     if (this.unwarmed && this.composes()) void this.link();
   }
@@ -139,7 +144,7 @@ export class PostPipeline {
       return;
     }
     this.bloom.enabled = this.glowAllowed;
-    this.output.uniforms.glow.value = this.glowAllowed ? 1 : 0;
+    this.output.uniforms.glow.value = this.glowAllowed ? this.glowAmount() : 0;
     this.output.uniforms.amount.value = 0;
     pinSceneTarget(this.composer);
     this.composer.render(0);
@@ -151,7 +156,7 @@ export class PostPipeline {
     const glow = this.glowAllowed && this.bloom.strength > 0.02;
     this.output.uniforms.amount.value = amount;
     this.bloom.enabled = glow;
-    this.output.uniforms.glow.value = glow ? 1 : 0;
+    this.output.uniforms.glow.value = glow ? this.glowAmount() : 0;
     let scattering = false;
     for (let i = 0; i < this.scattering.length; i++) scattering ||= this.scattering[i].enabled;
     const frame = this.frame;
@@ -163,8 +168,14 @@ export class PostPipeline {
     this.composed = !this.linking && selectPipeline(frame) === "composer";
     if (this.composed) {
       pinSceneTarget(this.composer);
+      BLOOM_SIGNAL.value = glow ? 1 : 0;
       this.composer.render(dt);
+      BLOOM_SIGNAL.value = 0;
     } else this.renderer.render(this.scene, this.camera);
+  }
+
+  private glowAmount(): number {
+    return this.bloom.strength * this.bloom.gain * GLOW_GAIN;
   }
 
   /** The samples and passes of the last frame drawn; allocates, call only when reporting. */
@@ -219,13 +230,11 @@ export class PostPipeline {
     const previous = renderer.getRenderTarget();
     const { bloom, output } = this;
     const glow = new THREE.Group();
-    for (const material of [bloom.materialHighPassFilter, ...bloom.separableBlurMaterials, bloom.compositeMaterial]) {
-      glow.add(new THREE.Mesh(QUAD, material));
-    }
+    for (const material of bloom.materials) glow.add(new THREE.Mesh(QUAD, material));
     primeOutput(renderer, output, this.composer);
     const pending: Promise<unknown>[] = [];
     try {
-      renderer.setRenderTarget(bloom.renderTargetBright);
+      renderer.setRenderTarget(bloom.targets[0]);
       pending.push(renderer.compileAsync(glow, this.camera));
       renderer.setRenderTarget(null);
       pending.push(renderer.compileAsync(new THREE.Mesh(QUAD, output.material), this.camera));

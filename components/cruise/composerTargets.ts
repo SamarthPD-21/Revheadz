@@ -1,6 +1,5 @@
 import type * as THREE from "three";
 import type { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
-import type { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 
 /** The most samples, up to `most`, an RGBA16F renderbuffer really takes here; 0 if it cannot be multisampled. */
 export function sceneSampleCount(gl: WebGL2RenderingContext, most = 4): number {
@@ -29,15 +28,9 @@ export function pinSceneTarget(composer: EffectComposer): void {
   composer.writeBuffer = composer.renderTarget1;
 }
 
-/** Fullscreen passes never depth-test, so the ping-pong target and the bloom chain need no depth buffer. Call before the first render. */
-export function dropPostDepth(composer: EffectComposer, bloom: UnrealBloomPass): void {
-  const targets = [
-    composer.renderTarget1,
-    bloom.renderTargetBright,
-    ...bloom.renderTargetsHorizontal,
-    ...bloom.renderTargetsVertical,
-  ];
-  for (const t of targets) t.depthBuffer = false;
+/** Fullscreen passes never depth-test, so the ping-pong target needs no depth buffer. Call before the first render. */
+export function dropPostDepth(composer: EffectComposer): void {
+  composer.renderTarget1.depthBuffer = false;
 }
 
 /** Programs differ between the canvas and the HDR scene target, so warm the one the game draws into. */

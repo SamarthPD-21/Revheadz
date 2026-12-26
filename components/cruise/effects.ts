@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { emitAdditive, preserveSignal } from "./emissiveBloom";
 
 /**
  * Skid marks: dark rubber left on the road where a tyre slides or spins (or ruts torn in the
@@ -367,9 +368,10 @@ export class ExhaustFlames {
 
   constructor(outlets: readonly ExhaustOutlet[]) {
     this.geometry = new THREE.PlaneGeometry(1, 1, 1, 8);
-    this.coreMat = makeFlameMaterial(true);
+    this.coreMat = preserveSignal(makeFlameMaterial(true));
     this.outerMat = makeFlameMaterial(false);
-    this.burstMat = makeBurstMaterial();
+    // the flash at the mouth glows
+    this.burstMat = emitAdditive(makeBurstMaterial(), 0.6);
     const center = new THREE.Vector3();
     for (const outlet of outlets) center.add(outlet.position);
     if (outlets.length > 0) center.multiplyScalar(1 / outlets.length);
