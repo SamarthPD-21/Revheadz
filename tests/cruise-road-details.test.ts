@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { Group, InstancedMesh, Matrix4, Mesh, Vector3 } from "three";
-import { RoadDetails } from "../components/cruise/roadDetails";
+import { RoadDetails, RoadsideDecor, showDecor } from "../components/cruise/roadDetails";
+import { type RoadsideProp } from "../lib/cruise/roadsideProps";
 import { type RoadPoint } from "../lib/cruise/road";
 
 const at = (s: number): RoadPoint => ({ x: s, y: s * 0.05, z: 0, heading: 0, curvature: 1 / 80, grade: 0.05, bank: 0.04, s, halfWidth: 4.2 });
@@ -53,4 +54,51 @@ it("builds occasional highway gantries and omits bridge joints on ordinary groun
     else if (o instanceof Mesh) o.geometry.dispose();
   });
   details.dispose();
+});
+
+it("lays decoration into shared, reused batches with cheaper far shapes and conservative bounds", () => {
+  const decor = new RoadsideDecor();
+  const prop = (s: number): RoadsideProp => ({ family: "stones", s, x: s, y: 1, z: 7, pitch: 0, yaw: 0, roll: 0, spin: 0.4, scale: 1.1, height: 0.9, color: [0.9, 0.8, 0.7] });
+  const a = new Group(), b = new Group();
+  const first = decor.build(a, 0, 100, [prop(10), prop(90)]);
+  decor.build(b, 100, 200, [prop(120)]);
+  const mesh = a.getObjectByName("verge stones") as InstancedMesh;
+  const distant = a.getObjectByName("distant verge stones") as InstancedMesh;
+  const other = b.getObjectByName("verge stones") as InstancedMesh;
+  expect(a.getObjectByName("drainage grates")).toBeUndefined();
+  expect([mesh.visible, distant.visible]).toEqual([false, false]);
+  expect(mesh.material).toBe(other.material);
+  expect(distant.material).toBe(other.material);
+  expect(mesh.geometry).toBe(other.geometry);
+  expect(mesh.instanceColor).toBeTruthy();
+  expect(distant.geometry.getAttribute("position").count).toBeLessThan(mesh.geometry.getAttribute("position").count);
+  const x = (m: InstancedMesh) => {
+    const matrix = new Matrix4();
+    return m.visible ? Array.from({ length: m.count }, (_, i) => (m.getMatrixAt(i, matrix), matrix.elements[12])) : [];
+  };
+  showDecor(first, 5, 1);
+  expect([x(mesh), x(distant)]).toEqual([[10], [90]]);
+  showDecor(first, 50, 1);
+  expect([x(mesh), x(distant)]).toEqual([[10, 90], []]);
+  // behind the car the same limits apply
+  showDecor(first, 100, 1);
+  expect([x(mesh), x(distant)]).toEqual([[90], [10]]);
+  showDecor(first, 150, 1);
+  expect([x(mesh), x(distant)]).toEqual([[90], []]);
+  showDecor(first, 50, 0);
+  expect([x(mesh), x(distant)]).toEqual([[], []]);
+  for (const sphere of [mesh.boundingSphere!, distant.boundingSphere!]) {
+    expect(sphere.containsPoint(new Vector3(10, 1, 7))).toBe(true);
+    expect(sphere.containsPoint(new Vector3(90, 1, 7))).toBe(true);
+  }
+  decor.release(first);
+  expect(a.children).toHaveLength(0);
+  const again = decor.build(new Group(), 200, 300, [prop(250)]);
+  expect(again[0].near).toBe(mesh);
+  showDecor(again, 250, 1);
+  expect(mesh.count).toBe(1);
+  expect(mesh.boundingSphere!.containsPoint(new Vector3(250, 1, 7))).toBe(true);
+  expect(decor.created).toBe(2);
+  decor.release(again);
+  decor.dispose();
 });

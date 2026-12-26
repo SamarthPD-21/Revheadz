@@ -1,5 +1,8 @@
 import type { CameraFade } from "./cameraFade";
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { BufferPool } from "../../lib/cruise/streaming";
+import { DECOR_RADIUS, FAMILY_TIER, SIMPLE_BEYOND, familyCapacity, type RoadsideFamily, type RoadsideProp } from "../../lib/cruise/roadsideProps";
 import { JOINT_SPACING, RUMBLE_SPACING, rumbleContact } from "../../lib/cruise/roadFeel";
 import { bankOf, surfaceY, type RoadPoint } from "../../lib/cruise/road";
 
@@ -132,5 +135,225 @@ export class RoadDetails {
     this.box.dispose();
     this.joint.dispose(); this.strip.dispose(); this.metal.dispose();
     this.sign.map?.dispose(); this.sign.dispose();
+  }
+}
+
+/** One chunk's share of a family, with every instance kept aside so only those in reach are drawn. */
+export interface DecorBatch {
+  family: RoadsideFamily;
+  /** Ascending. */
+  stations: number[];
+  matrices: Float32Array;
+  colors: Float32Array;
+  near: THREE.InstancedMesh;
+  /** The simpler shapes; a fixture's batch has none, and its visibility is not ours to set. */
+  far?: THREE.InstancedMesh;
+  /** Fixture instances at the front of `near`, always drawn. */
+  base: number;
+  /** What is in the buffers now: drawn from `lo` to `hi`, in the full shape from `nearLo` to `nearHi`. */
+  lo: number;
+  nearLo: number;
+  nearHi: number;
+  hi: number;
+}
+
+export function decorBatch(family: RoadsideFamily, stations: number[], matrices: Float32Array, colors: Float32Array, near: THREE.InstancedMesh, far?: THREE.InstancedMesh, base = 0): DecorBatch {
+  return { family, stations, matrices, colors, near, far, base, lo: -1, nearLo: -1, nearHi: -1, hi: -1 };
+}
+
+/** Copies the kept instances `from`..`to` into a mesh's slots from `at`; returns the next free slot. */
+function copyInstances(batch: DecorBatch, from: number, to: number, mesh: THREE.InstancedMesh, at: number): number {
+  const matrices = mesh.instanceMatrix.array, colors = mesh.instanceColor!.array;
+  for (let i = from; i < to; i++, at++) {
+    for (let k = 0; k < 16; k++) matrices[at * 16 + k] = batch.matrices[i * 16 + k];
+    for (let k = 0; k < 3; k++) colors[at * 3 + k] = batch.colors[i * 3 + k];
+  }
+  return at;
+}
+
+function commit(mesh: THREE.InstancedMesh, count: number): void {
+  mesh.count = count;
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.instanceColor!.needsUpdate = true;
+}
+
+/**
+ * Draws the instances within the tier's reach of the car's station, ahead and behind, in the
+ * simpler shape past `SIMPLE_BEYOND`. Buffers are rewritten only when that set changes. Allocates nothing.
+ */
+export function showDecor(batches: readonly DecorBatch[], carS: number, tier: number): void {
+  for (const batch of batches) {
+    const { stations, near, far } = batch;
+    const on = tier >= FAMILY_TIER[batch.family];
+    const reach = DECOR_RADIUS[tier];
+    let lo = 0;
+    if (on) while (lo < stations.length && stations[lo] < carS - reach) lo++;
+    let hi = lo;
+    if (on) while (hi < stations.length && stations[hi] <= carS + reach) hi++;
+    let nearLo = lo, nearHi = hi;
+    if (far) {
+      while (nearLo < hi && stations[nearLo] < carS - SIMPLE_BEYOND) nearLo++;
+      nearHi = nearLo;
+      while (nearHi < hi && stations[nearHi] <= carS + SIMPLE_BEYOND) nearHi++;
+    }
+    if (lo !== batch.lo || nearLo !== batch.nearLo || nearHi !== batch.nearHi || hi !== batch.hi) {
+      batch.lo = lo; batch.nearLo = nearLo; batch.nearHi = nearHi; batch.hi = hi;
+      commit(near, copyInstances(batch, nearLo, nearHi, near, batch.base));
+      if (far) commit(far, copyInstances(batch, nearHi, hi, far, copyInstances(batch, lo, nearLo, far, 0)));
+    }
+    // set every time: the chunk's own distance rule shows all its meshes again
+    if (far) {
+      near.visible = near.count > 0;
+      far.visible = far.count > 0;
+    }
+  }
+}
+
+/** Writes a prop into a slot of an instanced mesh whose chunk stands at `origin`. */
+export function propWriter(origin: THREE.Vector3): (mesh: THREE.InstancedMesh, index: number, prop: RoadsideProp) => void {
+  const matrix = new THREE.Matrix4();
+  const lay = new THREE.Quaternion();
+  const spin = new THREE.Quaternion();
+  const up = new THREE.Vector3(0, 1, 0);
+  const position = new THREE.Vector3();
+  const scale = new THREE.Vector3();
+  const euler = new THREE.Euler();
+  const color = new THREE.Color();
+  return (mesh, index, prop) => {
+    position.set(prop.x - origin.x, prop.y - origin.y, prop.z - origin.z);
+    lay.setFromEuler(euler.set(prop.pitch, prop.yaw, prop.roll, "YXZ")).multiply(spin.setFromAxisAngle(up, prop.spin));
+    mesh.setMatrixAt(index, matrix.compose(position, lay, scale.set(prop.scale, prop.height, prop.scale)));
+    mesh.setColorAt(index, color.setRGB(...prop.color));
+  };
+}
+
+type DecorKind = "stones" | "grates";
+const DECOR_NAME: Record<DecorKind, string> = { stones: "verge stones", grates: "drainage grates" };
+/** Idle batches kept per family: a few more than the road pieces alive at once. */
+const DECOR_POOL = 24;
+
+function stoneGeometry(): THREE.BufferGeometry {
+  const stone = (radius: number, x: number, z: number, turn: number) =>
+    new THREE.DodecahedronGeometry(radius, 0).scale(1, 0.62, 0.85).rotateY(turn).translate(x, radius * 0.18, z);
+  const parts = [stone(0.27, 0, -0.12, 0.3), stone(0.18, 0.23, 0.25, 1.4), stone(0.13, -0.24, 0.27, 2.2)];
+  const merged = mergeGeometries(parts);
+  parts.forEach((part) => part.dispose());
+  return merged;
+}
+
+function grateGeometry(): THREE.BufferGeometry {
+  const box = (w: number, x: number, z: number, d: number) => new THREE.BoxGeometry(w, 0.035, d).translate(x, 0.018, z);
+  const parts = [box(0.05, -0.185, 0, 0.8), box(0.05, 0.185, 0, 0.8), ...[-0.375, -0.225, -0.075, 0.075, 0.225, 0.375].map((z) => box(0.32, 0, z, 0.05))];
+  const merged = mergeGeometries(parts);
+  parts.forEach((part) => part.dispose());
+  return merged;
+}
+
+interface DecorBuffers {
+  near: THREE.InstancedMesh;
+  far: THREE.InstancedMesh;
+  matrices: Float32Array;
+  colors: Float32Array;
+}
+
+/** The small things along the verge: two families, each one shared shape and material, in pooled batches. */
+export class RoadsideDecor {
+  /** Batches ever made (the rest of the time they are reused). */
+  created = 0;
+  private readonly materials: Record<DecorKind, THREE.MeshStandardMaterial> = {
+    stones: new THREE.MeshStandardMaterial({ color: 0x8d877b, roughness: 1, flatShading: true }),
+    grates: new THREE.MeshStandardMaterial({ color: 0x4b4f50, roughness: 0.7, metalness: 0.45 }),
+  };
+  private readonly near: Record<DecorKind, THREE.BufferGeometry> = { stones: stoneGeometry(), grates: grateGeometry() };
+  private readonly far: Record<DecorKind, THREE.BufferGeometry> = {
+    stones: new THREE.TetrahedronGeometry(0.4, 0).scale(1, 0.55, 1).translate(0, 0.05, 0),
+    grates: new THREE.BoxGeometry(0.42, 0.035, 0.8).translate(0, 0.018, 0),
+  };
+  private readonly pools: Record<DecorKind, BufferPool<DecorBuffers>> = { stones: this.pool("stones"), grates: this.pool("grates") };
+  private readonly lent = new Map<THREE.InstancedMesh, DecorBuffers>();
+
+  constructor() {
+    for (const geometry of Object.values(this.far)) geometry.userData.simple = true;
+  }
+
+  get pooled(): number { return this.pools.stones.size + this.pools.grates.size; }
+
+  private pool(kind: DecorKind): BufferPool<DecorBuffers> {
+    const capacity = familyCapacity(kind, 100);
+    const make = (geometry: THREE.BufferGeometry, name: string) => {
+      const mesh = new THREE.InstancedMesh(geometry, this.materials[kind], capacity);
+      mesh.name = name;
+      mesh.receiveShadow = true;
+      mesh.setColorAt(0, new THREE.Color(1, 1, 1));
+      return mesh;
+    };
+    return new BufferPool<DecorBuffers>(() => {
+      this.created++;
+      return {
+        near: make(this.near[kind], DECOR_NAME[kind]),
+        far: make(this.far[kind], `distant ${DECOR_NAME[kind]}`),
+        matrices: new Float32Array(capacity * 16),
+        colors: new Float32Array(capacity * 3),
+      };
+    }, ({ near, far }) => { near.dispose(); far.dispose(); }, DECOR_POOL);
+  }
+
+  /** Fills and adds this stretch's batches, hidden until `showDecor`. Props arrive in station order. */
+  build(group: THREE.Group, start: number, end: number, props: readonly RoadsideProp[]): DecorBatch[] {
+    const write = propWriter(group.position);
+    const batches: DecorBatch[] = [];
+    for (const kind of ["stones", "grates"] as const) {
+      const mine = props.filter((p) => p.family === kind && p.s >= start && p.s < end);
+      if (!mine.length) continue;
+      const buffers = this.pools[kind].acquire();
+      const { near, far, matrices, colors } = buffers;
+      mine.length = Math.min(mine.length, near.instanceMatrix.count);
+      mine.forEach((prop, i) => write(near, i, prop));
+      matrices.set(near.instanceMatrix.array);
+      colors.set(near.instanceColor!.array);
+      // bounds cover the whole stretch, whichever instances are drawn
+      near.count = mine.length;
+      near.computeBoundingSphere();
+      near.boundingSphere!.radius += 0.5;
+      far.boundingSphere = near.boundingSphere!.clone();
+      near.count = far.count = 0;
+      near.visible = far.visible = false;
+      group.add(near, far);
+      this.lent.set(near, buffers);
+      batches.push(decorBatch(kind, mine.map((p) => p.s), matrices, colors, near, far));
+    }
+    return batches;
+  }
+
+  /** Takes a stretch's batches back for reuse (fixture batches are the chunk's own to free). */
+  release(batches: readonly DecorBatch[]): void {
+    for (const batch of batches) {
+      const buffers = this.lent.get(batch.near);
+      if (!buffers) continue;
+      this.lent.delete(batch.near);
+      buffers.near.removeFromParent();
+      buffers.far.removeFromParent();
+      this.pools[batch.family as DecorKind].release(buffers);
+    }
+  }
+
+  shaderSamples(group: THREE.Group, geometry: THREE.BufferGeometry): void {
+    for (const material of Object.values(this.materials)) {
+      const mesh = new THREE.InstancedMesh(geometry, material, 1);
+      mesh.setColorAt(0, new THREE.Color(1, 1, 1));
+      mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+      group.add(mesh);
+    }
+  }
+
+  dispose(): void {
+    this.pools.stones.dispose();
+    this.pools.grates.dispose();
+    for (const kind of ["stones", "grates"] as const) {
+      this.near[kind].dispose();
+      this.far[kind].dispose();
+      this.materials[kind].dispose();
+    }
   }
 }

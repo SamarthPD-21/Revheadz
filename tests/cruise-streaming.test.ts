@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as THREE from "three";
 import { Vector3, Matrix4 } from "three";
-import { mergeVerticesSteps, runSlice, sceneryBand } from "../lib/cruise/streaming";
+import { BufferPool, mergeVerticesSteps, runSlice, sceneryBand } from "../lib/cruise/streaming";
 import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { snapShadowFocus } from "../lib/cruise/shadows";
 import { World } from "../components/cruise/world";
@@ -141,5 +141,23 @@ describe("shadow grid", () => {
     const c = snapShadowFocus(origin.clone().add(drift.multiplyScalar(2)), dir, 96, 1024, new Vector3()).applyMatrix4(inverse);
     expect(c.x - a.x).toBeCloseTo(texel, 9);
     expect(c.y - a.y).toBeCloseTo(-texel, 9);
+  });
+});
+
+describe("buffer pool", () => {
+  it("hands back released buffers and drops what it cannot hold", () => {
+    let made = 0;
+    const dropped: number[] = [];
+    const pool = new BufferPool(() => ++made, (n) => dropped.push(n), 2);
+    const [a, b, c] = [pool.acquire(), pool.acquire(), pool.acquire()];
+    pool.release(a); pool.release(b); pool.release(c);
+    expect(dropped).toEqual([c]);
+    expect(pool.size).toBe(2);
+    expect([pool.acquire(), pool.acquire()].sort()).toEqual([a, b]);
+    expect(made).toBe(3);
+    pool.release(a);
+    pool.dispose();
+    expect(dropped).toEqual([c, a]);
+    expect(pool.size).toBe(0);
   });
 });

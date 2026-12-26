@@ -9,6 +9,22 @@ export function runSlice(work: Iterator<unknown>, budgetMs: number, now = () => 
   return false;
 }
 
+/** Keeps released buffers for the next build, up to `capacity`; the rest are dropped. */
+export class BufferPool<T> {
+  private readonly free: T[] = [];
+  constructor(private readonly create: () => T, private readonly drop: (item: T) => void, private readonly capacity: number) {}
+  get size(): number { return this.free.length; }
+  acquire(): T { return this.free.pop() ?? this.create(); }
+  release(item: T): void {
+    if (this.free.length < this.capacity) this.free.push(item);
+    else this.drop(item);
+  }
+  dispose(): void {
+    for (const item of this.free) this.drop(item);
+    this.free.length = 0;
+  }
+}
+
 export const SCENERY_CELL = 20;
 export const SCENERY_LOOKAHEAD = 24;
 

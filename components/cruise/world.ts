@@ -1,5 +1,6 @@
 import { CameraFade } from "./cameraFade";
-import { RoadDetails } from "./roadDetails";
+import { RoadDetails, RoadsideDecor, decorBatch, propWriter, showDecor, type DecorBatch } from "./roadDetails";
+import { DECOR_RADIUS, decorTier, familyCapacity, roadsideSteps, weathering, type RoadsideSite } from "../../lib/cruise/roadsideProps";
 import { RoadReflection } from "./roadReflection";
 import { roadSurfaceAt } from "../../lib/cruise/roadFeel";
 import { AcousticChunk, type AcousticSample } from "../../lib/cruise/acoustics";
@@ -371,6 +372,7 @@ export class World {
   readonly cameraFade = new CameraFade();
   readonly roadReflection = new RoadReflection();
   private readonly roadDetails: RoadDetails;
+  private readonly decor = new RoadsideDecor();
   private readonly highwayMat: THREE.MeshStandardMaterial;
   private readonly roadMat: THREE.MeshStandardMaterial;
   /** The same road with a solid centre line, for the bends. */
@@ -876,6 +878,8 @@ export class World {
     }
     for (const material of [...this.chevronMats, this.signPostMat, this.poleMat, this.postMat, this.reflectorMat, this.railMat, this.wallMats.jersey]) {
       const mesh = new THREE.InstancedMesh(geometry, material, 1);
+      // posts and poles are tinted one by one, which needs its own program
+      if (material === this.poleMat || material === this.postMat) mesh.setColorAt(0, new THREE.Color(1, 1, 1));
       mesh.frustumCulled = false;
       group.add(mesh);
     }
@@ -897,6 +901,7 @@ export class World {
     plainDepth.frustumCulled = false;
     group.add(plainDepth);
     this.roadDetails.shaderSamples(group, geometry);
+    this.decor.shaderSamples(group, geometry);
     const wires = new THREE.LineSegments(geometry, this.wireMat);
     wires.frustumCulled = false;
     group.add(wires);
@@ -1559,13 +1564,7 @@ export class World {
     const last = Math.floor((carS + 1500) / (CHUNK * STEP));
     for (const [c, g] of this.chunks) {
       if (c < first || c > last) {
-        this.group.remove(g);
-        // the posts share one geometry between every piece of road: free only this piece's own
-        g.traverse((o) => {
-          if (o instanceof THREE.InstancedMesh) o.dispose();
-          else if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments) o.geometry.dispose();
-        });
-        this.chunks.delete(c);
+        this.evictChunk(c, g);
       } else {
         const distant = Math.abs(c * CHUNK * STEP - carS) > (this.range.ring > 3 ? 1000 : 400);
         if (g.userData.distant !== distant) {
@@ -1577,14 +1576,38 @@ export class World {
       }
     }
     if (this.chunkWork && (this.chunkWork.index < first || this.chunkWork.index > last)) this.chunkWork = null;
-    for (let c = first; c <= last; c++) if (!this.chunks.has(c)) {
-      if (warming) this.buildChunk(c);
-      else {
-        this.chunkWork ??= { index: c, work: this.buildChunkSteps(c) };
-        if (runSlice(this.chunkWork.work, 0.8)) this.chunkWork = null;
-        break;
-      }
+    const tier = decorTier(this.range.ring);
+    if (warming) {
+      this.chunkWork = null;
+      for (let c = this.nextChunk(first, last, carS, tier); c !== null; c = this.nextChunk(first, last, carS, tier)) this.buildChunk(c);
+    } else {
+      const c = this.chunkWork ? null : this.nextChunk(first, last, carS, tier);
+      if (c !== null) this.chunkWork = { index: c, work: this.buildChunkSteps(c) };
+      if (this.chunkWork && runSlice(this.chunkWork.work, 0.8)) this.chunkWork = null;
     }
+    for (const g of this.chunks.values()) showDecor(g.userData.decor as DecorBatch[], carS, tier);
+  }
+
+  /** The next piece of road to build: a missing one, else one in reach that lacks this tier's decoration. */
+  private nextChunk(first: number, last: number, carS: number, tier: number): number | null {
+    for (let c = first; c <= last; c++) if (!this.chunks.has(c)) return c;
+    const length = CHUNK * STEP;
+    for (let c = first; c <= last; c++) {
+      if (this.chunks.get(c)!.userData.decorTier >= tier) continue;
+      if (Math.max(c * length - carS, carS - (c + 1) * length) <= DECOR_RADIUS[tier]) return c;
+    }
+    return null;
+  }
+
+  private evictChunk(c: number, g: THREE.Group): void {
+    this.group.remove(g);
+    this.decor.release((g.userData.decor ?? []) as DecorBatch[]);
+    // the posts share one geometry between every piece of road: free only this piece's own
+    g.traverse((o) => {
+      if (o instanceof THREE.InstancedMesh) o.dispose();
+      else if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments) o.geometry.dispose();
+    });
+    this.chunks.delete(c);
   }
 
   sampleAcoustics(x: number, y: number, z: number, out: AcousticSample): void {
@@ -1940,6 +1963,8 @@ export class World {
       return { x, y, z, heading: p.heading, side };
     };
     const poles = new THREE.InstancedMesh(this.poleGeo, this.poleMat, 4);
+    const tint = new THREE.Color();
+    poles.setColorAt(0, tint.setRGB(1, 1, 1));
     const wires: number[] = [];
     let np2 = 0;
     for (let i = 0; i < CHUNK; i += 25) {
@@ -1948,6 +1973,8 @@ export class World {
       if (!a) continue;
       m4s.makeRotationY(-a.heading);
       m4s.setPosition(a.x - ox, a.y - oy, a.z - oz);
+      const age = weathering(this.land.seed, sAt, a.side as 1 | -1);
+      poles.setColorAt(np2, tint.setRGB(age, age * 0.97, age * 0.94));
       poles.setMatrixAt(np2++, m4s);
       // three wires to the next pole, sagging about half a metre
       const b = poleAt(sAt + 50);
@@ -1975,8 +2002,12 @@ export class World {
     }
 
     // a post on each side every 50 m, with a reflector facing the traffic (none where there's a rail)
-    const posts = new THREE.InstancedMesh(this.postGeo, this.postMat, 4);
+    // (room past the four mandatory posts for the weathered markers)
+    const posts = new THREE.InstancedMesh(this.postGeo, this.postMat, 4 + familyCapacity("markers", CHUNK * STEP));
+    posts.name = "delineators";
+    posts.setColorAt(0, tint.setRGB(1, 1, 1));
     const refl = new THREE.InstancedMesh(this.reflectorGeo, this.reflectorMat, 4);
+    refl.name = "delineator reflectors";
     const m4 = new THREE.Matrix4();
     let n = 0;
     for (let i = 0; i < CHUNK; i += 25) {
@@ -1989,6 +2020,8 @@ export class World {
         m4.makeRotationY(-p.heading);
         m4.setPosition(p.x + rx * d - ox, groundAt(p, d) - oy, p.z + rz * d - oz);
         posts.setMatrixAt(n, m4);
+        const age = weathering(this.land.seed, (i0 + i) * STEP, side);
+        posts.setColorAt(n, tint.setRGB(age, age * 0.98, age * 0.95));
         m4.elements[13] -= 0.17;
         refl.setMatrixAt(n, m4);
         n++;
@@ -2008,6 +2041,35 @@ export class World {
       }
     }
     group.userData.acoustics = new AcousticChunk(new Float32Array(deck), new Float32Array(cutting), new Float32Array(obstacles));
+    const site: RoadsideSite = {
+      at: (s) => road.at(s),
+      bridge: elevated,
+      barrier: (s, side) => s >= 0 && rails.has(s, side),
+      clear,
+      ground: groundAt,
+      terrain: (x, z) => this.footing.groundY(x, z).y,
+    };
+    const start = i0 * STEP, end = (i0 + CHUNK) * STEP;
+    const tier = decorTier(this.range.ring);
+    const props = tier ? yield* roadsideSteps(this.land.seed, start, end, site, tier) : [];
+    // nothing below yields, so an abandoned build never holds a pooled batch
+    const old = this.chunks.get(c);
+    if (old) this.evictChunk(c, old);
+    const decor = this.decor.build(group, start, end, props);
+    const markers = props.filter((p) => p.family === "markers").slice(0, posts.instanceMatrix.count - n);
+    if (markers.length) {
+      const write = propWriter(group.position);
+      markers.forEach((prop, i) => write(posts, n + i, prop));
+      const matrices = posts.instanceMatrix.array.slice(n * 16, (n + markers.length) * 16) as Float32Array;
+      const colors = posts.instanceColor!.array.slice(n * 3, (n + markers.length) * 3) as Float32Array;
+      // bounds cover the markers however many are showing
+      posts.count = n + markers.length;
+      posts.computeBoundingSphere();
+      posts.count = n;
+      decor.push(decorBatch("markers", markers.map((p) => p.s), matrices, colors, posts, undefined, n));
+    }
+    group.userData.decor = decor;
+    group.userData.decorTier = tier;
     this.group.add(group);
     this.chunks.set(c, group);
     return group;
@@ -2023,6 +2085,7 @@ export class World {
       if (o instanceof THREE.Mesh) o.geometry.dispose();
     });
     this.roadDetails.dispose();
+    this.decor.dispose();
     this.roadMarkings.forEach((mask) => mask.dispose());
     this.postGeo.dispose();
     this.reflectorGeo.dispose();
