@@ -1,0 +1,272 @@
+import * as THREE from "three";
+import { DETAIL_KINDS, NOMINAL_ROUGHNESS, albedoSlices, buildDetail, buildRoadAlbedo, detailSlices, type DetailKind } from "../../lib/cruise/surfaceNoise";
+
+/** 0: baked albedo only (no extra texture fetch). 1: 256×512 road, 128² props. 2: 512×1024, 256². */
+export type DetailTier = 0 | 1 | 2;
+
+export const detailTier = (ring: number): DetailTier => (ring <= 3 ? 0 : ring === 4 ? 1 : 2);
+
+export const ALBEDO_WIDTH = 512;
+export const ALBEDO_HEIGHT = 1024;
+
+const SIZE: Record<1 | 2, { road: [number, number]; prop: [number, number] }> = {
+  1: { road: [256, 512], prop: [128, 128] },
+  2: { road: [512, 1024], prop: [256, 256] },
+};
+
+/** Albedo change per unit of roughness away from nominal: pits and checks are darker, bright spangles smoother. */
+const PROP_TINT: Record<Exclude<DetailKind, "road">, number> = { concrete: -0.9, metal: -0.6, timber: -0.8 };
+
+export interface DetailOptions {
+  /** Props: tiles a metre. Meshes carry uv in metres; instanced boxes are measured from their size. */
+  scale?: number;
+  /** Road: index into SEASONS; snow lies over the detail. */
+  season?: { value: number };
+  /** Road: this road's marking mask (white paint on black, the road's own uv); paint takes no detail. */
+  markings?: THREE.Texture;
+}
+
+/** The concrete shoulder kerb: its extent in road u (mirrored on both sides) and its colour. */
+const KERB_U = [0.075, 0.098] as const;
+const KERB_COLOUR = new THREE.Color().setRGB(134 / 255, 132 / 255, 122 / 255, THREE.SRGBColorSpace);
+/** Concrete tiles across a unit of road u (20 m of shoulder) and along a unit of v (12 m), 0.6 m each. */
+const KERB_TILES = [20 / 0.6, 12 / 0.6] as const;
+
+const FRAME = `
+  uniform sampler2D uSurfaceDetail;
+  mat3 surfaceFrame(vec3 eye, vec3 n, vec2 uv) {
+    vec3 q0 = dFdx(eye), q1 = dFdy(eye);
+    vec2 st0 = dFdx(uv), st1 = dFdy(uv);
+    vec3 q1perp = cross(q1, n), q0perp = cross(n, q0);
+    vec3 t = q1perp * st0.x + q0perp * st1.x;
+    vec3 b = q1perp * st0.y + q0perp * st1.y;
+    float det = max(dot(t, t), dot(b, b));
+    float unit = det == 0.0 ? 0.0 : inversesqrt(det);
+    return mat3(t * unit, b * unit, n);
+  }`;
+
+const bend = (sample: string, uv: string, strength: string) => `
+  {
+    vec2 bent = (${sample}.rg * 2.0 - 1.0) * (${strength});
+    vec3 detailNormal = vec3(bent, sqrt(max(0.0, 1.0 - dot(bent, bent))));
+    normal = normalize(surfaceFrame(-vViewPosition, normal, ${uv}) * detailNormal);
+  }`;
+
+function data(width: number, height: number, pixels: Uint8Array<ArrayBuffer>, wrapS: THREE.Wrapping, anisotropy: number): THREE.DataTexture {
+  const t = new THREE.DataTexture(pixels, width, height, THREE.RGBAFormat);
+  t.colorSpace = THREE.NoColorSpace;
+  t.wrapS = wrapS;
+  t.wrapT = THREE.RepeatWrapping;
+  t.generateMipmaps = true;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.magFilter = THREE.LinearFilter;
+  t.anisotropy = anisotropy;
+  t.needsUpdate = true;
+  return t;
+}
+
+/**
+ * The generated surface maps and the shader hooks that read them. One set is shared by every
+ * material; it is built a slice at a time and rebuilt only when the tier changes.
+ */
+export class SurfaceDetail {
+  private tier: DetailTier = 1;
+  private builtTier: DetailTier = 0;
+  private readonly flat = {} as Record<DetailKind, THREE.DataTexture>;
+  private readonly uniforms = {} as Record<DetailKind, { value: THREE.DataTexture }>;
+  private readonly materials = new Set<THREE.Material>();
+  private albedoWork: Generator<void, void> | null = null;
+  private albedoLeft = 0;
+  private detailWork: Generator<void, void> | null = null;
+  private detailLeft = 0;
+
+  /** `repaint`: each lays the road's generated base colour under its own markings. */
+  constructor(private readonly anisotropy: number, repaint: ((base: Uint8ClampedArray) => void)[] = []) {
+    for (const kind of DETAIL_KINDS) {
+      const pixel = new Uint8Array([128, 128, Math.round(NOMINAL_ROUGHNESS[kind] * 255), 255]);
+      this.flat[kind] = data(1, 1, pixel, THREE.ClampToEdgeWrapping, 1);
+      this.uniforms[kind] = { value: this.flat[kind] };
+    }
+    if (repaint.length) {
+      this.albedoWork = this.buildAlbedo(repaint);
+      this.albedoLeft = albedoSlices(ALBEDO_HEIGHT) + repaint.length;
+    }
+    this.queue();
+  }
+
+  /** Slices still to build (0: everything wanted is ready). */
+  get pending(): number {
+    return this.albedoLeft + this.detailLeft;
+  }
+
+  /** The built maps, road first; none on the lowest tier or before the first build ends. */
+  textures(): THREE.DataTexture[] {
+    return this.builtTier ? DETAIL_KINDS.map((kind) => this.uniforms[kind].value) : [];
+  }
+
+  /** At least one slice, then more until `budgetMs` is spent. */
+  step(budgetMs: number): void {
+    const start = performance.now();
+    while (this.albedoWork || this.detailWork) {
+      if (this.albedoWork) {
+        if (this.albedoWork.next().done) {
+          this.albedoWork = null;
+          this.albedoLeft = 0;
+        } else this.albedoLeft = Math.max(1, this.albedoLeft - 1);
+      } else if (this.detailWork!.next().done) {
+        this.detailWork = null;
+        this.detailLeft = 0;
+      } else this.detailLeft = Math.max(1, this.detailLeft - 1);
+      if (performance.now() - start >= budgetMs) return;
+    }
+  }
+
+  setTier(tier: DetailTier): void {
+    if (tier === this.tier) return;
+    const wasOn = this.tier > 0;
+    this.tier = tier;
+    this.queue();
+    if (tier === 0) this.free();
+    if (tier > 0 !== wasOn) for (const material of this.materials) material.needsUpdate = true;
+  }
+
+  apply(material: THREE.MeshStandardMaterial, kind: DetailKind, options: DetailOptions = {}): void {
+    this.materials.add(material);
+    const compile = material.onBeforeCompile;
+    const key = material.customProgramCacheKey();
+    const scale = options.scale ?? 1;
+    material.customProgramCacheKey = () => `${key}:surface:${kind}:${scale}:${!!options.markings}:${this.tier > 0}`;
+    material.onBeforeCompile = (shader, renderer) => {
+      compile.call(material, shader, renderer);
+      if (kind === "road") this.hookKerb(shader);
+      if (this.tier === 0) return;
+      shader.uniforms.uSurfaceDetail = this.uniforms[kind];
+      if (kind === "road") this.hookRoad(shader, options);
+      else this.hookProp(shader, kind, scale);
+    };
+  }
+
+  dispose(): void {
+    this.albedoWork = this.detailWork = null;
+    this.albedoLeft = this.detailLeft = 0;
+    this.free();
+    for (const kind of DETAIL_KINDS) this.flat[kind].dispose();
+    this.materials.clear();
+  }
+
+  /**
+   * The kerb's colour, on every tier. `kerbBlend` is a road vertex attribute easing from 0 to 1
+   * onto the highway, so the band never starts at a mesh boundary (absent, it reads 0).
+   */
+  private hookKerb(shader: THREE.WebGLProgramParametersWithUniforms): void {
+    const [from, to] = KERB_U;
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nattribute float kerbBlend;\nvarying float vKerb;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvKerb = kerbBlend;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying float vKerb;")
+      .replace("#include <map_fragment>", `#include <map_fragment>
+        float shoulderSide = min(vMapUv.x, 1.0 - vMapUv.x);
+        float bandEdge = max(fwidth(shoulderSide), 1e-5);
+        float kerb = vKerb * clamp((shoulderSide - ${from}) / bandEdge + 0.5, 0.0, 1.0) * clamp((${to} - shoulderSide) / bandEdge + 0.5, 0.0, 1.0);
+        // a 24 mm joint every 2 m, fading out as it falls below a pixel
+        float kerbAlong = vMapUv.y * 12.0;
+        float alongEdge = max(fwidth(kerbAlong), 1e-4);
+        float joint = clamp((0.012 - abs(fract(kerbAlong * 0.5 + 0.5) - 0.5) * 2.0) / alongEdge + 0.5, 0.0, 1.0) * min(1.0, 0.024 / alongEdge);
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuse * vec3(${KERB_COLOUR.toArray().map((c) => c.toFixed(4)).join(", ")}) * (1.0 - 0.55 * joint), 0.82 * kerb);`);
+  }
+
+  private hookRoad(shader: THREE.WebGLProgramParametersWithUniforms, { season, markings }: DetailOptions): void {
+    shader.uniforms.uSurfaceSeason = season ?? { value: 0 };
+    shader.uniforms.uSurfaceKerb = this.uniforms.concrete;
+    if (markings) shader.uniforms.uSurfaceMarkings = { value: markings };
+    const nominal = NOMINAL_ROUGHNESS.road.toFixed(2);
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", `#include <common>
+        uniform float uSurfaceSeason;
+        uniform sampler2D uSurfaceKerb;${markings ? "\n        uniform sampler2D uSurfaceMarkings;" : ""}${FRAME}`)
+      .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
+        vec4 roadDetail = texture2D(uSurfaceDetail, vMapUv);
+        vec2 kerbUv = vMapUv * vec2(${KERB_TILES[0].toFixed(4)}, ${KERB_TILES[1].toFixed(4)});
+        vec2 kerbDx = dFdx(kerbUv), kerbDy = dFdy(kerbUv);
+        vec4 kerbDetail = vec4(0.5, 0.5, ${nominal}, 1.0);
+        // explicit gradients keep the mip level right inside the branch
+        if (kerb > 0.0) kerbDetail = textureGrad(uSurfaceKerb, kerbUv, kerbDx, kerbDy);
+        float snowed = step(2.5, uSurfaceSeason);
+        float roadPaint = ${markings ? "smoothstep(0.0, 0.08, texture2D(uSurfaceMarkings, vMapUv).r)" : "0.0"};
+        float detailKeep = (1.0 - roadPaint) * (1.0 - 0.7 * snowed);
+        float grain = mix(roadDetail.b, kerbDetail.b, kerb);
+        diffuseColor.rgb *= 1.0 + (kerbDetail.b - ${nominal}) * ${PROP_TINT.concrete.toFixed(2)} * kerb * detailKeep;
+        roughnessFactor = clamp(mix(roughnessFactor, roughnessFactor * grain / ${nominal}, detailKeep), 0.05, 1.0);`)
+      .replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>"
+        + bend("roadDetail", "vMapUv",
+          "detailKeep * (1.0 - kerb) * (1.0 - smoothstep(12.0, 70.0, length(vViewPosition))) * smoothstep(0.09, 0.7, roughnessFactor)")
+        + bend("kerbDetail", "kerbUv",
+          "kerb * detailKeep * (1.0 - smoothstep(10.0, 55.0, length(vViewPosition))) * smoothstep(0.09, 0.7, roughnessFactor)"));
+  }
+
+  private hookProp(shader: THREE.WebGLProgramParametersWithUniforms, kind: Exclude<DetailKind, "road">, scale: number): void {
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec2 vDetailUv;")
+      .replace("#include <begin_vertex>", `#include <begin_vertex>
+        #ifdef USE_INSTANCING
+          vec3 sized = position * vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
+          // u runs up the sides and along the top, so timber grain follows the post or beam
+          vec2 faceUv = abs(normal.x) > 0.5 ? sized.yz : abs(normal.y) > 0.5 ? sized.zx : sized.yx;
+        #else
+          vec2 faceUv = uv;
+        #endif
+        vDetailUv = faceUv * ${scale.toFixed(4)};`);
+    const nominal = NOMINAL_ROUGHNESS[kind].toFixed(2);
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", `#include <common>
+        varying vec2 vDetailUv;${FRAME}`)
+      .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
+        vec4 propDetail = texture2D(uSurfaceDetail, vDetailUv);
+        roughnessFactor = clamp(roughnessFactor * propDetail.b / ${nominal}, 0.05, 1.0);
+        diffuseColor.rgb *= 1.0 + (propDetail.b - ${nominal}) * ${PROP_TINT[kind].toFixed(2)};`)
+      .replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>"
+        + bend("propDetail", "vDetailUv", "1.0 - smoothstep(10.0, 55.0, length(vViewPosition))"));
+  }
+
+  private queue(): void {
+    const tier = this.tier;
+    if (tier === 0 || tier === this.builtTier) {
+      this.detailWork = null;
+      this.detailLeft = 0;
+      return;
+    }
+    this.detailWork = this.buildMaps(tier);
+    this.detailLeft = detailSlices(SIZE[tier].road[1]) + 3 * detailSlices(SIZE[tier].prop[1]);
+  }
+
+  private *buildAlbedo(repaint: ((base: Uint8ClampedArray) => void)[]): Generator<void, void> {
+    const base = yield* buildRoadAlbedo(ALBEDO_WIDTH, ALBEDO_HEIGHT);
+    for (const paint of repaint) {
+      paint(base);
+      yield;
+    }
+  }
+
+  private *buildMaps(tier: 1 | 2): Generator<void, void> {
+    const maps = {} as Record<DetailKind, THREE.DataTexture>;
+    for (const kind of DETAIL_KINDS) {
+      const road = kind === "road";
+      const [width, height] = road ? SIZE[tier].road : SIZE[tier].prop;
+      const pixels = yield* buildDetail(kind, width, height);
+      maps[kind] = data(width, height, pixels, road ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping, road ? this.anisotropy : Math.min(4, this.anisotropy));
+    }
+    this.free();
+    for (const kind of DETAIL_KINDS) this.uniforms[kind].value = maps[kind];
+    this.builtTier = tier;
+  }
+
+  private free(): void {
+    if (!this.builtTier) return;
+    for (const kind of DETAIL_KINDS) {
+      this.uniforms[kind].value.dispose();
+      this.uniforms[kind].value = this.flat[kind];
+    }
+    this.builtTier = 0;
+  }
+}

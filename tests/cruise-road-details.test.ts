@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { Group, InstancedMesh, Matrix4, Mesh, Vector3 } from "three";
+import { Group, InstancedMesh, Matrix4, Mesh, Vector3, type MeshStandardMaterial, type WebGLProgramParametersWithUniforms } from "three";
 import { RoadDetails, RoadsideDecor, showDecor } from "../components/cruise/roadDetails";
+import { SurfaceDetail } from "../components/cruise/surfaceTextures";
 import { type RoadsideProp } from "../lib/cruise/roadsideProps";
 import { type RoadPoint } from "../lib/cruise/road";
 
@@ -101,4 +102,31 @@ it("lays decoration into shared, reused batches with cheaper far shapes and cons
   expect(decor.created).toBe(2);
   decor.release(again);
   decor.dispose();
+});
+
+it("gives the edge strips concrete and the frames galvanised detail, measured in metres on instances", () => {
+  vi.stubGlobal("document", { createElement: () => ({ getContext: () => ({ fillRect() {}, fillText() {} }) }) });
+  const surface = new SurfaceDetail(4);
+  surface.step(Infinity);
+  const details = new RoadDetails(4, undefined, surface);
+  const group = new Group();
+  details.build(group, 900, 1100, at, () => true);
+  const compile = (name: string) => {
+    const material = (group.getObjectByName(name) as InstancedMesh).material as MeshStandardMaterial;
+    const shader = { uniforms: {} as Record<string, { value: unknown }>, vertexShader: "#include <common>\n#include <begin_vertex>", fragmentShader: "#include <common>\n#include <roughnessmap_fragment>\n#include <normal_fragment_maps>" };
+    material.onBeforeCompile(shader as unknown as WebGLProgramParametersWithUniforms, undefined as never);
+    return shader;
+  };
+  const [, concrete, metal] = surface.textures();
+  const strips = compile("bend rumble strips");
+  expect(strips.uniforms.uSurfaceDetail.value).toBe(concrete);
+  expect(strips.vertexShader).toContain("instanceMatrix[2]");
+  expect(compile("distance markers and gantries").uniforms.uSurfaceDetail.value).toBe(metal);
+  expect(compile("expansion joints").uniforms.uSurfaceDetail).toBeUndefined();
+  group.traverse(o => {
+    if (o instanceof InstancedMesh) o.dispose();
+    else if (o instanceof Mesh) o.geometry.dispose();
+  });
+  details.dispose();
+  surface.dispose();
 });

@@ -1,6 +1,7 @@
 import * as THREE from "three";
+import type { SurfaceDetail } from "./surfaceTextures";
 
-export function barrierMaterial(timber: boolean): THREE.MeshStandardMaterial {
+export function barrierMaterial(timber: boolean, surface?: SurfaceDetail): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({ color: timber ? 0x998a72 : 0xa09e8d, roughness: 0.98, side: THREE.DoubleSide });
   mat.customProgramCacheKey = () => `barrier:${timber}`;
   mat.onBeforeCompile = (shader) => {
@@ -31,5 +32,6 @@ export function barrierMaterial(timber: boolean): THREE.MeshStandardMaterial {
         float moss = (1.0 - smoothstep(0.03, 0.38, p.y)) * (0.45 + 0.25 * sin(p.x * 3.1));
         diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.52, 0.78, 0.35), moss);`}`);
   };
+  if (timber) surface?.apply(mat, "timber", { scale: 1 / 1.2 });
   return mat;
 }

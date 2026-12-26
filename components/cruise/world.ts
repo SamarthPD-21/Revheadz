@@ -8,6 +8,7 @@ import * as THREE from "three";
 import { SEASONS, type Season } from "../../lib/cruise/seasons";
 import { treeGeometry, treeMaterial, treeShape, type Tree } from "./trees";
 import { barrierMaterial } from "./barrierMaterials";
+import { ALBEDO_HEIGHT, ALBEDO_WIDTH, SurfaceDetail, detailTier } from "./surfaceTextures";
 import { IMPOSTOR_SIZE, impostorMaterial, sceneryLod, sceneryTexture, sceneryTransition } from "./impostors";
 import { PlantSectors, PlantSlab, type SlabCell } from "../../lib/cruise/plantSlab";
 import { selectPlantBatches, packPlantBatches, type PlantBatch, type PlantSelection } from "../../lib/cruise/plantBatches";
@@ -16,7 +17,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { gradientNoise, hash2, mulberry32, smoothstep } from "../../lib/cruise/noise";
 import { barrierAt, Barriers } from "../../lib/cruise/barriers";
 import type { Progress } from "../../lib/cruise/progress";
-import { HIGHWAY_HALF, ROAD_HALF, ROAD_SECTION, STEP, WATER_Y, rightOf, roadHalfAt, surfaceY, type RoadPoint } from "../../lib/cruise/road";
+import { HIGHWAY_HALF, ROAD_HALF, ROAD_SECTION, STEP, WATER_Y, highwayAt, rightOf, roadHalfAt, surfaceY, type RoadPoint } from "../../lib/cruise/road";
 import { abutmentBlend, bridgeAt, bridgeClearance, vergeSection, vergeHeight } from "../../lib/cruise/verge";
 import { GroundProbe, GRID_M } from "../../lib/cruise/ground";
 import { Landscape, RoadDistance, WILD_M, TERRAIN_VERSION, roadsideClearance } from "../../lib/cruise/terrain";
@@ -115,60 +116,32 @@ interface Tile {
   ready?: Record<TreeKind, PlantBand[]>;
 }
 
-/** The road's surface; `solid`: an unbroken centre line (no overtaking), as painted through bends. */
-function roadTexture(solid = false, highway = false): THREE.CanvasTexture {
-  const W = 512;
-  const H = 1024;
-  const c = document.createElement("canvas");
-  c.width = W;
-  c.height = H;
-  const x = c.getContext("2d")!;
-  const rand = mulberry32(9);
-  // gravel shoulders, then asphalt with a fine grain and a darker, polished band in each wheel track
-  x.fillStyle = "#5b5447";
-  x.fillRect(0, 0, W, H);
-  x.fillStyle = "#38393d";
-  x.fillRect(W * 0.1, 0, W * 0.8, H);
-  for (const lane of [0.3, 0.7]) {
-    for (const off of [-0.07, 0.07]) {
-      const g = x.createLinearGradient(W * (lane + off - 0.05), 0, W * (lane + off + 0.05), 0);
-      g.addColorStop(0, "rgba(10,10,12,0)");
-      g.addColorStop(0.5, "rgba(10,10,12,0.22)");
-      g.addColorStop(1, "rgba(10,10,12,0)");
-      x.fillStyle = g;
-      x.fillRect(W * (lane + off - 0.05), 0, W * 0.1, H);
-    }
+/** Lays the road's colour and markings: the generated base once it is ready, flat gravel and asphalt until then. */
+function paintRoad(x: CanvasRenderingContext2D, base: Uint8ClampedArray | null, solid: boolean, highway: boolean): void {
+  const W = ALBEDO_WIDTH;
+  const H = ALBEDO_HEIGHT;
+  if (base) {
+    const image = x.createImageData(W, H);
+    // the canvas is flipped on upload, so its top row is the last of the base
+    for (let y = 0; y < H; y++) image.data.set(base.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4);
+    x.putImageData(image, 0, 0);
+  } else {
+    x.fillStyle = "#5b5447";
+    x.fillRect(0, 0, W, H);
+    x.fillStyle = "#38393d";
+    x.fillRect(W * 0.1, 0, W * 0.8, H);
   }
-  for (let i = 0; i < 26000; i++) {
-    const u = rand();
-    const v = rand() * H;
-    const onRoad = u > 0.1 && u < 0.9;
-    const l = onRoad ? 32 + rand() * 44 : 70 + rand() * 40;
-    x.fillStyle = `rgba(${l + 6},${l + 4},${l},${onRoad ? 0.5 : 0.7})`;
-    x.fillRect(u * W, v, onRoad ? 1.5 : 2.5, onRoad ? 1.5 : 2.5);
-  }
-  // white edge lines, a dashed white centre line (4.5 m of each 12 m)
   x.fillStyle = "rgba(235,235,228,0.92)";
   paintRoadMarkings(x, W, H, solid, highway);
-  // wear: a few cracks and tar patches
-  x.strokeStyle = "rgba(8,8,10,0.32)";
-  x.lineWidth = 1.5;
-  for (let i = 0; i < 4; i++) {
-    let u = W * (0.15 + rand() * 0.7);
-    let v = rand() * H;
-    x.beginPath();
-    x.moveTo(u, v);
-    for (let k = 0; k < 6; k++) {
-      u += (rand() - 0.5) * 30;
-      v += rand() * 40;
-      x.lineTo(u, v);
-    }
-    x.stroke();
-  }
-  for (let i = 0; i < 1500; i++) {
-    x.fillStyle = "rgba(45,45,42,0.1)";
-    x.fillRect(rand() * W, rand() * H, 1, 2);
-  }
+}
+
+/** The road's surface; `solid`: an unbroken centre line (no overtaking), as painted through bends. */
+function roadTexture(solid = false, highway = false): { texture: THREE.CanvasTexture; repaint: (base: Uint8ClampedArray) => void } {
+  const c = document.createElement("canvas");
+  c.width = ALBEDO_WIDTH;
+  c.height = ALBEDO_HEIGHT;
+  const x = c.getContext("2d")!;
+  paintRoad(x, null, solid, highway);
   const t = new THREE.CanvasTexture(c);
   t.generateMipmaps = true;
   t.minFilter = THREE.LinearMipmapLinearFilter;
@@ -176,7 +149,15 @@ function roadTexture(solid = false, highway = false): THREE.CanvasTexture {
   t.wrapS = THREE.ClampToEdgeWrapping;
   t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = THREE.SRGBColorSpace;
-  return t;
+  return {
+    texture: t,
+    repaint: (base) => {
+      // a context without pixel access (no real canvas) keeps the flat surface
+      if (!x.createImageData?.(1, 1)) return;
+      paintRoad(x, base, solid, highway);
+      t.needsUpdate = true;
+    },
+  };
 }
 
 /** A yellow board with black chevrons pointing one way (1 right, -1 left), as on a bend's outside. */
@@ -391,11 +372,8 @@ export class World {
   private readonly postGeo = new THREE.BoxGeometry(0.1, 1.05, 0.1).translate(0, 0.52, 0);
   /** Galvanised steel for the guardrails. */
   private readonly railMat = new THREE.MeshStandardMaterial({ color: 0xb8bdc4, metalness: 0.7, roughness: 0.42, envMapIntensity: 0.8, side: THREE.DoubleSide });
-  private readonly wallMats = {
-    jersey: new THREE.MeshStandardMaterial({ color: 0x9c9a90, roughness: 0.92, side: THREE.DoubleSide }),
-    stone: barrierMaterial(false),
-    timber: barrierMaterial(true),
-  };
+  private readonly wallMats: Record<"jersey" | "stone" | "timber", THREE.MeshStandardMaterial>;
+  private readonly surfaceDetail: SurfaceDetail;
   private readonly pierGeo = new THREE.BoxGeometry(1, 1, 1);
   private readonly railPostGeo = new THREE.BoxGeometry(0.1, 1, 0.14).translate(0, 0.2, 0);
   /**
@@ -473,12 +451,23 @@ export class World {
     this.footing = new GroundProbe(land);
     this.barriers = new Barriers(land);
     this.farDist = new RoadDistance(land.road);
-    const highwayTex = roadTexture(false, true);
-    this.roadDetails = new RoadDetails(maxAnisotropy, this.cameraFade);
+    const highwayRoad = roadTexture(false, true);
+    const dashedRoad = roadTexture();
+    const solidRoad = roadTexture(true);
+    this.surfaceDetail = new SurfaceDetail(maxAnisotropy, [dashedRoad.repaint, solidRoad.repaint, highwayRoad.repaint]);
+    this.wallMats = {
+      jersey: new THREE.MeshStandardMaterial({ color: 0x9c9a90, roughness: 0.92, side: THREE.DoubleSide }),
+      stone: barrierMaterial(false),
+      timber: barrierMaterial(true, this.surfaceDetail),
+    };
+    this.surfaceDetail.apply(this.wallMats.jersey, "concrete", { scale: 1 / 0.6 });
+    this.surfaceDetail.apply(this.railMat, "metal", { scale: 1 / 0.8 });
+    const highwayTex = highwayRoad.texture;
+    this.roadDetails = new RoadDetails(maxAnisotropy, this.cameraFade, this.surfaceDetail);
     highwayTex.anisotropy = maxAnisotropy;
     this.highwayMat = new THREE.MeshStandardMaterial({ map: highwayTex, vertexColors: true, roughness: 0.88, metalness: 0, envMapIntensity: 0.25 });
-    const tex = roadTexture();
-    const solidTex = roadTexture(true);
+    const tex = dashedRoad.texture;
+    const solidTex = solidRoad.texture;
     solidTex.anisotropy = maxAnisotropy;
     this.roadMatSolid = new THREE.MeshStandardMaterial({ map: solidTex, vertexColors: true, roughness: 0.88, metalness: 0, envMapIntensity: 0.25 });
     this.chevronMats = [chevronMaterial(1), chevronMaterial(-1)];
@@ -517,6 +506,9 @@ export class World {
     this.roadReflection.apply(this.roadMat, 3, this.roadMarkings[0]);
     this.roadReflection.apply(this.roadMatSolid, 3, this.roadMarkings[1]);
     this.roadReflection.apply(this.highwayMat, 3, this.roadMarkings[2]);
+    [this.roadMat, this.roadMatSolid, this.highwayMat].forEach((mat, i) => {
+      this.surfaceDetail.apply(mat, "road", { season: this.season, markings: this.roadMarkings[i] });
+    });
 
     const idx: number[] = [];
     const N = RES + 1;
@@ -773,6 +765,7 @@ export class World {
     const old = this.range;
     if (old.ring === range.ring && old.trees === range.trees && old.grass === range.grass && old.far === range.far && old.density === range.density) return;
     this.range = range;
+    this.surfaceDetail.setTier(detailTier(range.ring));
     this.shadowEpoch++;
     this.farWork = null;
     if (old.far !== range.far) {
@@ -852,7 +845,8 @@ export class World {
   }
 
   async prepareTextures(renderer: THREE.WebGLRenderer): Promise<void> {
-    const textures = [...this.surfaces, this.detail, this.ripples];
+    this.surfaceDetail.step(Infinity);
+    const textures: THREE.Texture[] = [...this.surfaces, this.detail, this.ripples, ...this.surfaceDetail.textures()];
     for (const mesh of Object.values(this.plants)) {
       const map = (mesh.material as THREE.MeshStandardMaterial).map;
       if (map) textures.push(map);
@@ -919,7 +913,8 @@ export class World {
    * Returns how many pieces are still to build (0 once the start is ready).
    */
   warmStep(camX: number, camZ: number, carS: number, budgetMs: number): number {
-    return this.update(camX, camZ, carS, budgetMs, true);
+    // texture slices are far quicker than tiles: count them in bunches so the loading bar stays even
+    return this.update(camX, camZ, carS, budgetMs, true) + Math.ceil(this.surfaceDetail.pending / 32);
   }
 
   /**
@@ -927,6 +922,11 @@ export class World {
    * Returns how many tiles (and the far ground) are still to build.
    */
   update(camX: number, camZ: number, carS: number, budgetMs = 2, warming = budgetMs === Infinity): number {
+    if (this.surfaceDetail.pending) {
+      const start = performance.now();
+      this.surfaceDetail.step(warming ? budgetMs : 1);
+      if (warming) budgetMs = Math.max(1, budgetMs - (performance.now() - start));
+    }
     this.sceneryCentre.value.set(camX, camZ);
     const road = this.land.road;
     const before = road.samples;
@@ -1640,6 +1640,7 @@ export class World {
     const pos: number[] = [];
     const uv: number[] = [];
     const roadColors: number[] = [];
+    const kerbs: number[] = [];
     for (let i = 0; i <= CHUNK; i++) {
       const s = (i0 + i) * STEP;
       const p = road.at(s, this.pt);
@@ -1650,6 +1651,7 @@ export class World {
         const d = Math.abs(baseD) <= ROAD_HALF ? baseD * half / ROAD_HALF : Math.sign(baseD) * (Math.abs(baseD) + half - ROAD_HALF);
         pos.push(p.x + rx * d - ox, surfaceY(p, d) + dy - oy, p.z + rz * d - oz);
         uv.push(u, s / DASH_PERIOD);
+        kerbs.push(highwayAt(s));
         const phase = s / 37;
         const patch = 1 - 0.09 * Math.pow(Math.max(0, Math.sin(phase) * Math.sin(phase * 0.71 + u * 9)), 4);
         const tint = surface === "fresh" ? 0.82 : surface === "concrete" ? 1.4 : surface === "bridge" ? 1.18 : 1;
@@ -1668,6 +1670,7 @@ export class World {
     geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
     geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
     geo.setAttribute("color", new THREE.Float32BufferAttribute(roadColors, 3));
+    geo.setAttribute("kerbBlend", new THREE.Float32BufferAttribute(kerbs, 1));
     geo.setIndex(idx);
     geo.computeVertexNormals();
     yield;
@@ -2086,6 +2089,7 @@ export class World {
     });
     this.roadDetails.dispose();
     this.decor.dispose();
+    this.surfaceDetail.dispose();
     this.roadMarkings.forEach((mask) => mask.dispose());
     this.postGeo.dispose();
     this.reflectorGeo.dispose();

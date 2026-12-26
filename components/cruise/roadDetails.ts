@@ -1,4 +1,5 @@
 import type { CameraFade } from "./cameraFade";
+import type { SurfaceDetail } from "./surfaceTextures";
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { BufferPool } from "../../lib/cruise/streaming";
@@ -13,7 +14,7 @@ export class RoadDetails {
   private readonly metal = new THREE.MeshStandardMaterial({ color: 0x8c979c, roughness: 0.6, metalness: 0.5 });
   private readonly sign: THREE.MeshStandardMaterial;
 
-  constructor(anisotropy: number, fade?: CameraFade) {
+  constructor(anisotropy: number, fade?: CameraFade, surface?: SurfaceDetail) {
     const canvas = document.createElement("canvas");
     canvas.width = 1024;
     canvas.height = 128;
@@ -33,6 +34,8 @@ export class RoadDetails {
     this.sign = new THREE.MeshStandardMaterial({ map, roughness: 0.7, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: 0.12, side: THREE.DoubleSide });
     fade?.apply(this.metal);
     fade?.apply(this.sign);
+    surface?.apply(this.strip, "concrete", { scale: 1 / 0.6 });
+    surface?.apply(this.metal, "metal", { scale: 1 / 0.8 });
   }
 
   shaderSamples(group: THREE.Group, geometry: THREE.BufferGeometry): void {
