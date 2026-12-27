@@ -5,10 +5,9 @@ import Link from "next/link";
 import { versioned } from "../lib/assets/versioned";
 import { MODELS } from "../lib/cruise/models";
 import type { Silhouette as Kind, VehicleConfig } from "../lib/vehicles/types";
-import { artLoadState, decodeArtImage, type ArtLoad } from "./CarArt";
-import { LogoMark } from "./Logo";
+import { VehicleArtImage } from "./CarArt";
 import { Silhouette } from "./Silhouette";
-import type { LoadFailure } from "./cruise/loadProgress";
+import { loadView, type LoadFailure, type LoadView } from "./cruise/loadProgress";
 
 /** The car being opened, for the screens shown while the drive or cruise code and assets load. */
 export interface LoadingCarInfo {
@@ -33,104 +32,95 @@ export function loadingCarOf(v: Pick<VehicleConfig, "id" | "name" | "ui">): Load
   };
 }
 
-/** Pictures already decoded on this page, so the art does not fade in again when the loader hands over. */
-const decodedArt = new Set<string>();
-
-/**
- * The selected car in a fixed box above the Start button. The outline stays until the picture
- * has decoded, and stays for good if the picture is missing or broken.
- */
 function LoadingArt({ car }: { car: LoadingCarInfo }) {
+  // Formula cards face left. The other cards face right, opposite the original outlines.
   return (
-    <div className="stage-art" aria-hidden>
-      {car.art ? <LoadingArtImage key={car.art} src={car.art} kind={car.silhouette} /> : <Silhouette kind={car.silhouette} accent="#a1a1aa" className="stage-art-shape" />}
+    <div className="stage-road" data-facing={car.silhouette === "formula" ? "left" : "right"} aria-hidden>
+      <div className="stage-lanes">
+        <div className="stage-horizon" />
+        <div className="stage-verge" />
+        <div className="stage-asphalt" />
+      </div>
+      <div className="stage-art">
+        {car.art ? (
+          <>
+            <VehicleArtImage src={car.art} kind={car.silhouette} loading="eager" imageClassName="stage-art-image" silhouetteClassName="stage-art-shape" />
+            <span className="stage-lamp" style={{ maskImage: `url("${car.art}")` }} />
+          </>
+        ) : (
+          <Silhouette kind={car.silhouette} accent="#a1a1aa" className="stage-art-shape" />
+        )}
+      </div>
     </div>
   );
 }
 
-function LoadingArtImage({ src, kind }: { src: string; kind: Kind }) {
-  const imgRef = useRef<HTMLImageElement>(null);
-  const [load, setLoad] = useState<ArtLoad>(() => (decodedArt.has(src) ? { src, state: "ready" } : { src: null, state: "loading" }));
-  const state = artLoadState(load, src);
-
-  useEffect(() => {
-    const img = imgRef.current;
-    if (!img) return;
-    let cancelled = false;
-    const settle = (next: ArtLoad["state"]) => {
-      if (cancelled) return;
-      if (next === "ready") decodedArt.add(src);
-      setLoad({ src, state: next });
-    };
-    const check = () => {
-      void decodeArtImage(img).then((next) => {
-        if (next !== "loading") settle(next);
-      });
-    };
-    const onError = () => settle("error");
-    img.addEventListener("load", check);
-    img.addEventListener("error", onError);
-    check();
-    return () => {
-      cancelled = true;
-      img.removeEventListener("load", check);
-      img.removeEventListener("error", onError);
-    };
-  }, [src]);
-
-  return (
-    <>
-      <Silhouette kind={kind} accent="#a1a1aa" className={`stage-art-shape${state === "ready" ? " art-silhouette-hidden" : ""}`} />
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img ref={imgRef} src={src} alt="" width={720} height={360} decoding="async" className="stage-art-image" data-art-state={state} />
-    </>
-  );
-}
-
-/** One line on how to start, worded for the keyboard or for touch by the stylesheet. */
-function StartHint() {
-  return (
-    <span className="stage-hint">
-      <span className="stage-hint-key">Press I or click Start when it&apos;s ready</span>
-      <span className="stage-hint-touch">Tap Start when it&apos;s ready</span>
-    </span>
-  );
-}
-
-/**
- * Stands in for the strip while its code downloads: the same header and the start button's
- * place, so nothing jumps when the real screen arrives.
- */
-export function DriveLoading() {
+function LoadingScene({ name, stage, share, slow }: { name?: string; stage: string; share?: number; slow?: boolean }) {
   const car = useContext(LoadingCar);
+  const percent = share === undefined ? undefined : Math.round(share * 100);
   return (
-    <div className="drive stage-loading" role="status" style={car ? ({ "--accent": car.accent } as React.CSSProperties) : undefined}>
+    <div className="stage-scene" style={car ? ({ "--accent": car.accent } as React.CSSProperties) : undefined}>
       {car && <LoadingArt car={car} />}
-      <div className="drive-header flex items-center gap-2">
-        <LogoMark className="h-9 w-9 shrink-0" />
-        <span className="ml-1 truncate font-semibold text-zinc-100">{car?.name}</span>
-        <span className="stage-loading-dot ml-auto" />
-        <span className="stage-loading-dot" />
-      </div>
-      <div className="drive-start">
-        <span className="stage-loading-ignition" />
-        <span className="text-xs text-zinc-400">Getting the {car ? car.name : "car"} out</span>
-        {car?.meta && <span className="stage-meta">{car.meta}</span>}
-        <StartHint />
+      <div className="stage-info">
+        <p className="stage-name">{name ?? car?.name}</p>
+        {car?.meta && <p className="stage-meta">{car.meta}</p>}
+        <div className="stage-readout">
+          <p className="stage-status" role="status">
+            {stage}
+            {slow && <span className="stage-slow">Still working. Some devices take longer here.</span>}
+          </p>
+          {share !== undefined && (
+            <>
+              <span className="stage-percent" aria-hidden>{percent}%</span>
+              <div className="stage-meter" role="progressbar" aria-label="Loading the road, the car and its sounds" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+                <span style={{ transform: `scaleX(${share})` }} />
+              </div>
+            </>
+          )}
+        </div>
       </div>
     </div>
   );
 }
 
-/** Stands in for the road while the 3D code downloads: the start of the cruise loading screen. */
-export function CruiseLoading() {
-  const car = useContext(LoadingCar);
+export function DriveLoading() {
   return (
-    <div className="drive cruise" style={car ? ({ "--accent": car.accent } as React.CSSProperties) : undefined}>
-      <CruiseLoadOverlay name={car?.name} share={0} stage="Getting the 3D road ready" />
-      <div className="drive-start cruise-start" aria-hidden>
-        <span className="stage-loading-ignition" />
-      </div>
+    <div className="drive">
+      <LoadingScene stage="Loading the Playground" />
+    </div>
+  );
+}
+
+type CruiseLoadPhase = "loading" | "leaving" | "ready" | { failure: LoadFailure };
+
+/** Keep the scene mounted across the code download, road preparation and first frame. */
+export function useCruiseLoading() {
+  const [load, setLoad] = useState<LoadView>({ share: 0, stage: "Getting the 3D road ready" });
+  const [phase, setPhase] = useState<CruiseLoadPhase>("loading");
+  const [slow, setSlow] = useState(false);
+
+  function resetLoad() {
+    setPhase("loading");
+    setSlow(false);
+    setLoad(loadView({ road: 0, model: 0, sound: 0 }));
+  }
+
+  return {
+    overlay: (phase === "loading" || phase === "leaving") && (
+      <CruiseLoadOverlay {...load} out={phase === "leaving"} slow={slow} onClear={() => setPhase("ready")} />
+    ),
+    controls: { phase, setPhase, setLoad, setSlow, resetLoad },
+  };
+}
+
+export type CruiseLoadControls = ReturnType<typeof useCruiseLoading>["controls"];
+
+export function CruiseLoading({ children }: { children?: (controls: CruiseLoadControls) => React.ReactNode }) {
+  const { overlay, controls } = useCruiseLoading();
+  return (
+    <div className="relative h-dvh">
+      {overlay}
+      {children?.(controls)}
     </div>
   );
 }
@@ -140,26 +130,14 @@ export function CruiseLoadOverlay({ name, share, stage, out, slow, onClear }: {
   share: number;
   stage: string;
   out?: boolean;
-  /** Nothing has moved for a while, but the work is still going. */
   slow?: boolean;
   onClear?: () => void;
 }) {
-  const car = useContext(LoadingCar);
   return (
-    <div className="cruise-overlay cruise-load" data-out={out ? "1" : undefined} onAnimationEnd={out ? onClear : undefined}>
-      {car && <LoadingArt car={car} />}
-      <div className="cruise-load-content">
-        <p className="cruise-load-car">{name ?? car?.name}</p>
-        {car?.meta && <p className="stage-meta">{car.meta}</p>}
-        <div className="cruise-load-bar" role="progressbar" aria-label="Loading the road, the car and its sounds" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(share * 100)}>
-          <span style={{ transform: `scaleX(${share})` }} />
-        </div>
-        <p className="cruise-loading" role="status">
-          {stage}
-          {slow && !out && <span className="mt-1 block">Still working. Some devices take longer here.</span>}
-        </p>
-        <StartHint />
-      </div>
+    <div className="cruise-overlay cruise-load" data-out={out ? "1" : undefined} onAnimationEnd={(event) => {
+      if (out && event.target === event.currentTarget) onClear?.();
+    }}>
+      <LoadingScene name={name} share={share} stage={stage} slow={slow && !out} />
     </div>
   );
 }

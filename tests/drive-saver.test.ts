@@ -217,7 +217,9 @@ describe("when the cruise screen saves", () => {
     vi.spyOn(Ambience.prototype, "prepare").mockImplementation(() => {});
     const { default: CruiseView } = await import("../components/cruise/CruiseView");
     const { Children } = await import("react");
-    const [canvas] = Children.toArray(CruiseView({ vehicle, prev: vehicle, next: vehicle, maxKmh: 300, garage: [] }).props.children);
+    const { useCruiseLoading } = await import("../components/LoadingStage");
+    const Screen = () => CruiseView({ vehicle, prev: vehicle, next: vehicle, maxKmh: 300, garage: [], loadControls: useCruiseLoading().controls });
+    const [canvas] = Children.toArray(Screen().props.children);
     (canvas as unknown as { props: { ref: { current: EventTarget } } }).props.ref.current = new EventTarget();
     const unmount = fake.sceneEffect!()!;
     const settle = () => vi.advanceTimersByTimeAsync(0);

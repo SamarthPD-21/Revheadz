@@ -230,6 +230,7 @@ async function mountCruise(scenes: FakeScene[]) {
   const states: unknown[] = [];
   let stateIndex = 0;
   let sceneEffect: (() => (() => void) | undefined) | undefined;
+  let exitEffect: typeof sceneEffect;
   let made = 0;
   vi.doMock("react", async (importOriginal) => ({
     ...await importOriginal<typeof import("react")>(),
@@ -243,6 +244,7 @@ async function mountCruise(scenes: FakeScene[]) {
     useRef: (current: unknown) => ({ current }),
     useEffect: (effect: typeof sceneEffect, deps?: unknown[]) => {
       if (deps?.includes(vehicle)) sceneEffect = effect;
+      if (deps?.includes("leaving")) exitEffect = effect;
     },
     useLayoutEffect: () => {},
     useSyncExternalStore: (_: unknown, snapshot: () => unknown) => snapshot(),
@@ -263,7 +265,7 @@ async function mountCruise(scenes: FakeScene[]) {
     createBufferSource() { return { connect() {}, disconnect() {}, start() {}, stop() {}, playbackRate: { value: 1 } }; }
   }
   vi.stubGlobal("AudioContext", FakeAudioContext);
-  vi.stubGlobal("window", Object.assign(new EventTarget(), { matchMedia: () => ({ matches: false }) }));
+  vi.stubGlobal("window", Object.assign(new EventTarget(), { matchMedia: () => ({ matches: false }), setTimeout, clearTimeout }));
   const page = Object.assign(new EventTarget(), { documentElement: {}, hidden: false });
   vi.stubGlobal("document", page);
   vi.stubGlobal("location", { search: "" });
@@ -288,13 +290,15 @@ async function mountCruise(scenes: FakeScene[]) {
   vi.spyOn(console, "error").mockImplementation(() => {});
   const { default: CruiseView } = await import("../components/cruise/CruiseView");
   const { Children, isValidElement } = await import("react");
-  const { CruiseLoadOverlay, CruiseLoadFailure: Failure } = await import("../components/LoadingStage");
+  const { useCruiseLoading, CruiseLoadOverlay, CruiseLoadFailure: Failure } = await import("../components/LoadingStage");
   const { IgnitionButton } = await import("../components/IgnitionButton");
-  const render = () => {
+  const Render = () => {
     stateIndex = 0;
-    return Children.toArray(CruiseView({ vehicle, prev: vehicle, next: vehicle, maxKmh: 300, garage: [] }).props.children);
+    const { controls, overlay } = useCruiseLoading();
+    const view = CruiseView({ vehicle, prev: vehicle, next: vehicle, maxKmh: 300, garage: [], loadControls: controls });
+    return Children.toArray([view.props.children, overlay]);
   };
-  const find = (type: unknown) => render().find(node => isValidElement(node) && node.type === type) as ReactElement<Props> | undefined;
+  const find = (type: unknown) => Render().find(node => isValidElement(node) && node.type === type) as ReactElement<Props> | undefined;
   let dispose: (() => void) | undefined;
   return {
     vehicle,
@@ -303,16 +307,26 @@ async function mountCruise(scenes: FakeScene[]) {
     page,
     overlay: () => find(CruiseLoadOverlay),
     failure: () => find(Failure),
-    ignitionDisabled: () => {
-      const header = find("header");
-      const area = Children.toArray(header?.props.children)[1] as ReactElement<Props>;
-      const button = area.props.children as ReactElement<Props>;
-      expect(button.type).toBe(IgnitionButton);
-      return button.props.disabled;
+    runExitEffect() {
+      Render();
+      if (!exitEffect) throw new Error("Expected the overlay exit effect");
+      return exitEffect();
+    },
+    ignitions: () => {
+      const buttons: Props[] = [];
+      function visit(nodes: ReactNode) {
+        Children.forEach(nodes, node => {
+          if (!isValidElement<Props>(node)) return;
+          if (node.type === IgnitionButton) buttons.push(node.props);
+          else visit(node.props.children);
+        });
+      }
+      visit(Render());
+      return buttons;
     },
     /** Runs this attempt's scene effect, as React would after a commit, and lets it lay the road. */
     async start() {
-      const [canvas] = render();
+      const [canvas] = Render();
       if (!isValidElement<{ ref: { current: unknown } }>(canvas) || canvas.type !== "canvas" || !sceneEffect) throw new Error("Expected the cruise canvas and scene effect");
       canvas.props.ref.current = new EventTarget();
       dispose = sceneEffect();
@@ -335,6 +349,23 @@ async function mountCruise(scenes: FakeScene[]) {
   };
 }
 
+it("reveals both ignition controls even when the fade sends no animationend", async () => {
+  fakeTime();
+  const cruise = await mountCruise([fakeScene(() => Promise.resolve())]);
+  try {
+    await cruise.start();
+    cruise.refresh(performance.now());
+    expect(cruise.overlay()?.props).toMatchObject({ share: 1, out: true });
+    const cleanup = cruise.runExitEffect();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(cruise.ignitions()).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(cruise.overlay()).toBeUndefined();
+    expect(cruise.ignitions()).toHaveLength(2);
+    cleanup?.();
+  } finally { cruise.cleanup(); }
+}, 60_000);
+
 describe("a cruise start that can't finish", () => {
   it("shows recovery instead of a start when preparation stalls, then retries cleanly on a fresh attempt", async () => {
     fakeTime();
@@ -343,16 +374,18 @@ describe("a cruise start that can't finish", () => {
     const healthy = fakeScene(() => Promise.resolve());
     const cruise = await mountCruise([stuck, healthy]);
     try {
+      expect(cruise.ignitions()).toHaveLength(0);
       await cruise.start();
       expect(stuck.precompile).toHaveBeenCalledOnce();
       await vi.advanceTimersByTimeAsync(LOAD_SLOW_MS + 1_000);
       expect(cruise.overlay()?.props).toMatchObject({ slow: true, out: false });
+      expect(cruise.ignitions()).toHaveLength(0);
       await vi.advanceTimersByTimeAsync(LOAD_STALL_MS);
 
       const failure = cruise.failure();
       expect(failure?.props).toMatchObject({ kind: "stalled", vehicleId: cruise.vehicle.id });
       expect(cruise.overlay()).toBeUndefined();
-      expect(cruise.ignitionDisabled()).toBe(true);
+      expect(cruise.ignitions()).toHaveLength(0);
       expect(frameCalls(stuck)).toEqual(NO_FRAMES);
       expect(cruise.queue.size).toBe(0);
       expect(vi.getTimerCount()).toBe(0);
@@ -360,6 +393,7 @@ describe("a cruise start that can't finish", () => {
       (failure!.props.onRetry as () => void)();
       expect(cruise.failure()).toBeUndefined();
       expect(cruise.overlay()?.props).toMatchObject({ share: 0, out: false, slow: false });
+      expect(cruise.ignitions()).toHaveLength(0);
       cruise.end();
       expect(stuck.dispose).toHaveBeenCalledOnce();
       expect(stuck.forceContextLoss).toHaveBeenCalledOnce();
@@ -374,7 +408,15 @@ describe("a cruise start that can't finish", () => {
       cruise.refresh(now + 16);
       cruise.refresh(now + 33);
       expect(frameCalls(healthy)).toEqual({ beginFrame: 3, stepCar: 3, draw: 3, drawPaused: 0 });
-      expect(cruise.overlay()?.props).toMatchObject({ share: 1, out: true });
+      const exiting = cruise.overlay();
+      expect(exiting?.props).toMatchObject({ share: 1, out: true });
+      expect(cruise.ignitions()).toHaveLength(0);
+      (exiting!.props.onClear as () => void)();
+      expect(cruise.overlay()).toBeUndefined();
+      const buttons = cruise.ignitions();
+      expect(buttons.map(b => Boolean(b.compact))).toEqual([true, false]);
+      expect(buttons.every(b => !b.disabled)).toBe(true);
+      expect(buttons[0].onPress).toBe(buttons[1].onPress);
       expect(cruise.failure()).toBeUndefined();
       await vi.advanceTimersByTimeAsync(LOAD_STALL_MS * 2);
       expect(cruise.failure()).toBeUndefined();
@@ -394,7 +436,7 @@ describe("a cruise start that can't finish", () => {
       expect(cruise.failure()?.props).toMatchObject({ kind: "lost" });
       expect(frameCalls(scene)).toEqual(NO_FRAMES);
       expect(cruise.queue.size).toBe(0);
-      expect(cruise.ignitionDisabled()).toBe(true);
+      expect(cruise.ignitions()).toHaveLength(0);
     } finally { cruise.cleanup(); }
   }, 60_000);
 

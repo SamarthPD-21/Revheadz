@@ -21,8 +21,8 @@ const mustang = vehicle("mustang_gt");
 const within = (car: LoadingCarInfo | null, node: ReactNode) =>
   renderToStaticMarkup(createElement(LoadingCar.Provider, { value: car }, node));
 
-/** The fixed box the car is drawn in, as markup. */
-const artBox = (html: string) => html.match(/<div class="stage-art"[\s\S]*?<\/svg>(?:<img[^>]*>)?<\/div>/)?.[0];
+/** The complete scene above the readout, including the road and lamp. */
+const roadScene = (html: string) => html.match(/<div class="stage-road"[\s\S]*?(?=<div class="stage-info">)/)?.[0];
 
 const loaderProps = (v: VehicleConfig) => ({ vehicle: v, prev: v, next: v, maxKmh: 300, garage: [] });
 
@@ -58,21 +58,47 @@ describe("selected vehicle on the loading screens", () => {
     const html = renderToStaticMarkup(createElement(CruiseLoader, loaderProps(mustang)));
     expect(html).toContain(`src="/vehicles/mustang_gt/card.webp?v=${versions.mustang_gt.card}"`);
     expect(html).not.toContain("/vehicles/supra_mk4/");
-    expect(html).toContain(`<p class="cruise-load-car">${mustang.name}</p>`);
+    expect(html).toContain(`<p class="stage-name">${mustang.name}</p>`);
     expect(html).toContain('role="progressbar"');
     expect(html).toContain('aria-valuenow="0"');
-    expect(html).toContain('width="720" height="360"');
-    expect(html).toContain("stage-loading-ignition");
+    expect(html).toContain('role="status">Getting the 3D road ready');
+    expect(html).toContain(">0%</span>");
   });
 
   it("shows the chosen car while the Playground's code downloads", () => {
     const html = renderToStaticMarkup(createElement(SimulatorLoader, loaderProps(supra)));
     expect(html).toContain('role="status"');
     expect(html).toContain(`src="/vehicles/supra_mk4/card.webp?v=${versions.supra_mk4.card}"`);
-    expect(html).toContain(`Getting the ${supra.name} out`);
+    expect(html).toContain(supra.name);
+    expect(html).toContain("Loading the Playground");
+    expect(html).not.toContain('role="progressbar"');
     expect(html).toContain("1998 · Inline-6 twin-turbo · 320 hp");
-    expect(html).toContain("Press I or click Start");
-    expect(html).toContain("Tap Start");
+  });
+
+  it("leaves ignition controls, placeholders and start instructions off every loading screen", () => {
+    const car = loadingCarOf(supra);
+    for (const node of [
+      createElement(DriveLoading),
+      createElement(CruiseLoading),
+      createElement(CruiseLoadOverlay, { share: 0.42, stage: "Bringing the car out" }),
+      createElement(CruiseLoadOverlay, { share: 1, stage: "Almost ready", out: true }),
+    ]) {
+      const html = within(car, node);
+      expect(html).not.toMatch(/<button|role="button"|ignition|drive-start|stage-hint|press I|\bstart\b/i);
+      expect(html).toContain('role="status"');
+      for (const layer of ["stage-horizon", "stage-verge", "stage-asphalt"]) {
+        expect(html).toContain(`class="${layer}"`);
+      }
+    }
+  });
+
+  it.each([
+    ["supra_mk4", "right"], ["panigale_v4", "right"], ["ferrari_f2004", "left"], ["gp_racer", "left"],
+  ])("matches the direction of the %s card and its fallback", (id, facing) => {
+    const car = loadingCarOf(vehicle(id));
+    for (const art of [car.art, null]) {
+      expect(within({ ...car, art }, createElement(DriveLoading))).toContain(`data-facing="${facing}" aria-hidden="true"`);
+    }
   });
 
   it("keeps the outline in place until the picture has decoded", () => {
@@ -82,11 +108,21 @@ describe("selected vehicle on the loading screens", () => {
     expect(html).not.toContain("art-silhouette-hidden");
   });
 
+  it("masks the passing light with the same versioned card as the picture", () => {
+    const car = loadingCarOf(supra);
+    const html = within(car, createElement(DriveLoading));
+    const lamp = html.match(/<span class="stage-lamp"[^>]*>/)?.[0];
+    expect(lamp).toContain(`mask-image:url(&quot;${car.art}&quot;)`);
+    expect(html.match(/<img /g)).toHaveLength(1);
+  });
+
   it("falls back to the outline alone when there is no picture", () => {
     const car = loadingCarOf({ id: "no_such_car", name: "Shed Special", ui: supra.ui });
     for (const html of [within(car, createElement(DriveLoading)), within(car, createElement(CruiseLoading))]) {
-      expect(html).toMatch(/<div class="stage-art" aria-hidden="true"><svg[^>]*class="stage-art-shape"/);
+      expect(html).toMatch(/<div class="stage-art"><svg[^>]*class="stage-art-shape"/);
       expect(html).not.toContain("<img");
+      expect(html).not.toContain("stage-lamp");
+      expect(html).toContain("stage-asphalt");
       expect(html).toContain("Shed Special");
     }
   });
@@ -95,9 +131,11 @@ describe("selected vehicle on the loading screens", () => {
     const car = loadingCarOf(supra);
     const before = within(car, createElement(CruiseLoading));
     const after = within(car, createElement(CruiseLoadOverlay, { name: supra.name, share: 0.42, stage: "Bringing the car out" }));
-    expect(artBox(before)).toBeDefined();
-    expect(artBox(after)).toBe(artBox(before));
+    expect(roadScene(before)).toBeDefined();
+    expect(roadScene(after)).toBe(roadScene(before));
     expect(after).toContain('aria-valuenow="42"');
+    expect(after).toContain(">42%</span>");
+    expect(after).toContain("scaleX(0.42)");
     expect(after).toContain('aria-label="Loading the road, the car and its sounds"');
     expect(after).toContain('role="status">Bringing the car out');
   });

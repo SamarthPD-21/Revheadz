@@ -1,6 +1,6 @@
-import { createElement } from "react";
+import { createElement, type AnimationEvent } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { IgnitionButton } from "../components/IgnitionButton";
 import { CruiseLoadOverlay } from "../components/LoadingStage";
 import { createLoadTracker, loadView, pickDifferentSeed, PREPARE_STAGE } from "../components/cruise/loadProgress";
@@ -124,6 +124,19 @@ describe("cruise loading progress", () => {
     expect(html).toContain('data-out="1"');
     expect(html).toContain('aria-valuenow="70"');
     expect(html).toContain('role="status">Loading the engine sounds');
+  });
+
+  it("clears only when the exiting overlay itself finishes animating", () => {
+    const onClear = vi.fn();
+    const props = { share: 1, stage: "Almost ready", onClear };
+    const root = {};
+    const end = (target: object) => ({ currentTarget: root, target }) as AnimationEvent<HTMLDivElement>;
+    CruiseLoadOverlay(props).props.onAnimationEnd?.(end(root));
+    const exiting = CruiseLoadOverlay({ ...props, out: true });
+    exiting.props.onAnimationEnd(end({}));
+    expect(onClear).not.toHaveBeenCalled();
+    exiting.props.onAnimationEnd(end(root));
+    expect(onClear).toHaveBeenCalledOnce();
   });
 
   it.each([false, true])("renders a native disabled Start when blocked (compact: %s)", (compact) => {

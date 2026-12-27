@@ -97,8 +97,7 @@ body {
   display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center;
   width: min(25rem, calc(100% - var(--edge) - var(--edge-r))); pointer-events: none;
 }
-.drive-start .ignition { pointer-events: auto; }
-.drive-start .ignition, .stage-loading-ignition { width: var(--start-size); aspect-ratio: 1; }
+.drive-start .ignition { pointer-events: auto; width: var(--start-size); aspect-ratio: 1; }
 .drive-start-warning { position: absolute; bottom: calc(100% + 12px); }
 .drive-start .ignition:focus-visible { outline: 2px solid var(--accent-line, var(--accent)); outline-offset: 3px; }
 @media (min-width: 640px) { .drive { --hud-top: 4.25rem; --start-size: 7rem; } }
@@ -1123,67 +1122,150 @@ a.mode-card:hover, a.mode-card:focus-visible { border-color: #a1a1aa; }
   position: absolute; inset: 0; z-index: 43; display: flex; flex-direction: column; align-items: center; justify-content: center;
   background: radial-gradient(ellipse at 50% 60%, #141824, #05060a 70%); text-align: center; padding: 1rem;
 }
-.cruise-loading { color: #aaaab4; font-size: 0.8125rem; line-height: 1.125rem; }
 /* the parts of the line above a car name sit a little apart, the later ones quieter */
 .picker-eyebrow > span + span { margin-left: 0.7em; color: #a1a1aa; }
-/* the drive screen while the code downloads, with placeholders where the buttons will be */
-.stage-loading-dot { width: 2.25rem; height: 2.25rem; flex: none; border-radius: 9999px; border: 1px solid rgba(255, 255, 255, 0.08); background: rgba(255, 255, 255, 0.04); }
-.stage-loading-ignition {
-  border-radius: 9999px; border: 4px solid #3f3f46; background: linear-gradient(to bottom, #3f3f46, #18181b);
-  animation: stage-breathe 1.6s ease-in-out infinite;
-}
-@keyframes stage-breathe { 50% { opacity: 0.55; } }
-@media (prefers-reduced-motion: reduce) { .stage-loading-ignition { animation: none; } }
-/* the loading screen: the car, one bar for the road, model and sounds, and what it is on now */
-.cruise-load-content {
-  position: absolute; top: calc(var(--cruise-start-top) + var(--start-size) / 2 + 12px);
-  left: var(--edge); right: var(--edge-r);
-  display: grid; justify-items: center; gap: 8px;
-}
+/* Loading studio. Keep the road and readout in flow so longer names wrap below the tyres. */
+.cruise-load { padding: 0; }
 .cruise-load[data-out] { animation: cruise-load-out 220ms ease-out both; }
 @keyframes cruise-load-out { to { opacity: 0; } }
-.cruise-load-car { font: 700 1.5rem / 2rem var(--font-display); color: #f5f5f6; }
-.cruise-load-bar { position: relative; width: min(18rem, 70vw); height: 4px; overflow: hidden; border-radius: 9999px; background: rgba(255, 255, 255, 0.1); }
-.cruise-load-bar span { position: absolute; inset: 0; transform-origin: left; background: var(--accent-line, var(--accent, #f97316)); transition: transform 200ms linear; }
-@media (prefers-reduced-motion: reduce) {
-  .cruise-load[data-out] { animation: none; opacity: 0; }
-  .cruise-load-bar span { transition: none; }
+
+.stage-scene {
+  --stage-light: color-mix(in srgb, var(--accent, #f97316) 68%, white);
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  width: 100%; height: 100%; overflow: hidden; text-align: center;
+  padding: max(1rem, env(safe-area-inset-top)) env(safe-area-inset-right) max(1rem, env(safe-area-inset-bottom)) env(safe-area-inset-left);
+  background: radial-gradient(ellipse at 50% 44%, #1c202e, #080910 63%, #05060a);
 }
-/* the selected car on a quiet studio floor, in a fixed box between the header and Start, so the
-   art and the Start button stay put while the loaders hand over */
-.stage-loading { --stage-start-top: 32%; background: radial-gradient(ellipse at 50% 60%, #141824, #07060d 70%); }
-.cruise-load { --stage-start-top: var(--cruise-start-top); }
+/* Cool asphalt. Each pool of light reaches transparent before the edge of the road. */
+.stage-road {
+  position: relative; width: min(100%, 116rem); flex: none; padding-block: 0.5rem clamp(1.5rem, 4.5dvh, 3rem);
+  background:
+    radial-gradient(ellipse 40% 8% at 50% 82%, #02040cd9, transparent),
+    radial-gradient(ellipse 50% 17% at 50% 83%, #83b6ed45, #729ac021 56%, transparent),
+    radial-gradient(ellipse 46% 28% at 50% 65%, color-mix(in srgb, var(--accent, #f97316) 9%, transparent), transparent);
+}
+/* Each depth plane carries two copies of one full-width pattern. Mirror the road for Formula cars. */
+.stage-lanes {
+  position: absolute; inset: 0; overflow: hidden;
+  mask-image: linear-gradient(90deg, transparent, black 9% 91%, transparent);
+}
+.stage-road[data-facing="left"] .stage-lanes { transform: scaleX(-1); }
+.stage-lanes > div {
+  position: absolute; left: 0; width: 200%; background-repeat: repeat-x;
+}
+.stage-horizon {
+  top: 26%; height: 29%; opacity: 0.44;
+  background-image:
+    linear-gradient(90deg, transparent 3%, #9dbbdf 11%, transparent 23% 39%, #a2b3d4 44%, transparent 51% 69%, #94afd7 79%, transparent 84%),
+    linear-gradient(90deg, transparent 15%, var(--stage-light) 18%, transparent 27% 54%, var(--stage-light) 61%, transparent 65% 85%, var(--stage-light) 92%, transparent 97%),
+    linear-gradient(90deg, transparent, #cde7ff 6%, transparent 11% 30%, #8496bb 47%, transparent 60% 73%, #cde7ff 82%, transparent 98%),
+    linear-gradient(90deg, transparent 6%, #7597c5 17%, transparent 34% 53%, #bad8ff 62%, transparent 80%),
+    linear-gradient(90deg, transparent 2%, #badcff 5%, transparent 15% 23%, #97b0cd 29%, transparent 42% 64%, #adc8ef 87%, transparent 96%);
+  background-position: 0 0, 0 29%, 0 38%, 0 73%, 0 100%;
+  background-size: 50% 1px;
+}
+.stage-verge {
+  top: 57%; height: 26%; opacity: 0.76;
+  background-image:
+    linear-gradient(90deg, transparent 1%, var(--stage-light) 9%, transparent 31% 68%, var(--stage-light) 84%, transparent 99%),
+    linear-gradient(90deg, transparent 8%, #eef7ff 14%, transparent 39% 45%, #cce5ff 51%, transparent 67% 78%, #d3ebff 89%, transparent 95%),
+    linear-gradient(90deg, transparent 2%, #8eb8ee 23%, transparent 42% 60%, #729dd6 76%, transparent 92%),
+    linear-gradient(90deg, transparent 7%, var(--stage-light) 11%, transparent 20% 46%, var(--stage-light) 56%, transparent 70% 81%, var(--stage-light) 90%, transparent),
+    linear-gradient(90deg, transparent, #94bfea 16%, transparent 32% 35%, #88b5db 41%, transparent 60% 72%, #badcff 78%, transparent);
+  background-position: 0 0, 0 12%, 0 46%, 0 79%, 0 100%;
+  background-size: 50% 2px, 50% 1px, 50% 1px, 50% 2px, 50% 1px;
+}
+.stage-asphalt {
+  top: 90%; height: 9%;
+  background-image:
+    linear-gradient(90deg, transparent 3%, #b4d8ff 13%, transparent 44% 66%, #719fd6 85%, transparent),
+    linear-gradient(90deg, transparent, var(--stage-light) 7%, transparent 29% 54%, var(--stage-light) 67%, transparent 91%),
+    linear-gradient(90deg, transparent 14%, #b2d4fd 25%, #f4faff 29%, transparent 63% 74%, #daecff 82%, transparent),
+    linear-gradient(90deg, transparent, #7396c7 17%, transparent 33% 38%, #94bdef 57%, transparent 84%),
+    radial-gradient(ellipse 21% 32% at 32% 66%, #87caff59, transparent);
+  background-position: 0 0, 0 24%, 0 68%, 0 100%, 0 0;
+  background-size: 50% 1px, 50% 2px, 50% clamp(2px, 0.45dvh, 5px), 50% 1px, 50% 100%;
+}
 .stage-art {
-  position: absolute; z-index: 1; pointer-events: none;
-  top: calc(max(0.6rem, env(safe-area-inset-top)) + var(--hud-top));
-  bottom: calc(100% - var(--stage-start-top) + var(--start-size) / 2 + 12px);
-  left: 0; right: 0; margin-inline: auto; width: min(36rem, calc(100% - var(--edge) - var(--edge-r)));
+  position: relative; margin: auto; width: min(100%, 98dvh, 68rem); aspect-ratio: 2;
+  --lift: clamp(2px, 0.5vmin, 4px);
+  --pitch: -0.14deg;
 }
-.stage-art::before {
-  content: ""; position: absolute; left: 8%; right: 8%; bottom: 4%; height: 18%; border-radius: 50%;
-  background: radial-gradient(closest-side, color-mix(in srgb, var(--accent, #f97316) 14%, rgba(255, 255, 255, 0.06)), transparent);
+.stage-road[data-facing="left"] .stage-art { --pitch: 0.14deg; }
+/* The outer 4% of each card contains only the baked shadow. */
+.stage-art:has(> .stage-art-image[data-art-state="ready"]) {
+  mask-image: linear-gradient(90deg, transparent, black 4% 96%, transparent), linear-gradient(0deg, transparent, black 4%);
+  mask-composite: intersect;
 }
-.stage-art-shape, .stage-art-image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; transition: opacity 150ms ease-out; }
+.stage-art-shape, .stage-art-image {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; transition: opacity 150ms ease-out;
+}
+.stage-road[data-facing="right"] .stage-art-shape { transform: scaleX(-1); }
 .stage-art-image { opacity: 0; }
 .stage-art-image[data-art-state="ready"] { opacity: 1; }
-.stage-art-image[data-art-state="error"] { display: none; }
-.stage-meta { color: #a1a1aa; font-size: 0.75rem; line-height: 1rem; font-variant-numeric: tabular-nums; }
-.cruise-load-car + .stage-meta { margin-top: -6px; }
-.stage-hint { color: #8b8b96; font-size: 0.75rem; line-height: 1rem; }
-.stage-hint-touch { display: none; }
-@media (pointer: coarse) {
-  .stage-hint-key { display: none; }
-  .stage-hint-touch { display: inline; }
+.stage-art-image[data-art-state="error"], .stage-lamp { display: none; }
+
+.stage-info { width: min(100% - 2.5rem, clamp(36rem, 72vmin, 48rem)); margin-top: clamp(0.25rem, 2dvh, 2rem); }
+.stage-name { font: 700 clamp(1.75rem, 5.4vmin, 4rem)/1 var(--font-display); text-wrap: balance; overflow-wrap: anywhere; }
+.stage-meta { margin-top: 0.5rem; color: #aaaab4; font-size: clamp(0.75rem, 1.8vmin, 1.125rem); }
+.stage-readout {
+  position: relative; display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap;
+  width: min(100%, clamp(26rem, 56vmin, 38rem)); margin: clamp(1rem, 3dvh, 2.25rem) auto 0; row-gap: 0.5rem;
 }
-/* short landscape screens: the car sits beside Start instead of squeezed above it */
+.stage-status { color: #d4d4d8; font-size: clamp(0.875rem, 1.9vmin, 1.25rem); line-height: 1.4; }
+.stage-status:only-child { margin-inline: auto; }
+.stage-slow { position: absolute; top: calc(100% + 0.625rem); left: 0; width: 100%; font-size: 0.75rem; color: #aaaab4; }
+.stage-percent { font: 700 clamp(1.625rem, 3.6vmin, 2.5rem)/1 var(--font-display); font-variant-numeric: tabular-nums; color: var(--stage-light); }
+.stage-meter {
+  width: 100%; height: clamp(0.5rem, 1.1vmin, 0.75rem); transform: skewX(-18deg); background: #333540;
+  mask-image: repeating-linear-gradient(90deg, black 0 calc(2.5% - 2px), transparent calc(2.5% - 2px) 2.5%);
+}
+.stage-meter span {
+  display: block; height: 100%; transform-origin: left; background: var(--stage-light); transition: transform 160ms linear;
+}
 @media (orientation: landscape) and (max-height: 520px) {
-  .stage-art {
-    top: calc(max(0.6rem, env(safe-area-inset-top)) + var(--hud-top));
-    bottom: calc(100% - var(--stage-start-top) - var(--start-size) / 2);
-    left: var(--edge); right: calc(50% + var(--start-size) / 2 + 1.5rem); width: auto; margin-inline: 0;
+  .stage-scene { flex-direction: row; gap: 3vw; }
+  .stage-road { width: 51%; }
+  .stage-art { width: min(100%, 132dvh); }
+  .stage-info { width: 40%; margin-top: 0; text-align: left; }
+  .stage-readout { margin-inline: 0; }
+  .stage-status:only-child { margin-inline: 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .stage-horizon { animation: stage-pass 3.7s linear infinite; }
+  .stage-verge { animation: stage-pass 1.83s linear infinite; }
+  .stage-asphalt { animation: stage-pass 860ms linear infinite; }
+  .stage-art { animation: stage-ride 1.9s ease-in-out infinite; }
+  /* The mask stays with the car. Only a narrow band of light travels across it. */
+  @supports (mask-composite: intersect) {
+    .stage-art-image[data-art-state="ready"] + .stage-lamp {
+      display: block; position: absolute; inset: 0; overflow: hidden;
+      mask-size: 100% 100%; mask-repeat: no-repeat;
+    }
+    .stage-lamp::before {
+      content: ""; position: absolute; inset: 0 auto 0 0; width: 50%;
+      background: linear-gradient(110deg, transparent 27%, #c6e1ff24 38%, #fff9e77d 51%, #fff9ed40 56%, transparent 73%);
+      mask-image: linear-gradient(black 22%, transparent 92%);
+      animation: stage-lamp-pass 3.1s linear infinite;
+    }
+    .stage-road[data-facing="left"] .stage-lamp::before { animation-direction: reverse; animation-delay: -1.8s; }
   }
 }
-@media (prefers-reduced-motion: reduce) { .stage-art-shape, .stage-art-image { transition: none; } }
+@keyframes stage-pass { to { transform: translateX(-50%); } }
+@keyframes stage-lamp-pass {
+  0% { transform: translateX(200%); }
+  42%, 100% { transform: translateX(-100%); }
+}
+@keyframes stage-ride {
+  0%, 100% { transform: translateY(0) rotate(0); }
+  23% { transform: translateY(calc(-1 * var(--lift))) rotate(var(--pitch)); }
+  47% { transform: translateY(-0.5px) rotate(calc(-0.6 * var(--pitch))); }
+  71% { transform: translateY(calc(-0.65 * var(--lift))) rotate(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cruise-load[data-out] { animation: none; opacity: 0; }
+  .stage-art-shape, .stage-art-image, .stage-meter span { transition: none; }
+}
 /* the HUD steps aside when nothing has moved for a while; U hides it all */
 .cruise-fade { transition: opacity 600ms ease; }
 .cruise[data-night="1"] :is(.cruise-fade, .cruise-cluster) { opacity: 0.88; }
@@ -1203,7 +1285,6 @@ a.mode-card:hover, a.mode-card:focus-visible { border-color: #a1a1aa; }
 .cruise .track-cluster::before { background: radial-gradient(ellipse at 70% 70%, rgba(5, 6, 10, 0.6), rgba(5, 6, 10, 0) 70%); }
 .cruise-trip { align-self: flex-end; display: flex; gap: 0.9em; margin-right: 0.4rem; font-family: var(--font-mono); font-size: 0.68rem; color: #a1a1aa; text-shadow: 0 1px 4px #000; }
 .cruise-start { top: var(--cruise-start-top); }
-.cruise:has(> .cruise-load) > .cruise-start { z-index: 44; }
 .cruise-start p { text-shadow: 0 1px 6px #000; }
 .cruise-key-hint { display: inline; }
 .cruise-touch-hint { display: none; }

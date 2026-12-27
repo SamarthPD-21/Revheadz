@@ -195,15 +195,17 @@ describe("in Cruise", () => {
     const { vehicles } = await import("../lib/vehicles");
     const car = vehicles[0];
     const props = { vehicle: car, prev: car, next: car, maxKmh: 300, garage: [] };
+    const { useCruiseLoading } = await import("../components/LoadingStage");
+    const Screen = () => CruiseView({ ...props, loadControls: useCruiseLoading().controls });
     const screen = () => {
       react.mode = "stepped";
       react.index = 0;
-      const tree = CruiseView(props);
+      const tree = Screen();
       react.mode = "browser";
       return tree;
     };
     return {
-      road: () => renderToStaticMarkup(createElement(CruiseView, props)),
+      road: () => renderToStaticMarkup(createElement(Screen)),
       menus: () => findAll(screen(), (el) => el.type === SettingsPanel),
       loose: () => findAll(screen(), (el) => el.type === SaveNotice),
       pressMenu: () => {
