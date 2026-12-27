@@ -1,9 +1,14 @@
+import { CAPTURE_FRAMES } from "./frameTimings";
+
 const SLOTS = 8;
 
 /** Asynchronous whole-frame GPU timing (EXT_disjoint_timer_query_webgl2). Results are read frames later; nothing here stalls the pipeline. */
 export class GpuTimer {
-  /** Last 512 GPU frame times (ms), allocated once. */
-  readonly ms = new Float32Array(512);
+  /** Last GPU frame times (ms), allocated once. */
+  readonly ms = new Float32Array(CAPTURE_FRAMES);
+  /** 1 where that frame also redrew a capture. */
+  private readonly captured = new Uint8Array(CAPTURE_FRAMES);
+  private readonly pending = new Uint8Array(SLOTS);
   count = 0;
   disjoint = 0;
   /** Most recent GPU frame time (ms); NaN until the first result arrives. */
@@ -38,8 +43,9 @@ export class GpuTimer {
     this.open = true;
   }
 
-  end(): void {
+  end(captured = false): void {
     if (!this.open) return;
+    this.pending[this.head % SLOTS] = Number(captured);
     this.gl.endQuery(this.ext.TIME_ELAPSED_EXT);
     this.head++;
     this.open = false;
@@ -55,7 +61,10 @@ export class GpuTimer {
       if (this.tail < this.disjointBefore) this.disjoint++;
       else {
         this.latest = Number(gl.getQueryParameter(q, gl.QUERY_RESULT)) / 1e6;
-        if (this.tail >= this.captureFrom) this.ms[this.count++ % this.ms.length] = this.latest;
+        if (this.tail >= this.captureFrom) {
+          this.captured[this.count % this.ms.length] = this.pending[this.tail % SLOTS];
+          this.ms[this.count++ % this.ms.length] = this.latest;
+        }
       }
       this.tail++;
     }
@@ -75,11 +84,23 @@ export class GpuTimer {
     return n ? sum / n : null;
   }
 
-  /** GPU frame time at percentile p (0..1), or null with no measurement; allocates, call only when reporting. */
-  percentile(p: number): number | null {
+  /** How many retained frames did, or did not, redraw a capture. */
+  samplesOf(captured: boolean): number {
     const n = Math.min(this.count, this.ms.length);
-    if (!n) return null;
-    return this.ms.slice(0, n).sort()[Math.min(n - 1, Math.floor(p * n))];
+    let found = 0;
+    for (let i = 0; i < n; i++) if (this.captured[i] === Number(captured)) found++;
+    return found;
+  }
+
+  /**
+   * GPU frame time at percentile p (0..1), of every frame or only those that did (or did not) redraw
+   * a capture, or null with no measurement; allocates, call only when reporting.
+   */
+  percentile(p: number, captured?: boolean): number | null {
+    let times = this.ms.slice(0, Math.min(this.count, this.ms.length));
+    if (captured !== undefined) times = times.filter((_, i) => this.captured[i] === Number(captured));
+    const n = times.length;
+    return n ? times.sort()[Math.min(n - 1, Math.floor(p * n))] : null;
   }
 
   dispose(): void {

@@ -239,18 +239,39 @@ describe("a cruise from start to first frame", () => {
     cruise.session.end();
   }, 60_000);
 
-  it.each([["highway", 1], ["parked", 0]])("starts the engine itself only on a moving benchmark (%s)", async (name, presses) => {
-    const bench = BENCH_ROUTES[name];
+  it("starts the engine of a moving benchmark, pressing again until the loading screen lets it", async () => {
+    const bench = BENCH_ROUTES.highway;
     const cruise = setup({ bench });
     await cruise.load();
     expect(cruise.press).not.toHaveBeenCalled();
     refresh();
+    // ignored: the overlay was still up
     refresh(performance.now() + 17);
-    expect(cruise.press).toHaveBeenCalledTimes(presses);
+    expect(cruise.press).toHaveBeenCalledTimes(2);
+    cruise.sim.toggleIgnition();
+    refresh(performance.now() + 34);
+    refresh(performance.now() + 51);
+    expect(cruise.press).toHaveBeenCalledTimes(2);
     expect(cruise.options.setKmh.current).toBe(bench.kmh);
     expect(cruise.scene.restore).not.toHaveBeenCalled();
     // a fixed step, whatever the screen's own pace
     expect(cruise.scene.beginFrame).toHaveBeenLastCalledWith(1 / 60, expect.anything());
+    cruise.session.end();
+  }, 60_000);
+
+  it("leaves a parked benchmark switched off", async () => {
+    const cruise = setup({ bench: BENCH_ROUTES.parked });
+    await cruise.load();
+    refresh();
+    refresh(performance.now() + 17);
+    expect(cruise.press).not.toHaveBeenCalled();
+    cruise.session.end();
+  }, 60_000);
+
+  it("starts a surveyed benchmark at its place on the road", async () => {
+    const cruise = setup({ bench: BENCH_ROUTES.water });
+    await cruise.load();
+    expect(cruise.scene.restore).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ s: 3460 }));
     cruise.session.end();
   }, 60_000);
 

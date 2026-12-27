@@ -37,6 +37,7 @@ function neutral() {
     shadowDirty: new ShadowDirty(24),
     shadowInputs: new Float64Array(24),
     gpuTimer: null,
+    planar: { captures: 0 },
     programWatch: null,
     envWatch: null,
     watchFrame: 0,

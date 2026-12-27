@@ -94,6 +94,8 @@ const enableLight = (object: THREE.Object3D) => {
 
 /** One mirrored, half-size view of the scene, for the wet road ahead or the water in sight. */
 export class PlanarReflection {
+  /** Pictures drawn so far, to tell those frames apart when measuring. */
+  captures = 0;
   private readonly camera = new THREE.PerspectiveCamera();
   /** Null where the device has no HDR target to draw into: there is then no mirror at all. */
   private readonly target: THREE.WebGLRenderTarget | null;
@@ -221,6 +223,7 @@ export class PlanarReflection {
       renderer.setRenderTarget(into);
       renderer.render(scene, mirror);
       drawn = true;
+      this.captures++;
     } finally {
       renderer.shadowMap.needsUpdate = shadows;
       renderer.autoClear = autoClear;

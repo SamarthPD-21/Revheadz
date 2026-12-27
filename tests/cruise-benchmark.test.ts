@@ -1,7 +1,10 @@
 import { expect, it } from "vitest";
 import { BENCH_ROUTES, benchReport, benchRoute, benchSettings } from "../lib/cruise/benchmark";
 import { FrameTimings } from "../components/cruise/frameTimings";
-import { graphicsOf, presetOf } from "../components/cruise/settings";
+import { DEFAULTS, PRESETS, graphicsOf, presetOf } from "../components/cruise/settings";
+import { sunElevation } from "../components/cruise/atmosphere";
+import { WATER_Y } from "../lib/cruise/road";
+import { Landscape } from "../lib/cruise/terrain";
 
 it("picks a fixed route by name and ignores anything else", () => {
   expect(benchRoute("?debug&bench=night")).toEqual(BENCH_ROUTES.night);
@@ -55,4 +58,70 @@ it("reports how the drawn resolution was spread, and forgets it on reset", () =>
   expect(benchReport(t).scales).toEqual({ "0.90": 0.25, "1.00": 0.75 });
   t.reset();
   expect(benchReport(t).scales).toEqual({});
+});
+
+const ORIGINAL = ["parked", "forest", "highway", "night", "wet", "dawn", "winter"];
+
+it("leaves the original seven routes as they were, so older captures stay comparable", () => {
+  expect(ORIGINAL.map((name) => BENCH_ROUTES[name])).toEqual([
+    [12, "clear", "summer", 0], [12, "clear", "summer", 100], [12, "clear", "summer", 300], [23, "clear", "summer", 140],
+    [22, "rain", "summer", 120], [5.5, "clear", "summer", 120], [12, "clear", "winter", 100],
+  ].map(([hour, weather, season, kmh]) => ({ seed: 4242, hour, weather, season, camera: "chase", preset: "ultra", kmh })));
+});
+
+it("starts the added routes at their surveyed places on the same road", () => {
+  expect(BENCH_ROUTES.fog).toMatchObject({ seed: 4242, weather: "fog", startS: 2000 });
+  expect(BENCH_ROUTES.water).toMatchObject({ seed: 4242, weather: "clear", startS: 3460 });
+  expect(BENCH_ROUTES.wetbend).toMatchObject({ seed: 4242, weather: "rain", startS: 4960 });
+  expect(BENCH_ROUTES.sunset).toMatchObject({ seed: 4242, weather: "clear", hour: 19, startS: 2000 });
+});
+
+it("really has open water ahead, a sharp bend, and a low sun at those places", () => {
+  const land = new Landscape(4242);
+  const at = (s: number) => land.road.at(s, { x: 0, y: 0, z: 0, heading: 0, curvature: 0, grade: 0 });
+  const water = at(BENCH_ROUTES.water.startS!);
+  for (const d of [15, 40, 80]) {
+    const x = water.x + Math.cos(water.heading) * d, z = water.z + Math.sin(water.heading) * d;
+    expect(land.hills(x, z) + land.supportHeight(x, z)).toBeLessThan(WATER_Y - 0.5);
+  }
+  const bend = BENCH_ROUTES.wetbend.startS!;
+  expect(Math.max(...Array.from({ length: 15 }, (_, i) => Math.abs(at(bend + 20 + i * 10).curvature)))).toBeGreaterThan(0.008);
+  const elevation = sunElevation(BENCH_ROUTES.sunset.hour, "summer");
+  expect(elevation).toBeGreaterThan(0);
+  expect(elevation).toBeLessThan(10);
+});
+
+it("fixes the resolution and switches single effects off for paired runs", () => {
+  const fixed = benchSettings(benchRoute("?debug&bench=highway&preset=medium&scale=100")!);
+  expect(fixed.scale).toBe("100");
+  expect(graphicsOf(fixed).scale).toBe(1);
+  const paired = benchSettings(benchRoute("?debug&bench=water&off=planarReflections,bloom,volumetrics")!);
+  expect(paired).toMatchObject({ planarReflections: "off", bloom: false, volumetrics: "off", colorGrade: "auto", shadows: "high", clouds: true });
+  expect(benchSettings(benchRoute("?bench=night&off=shadows,clouds,shake,colorGrade,surfaceDetail")!))
+    .toMatchObject({ shadows: "off", clouds: false, shake: false, colorGrade: "off", surfaceDetail: "off" });
+  expect(benchRoute("?bench=night&scale=900&off=toString,vegetation")).toEqual(BENCH_ROUTES.night);
+});
+
+it("gives every route a complete set of settings on every preset", () => {
+  for (const name of Object.keys(BENCH_ROUTES)) for (const { id } of PRESETS) {
+    const settings = benchSettings(benchRoute(`?bench=${name}&preset=${id}`)!);
+    expect(presetOf(settings)).toBe(id);
+    expect(Object.keys(settings).sort()).toEqual(Object.keys(DEFAULTS).sort());
+  }
+});
+
+it("keeps heavy effects away from Low and Medium on every route", () => {
+  for (const name of Object.keys(BENCH_ROUTES)) for (const id of ["low", "medium"]) {
+    const graphics = graphicsOf(benchSettings(benchRoute(`?bench=${name}&preset=${id}`)!));
+    expect(graphics).toMatchObject({ planarReflections: false, volumetrics: "off" });
+  }
+});
+
+it("keeps a whole 60-second run, not only its last few seconds", () => {
+  const t = new FrameTimings();
+  t.enabled = true;
+  for (let i = 0, now = 1000; i <= 3600; i++, now += i <= 600 ? 40 : 16) t.tick(now);
+  for (let i = 0; i < 3600; i++) t.drawnAt(1);
+  expect(benchReport(t).frames).toBe(3600);
+  expect(benchReport(t).longShare).toBeCloseTo(600 / 3600);
 });

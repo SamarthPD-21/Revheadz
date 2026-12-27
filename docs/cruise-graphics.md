@@ -1,0 +1,152 @@
+# Cruise graphics: presets, measurements and how to repeat them
+
+## Quality tables
+
+What "automatic" means on each preset (`lib/cruise/graphicsQuality.ts`):
+
+| Preset | Clouds | Surface detail | Planar reflections | Volumetrics | Colour grade | Glow |
+| --- | --- | --- | --- | --- | --- | --- |
+| Low | dome | basic | off | off | lighting | off |
+| Medium | layered | standard | off | off | lighting | compact |
+| High | quarter | high | off | quarter | fused | standard |
+| Ultra | half | high | half | quarter, enhanced | fused | enhanced |
+
+What each preset sets (`components/cruise/settings.ts`):
+
+| Preset | Resolution | Distance | Planting | Shadows | Glow | Motion blur |
+| --- | --- | --- | --- | --- | --- | --- |
+| Low | 75% fixed | near | low | off | off | no |
+| Medium | auto | medium | high | 1024 | on | no |
+| High | auto | far | high | 1024 | on | yes |
+| Ultra | 100% fixed | extreme | high | 2048 | on | yes |
+
+Scene multisampling is 4x on every preset.
+
+## Controls
+
+In the pause menu (Esc or O): preset, resolution, frame rate, distance, planting, shadows, glow, clouds,
+surface detail, planar reflections, volumetrics, colour grade, camera shake and field of view. Picking a
+preset returns the four effect choices to automatic. Settings are saved in `localStorage` under
+`revheadz:cruise`; missing or unknown values take their defaults.
+
+## Fallback behaviour
+
+| Missing on the device | What happens |
+| --- | --- |
+| Multisampled half-float targets | Drawn straight to the antialiased canvas: no glow, speed blur, reflections or volumetrics |
+| Depth resolve | Volumetrics stay off |
+| `EXT_disjoint_timer_query_webgl2` | GPU time reports as null; adaptive resolution goes by frame time alone |
+| Web Workers | Tiles are built on the main thread |
+| GPU time over 16.67 ms (running average) | Planar reflection is held until it falls under 14.5 ms |
+
+## Generated textures and their sources
+
+- Road asphalt, kerbs, surface relief and ground detail: built at run time from seeded noise
+  (`components/cruise/surfaceTextures.ts`).
+- Road markings, signs and small roadside details: drawn at run time on canvases.
+- Cloud shape and weather noise: built at run time from seeded value and cell noise (`components/cruise/clouds.ts`).
+- Tree and bush atlases: baked offline by `scripts/bake-cruise-scenery.mjs` with ez-tree
+  (MIT, `public/licenses/ez-tree.txt`).
+- Grass, dirt and rock: Poly Haven, CC0 (credited on the credits page).
+
+## Benchmark routes
+
+`/cruise/<car>/?debug&bench=<route>` drives a fixed route at a fixed 1/60 s step. All use road seed 4242,
+the chase camera and summer unless noted. Nothing is saved while a route runs.
+
+| Route | Hour | Weather | km/h | Starts at |
+| --- | --- | --- | --- | --- |
+| parked | 12 | clear | 0 | usual start |
+| forest | 12 | clear | 100 | usual start |
+| highway | 12 | clear | 300 | usual start |
+| night | 23 | clear | 140 | usual start |
+| wet | 22 | rain | 120 | usual start |
+| dawn | 5.5 | clear | 120 | usual start |
+| winter | 12 | clear, winter | 100 | usual start |
+| fog | 9 | fog | 90 | 2000 m |
+| water | 16 | clear | 60 | 3460 m, lake on both sides |
+| wetbend | 17 | rain | 80 | 4960 m, before a sharp mountain bend |
+| sunset | 19 | clear | 100 | 2000 m, low sun behind |
+
+The first seven are defined as they were. Until now the moving ones never started their engines (the press
+was ignored behind the loading screen), so older captures of them measured a parked car. The road always
+runs broadly east, so the setting sun is never ahead.
+
+Extra parameters:
+
+- `preset=low|medium|high|ultra` (default ultra)
+- `scale=auto|50|75|100|150` holds the resolution for matched comparisons
+- `off=bloom,clouds,shadows,shake,surfaceDetail,planarReflections,volumetrics,colorGrade` switches single
+  effects off, for paired runs
+
+With `?debug`, `window.__bench.reset()` and `window.__bench.report()` give frame p50/p95/p99, long-frame
+share, GPU p50/p95 (frames that redrew a reflection also apart from the rest), resolution shares, draw
+calls, triangles, programs, textures, shadow size, multisampling and plant counts. A capture holds 4096
+frames. Outside `?debug` and development none of this is recorded.
+
+## Running the benchmarks
+
+```sh
+npx next build
+node scripts/cruise-bench.mjs --gpu nvidia --routes highway,water --presets ultra --runs 3 --seconds 60 --out ultra.json
+node scripts/cruise-bench.mjs --gpu intel --presets medium --query scale=75 --shots shots/
+node scripts/cruise-soak.mjs --gpu nvidia --minutes 4 --shots soak/
+```
+
+The scripts need Node 22 or later and Chromium (`--browser` or `CHROMIUM` to name it). `--gpu intel` and
+`--gpu nvidia` choose the card on Linux with glvnd; `--gpu default` leaves it to the browser. `--root` points
+at another build's `out/`. To compare two builds, `compareRuns` in `lib/cruise/benchCompare.ts` takes the
+repeated runs of one route and fails on more than 2% less median throughput, more than 0.3 ms more GPU p95,
+more long frames, fewer drawn pixels or fewer plants. Without GPU timing it reports GPU time as unverified.
+
+Compare resolutions before comparing times: with adaptive resolution two builds may draw different sizes.
+
+## Measurements
+
+Taken on 2026-12-27: Chrome 159.0.8154.58 (headless), 1920x1080 at DPR 1, `performance` power profile, a
+4 core host that was not otherwise idle. NVIDIA GeForce RTX 4050 Laptop GPU (driver 620.85.02) and Intel
+integrated graphics (Mesa, RPL-P). Each run is 8 s warm-up and 30 s captured, at the adaptive resolution.
+"Before" is commit `a2fdcbb`.
+
+### Before and after, `parked`
+
+Median of three alternating runs, with the range of GPU p95 across them. Moving routes cannot be compared,
+since the old build leaves them parked.
+
+| | Medium, Intel before | after | Ultra, RTX 4050 before | after |
+| --- | --- | --- | --- | --- |
+| frame p50 / p95 / p99, ms | 16.7 / 250 / 317 | 16.7 / 250 / 317 | 16.7 / 16.8 / 16.8 | 16.7 / 16.7 / 16.8 |
+| frames over 33 ms | 7.4% | 7.3% | 0.0% | 0.0% |
+| GPU p50, ms | 27.2 | 27.2 | 7.7 | 7.4 |
+| GPU p95, ms | 43.6 (43.4 to 47.8) | 46.7 (43.4 to 47.0) | 9.9 (9.7 to 9.9) | 9.3 (9.1 to 9.3) |
+| drawn at | 1152x648 | 1152x648 | 1920x1080 | 1920x1080 |
+| plants | 5434 | 5434 | 8602 | 8602 |
+| programs / textures | 246 / 45 | 246 / 45 | 251 / 57 | 252 / 58 |
+| late shader programs | 0 | 0 | 0 | 0 |
+
+Draw calls and triangles match on Medium (302, 587k). On Ultra they differ between runs with the frame
+the report lands on (337 to 407 calls).
+
+### New build, moving routes
+
+One run each.
+
+| preset, card, route | frame p95 ms | over 33 ms | GPU p50 / p95 ms | reflection frames, GPU p95 ms |
+| --- | --- | --- | --- | --- |
+| Medium, Intel, highway | 250 | 6.8% | 26.8 / 42.3 | none |
+| Medium, Intel, night | 283 | 7.3% | 30.1 / 44.9 | none |
+| Medium, Intel, water | 250 | 6.1% | 25.8 / 41.3 | none |
+| Ultra, RTX 4050, highway | 16.8 | 0.1% | 8.1 / 10.3 | 11.1 |
+| Ultra, RTX 4050, night | 16.7 | 0.1% | 7.9 / 10.3 | 11.0 |
+| Ultra, RTX 4050, water | 16.7 | 0.2% | 8.2 / 10.9 | 11.9 |
+
+### What this does and does not show
+
+- Ultra on the RTX 4050 held 60 fps on the routes measured, inside the 14.5 ms GPU budget.
+- Medium on the Intel graphics did **not** hold 60 fps in this setup, before or after: GPU time is well over
+  budget and about 7% of frames are long. The cause of the 250 ms frames has not been investigated, and
+  headless Chromium may not match a visible window.
+- The Intel GPU p95 medians differ by 3.1 ms, which `compareRuns` reports as a failure. The runs within one
+  build differ by as much, so three runs do not settle it either way.
+- Not measured: High and Low, the other routes, 60 s captures, fixed-resolution and single-effect pairs,
+  allocation timelines, and a visible (not headless) window.

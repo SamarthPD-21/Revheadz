@@ -565,3 +565,18 @@ describe("shaders drawn into the multisampled scene", () => {
     material.dispose();
   });
 });
+
+describe("scattering warm-up", () => {
+  it("draws the scattering once while loading, so clear weather leaves nothing to compile later", async () => {
+    const stub = stubRenderer({ depthResolves: true });
+    const post = new PostPipeline(stub.asRenderer, new THREE.Scene(), new THREE.PerspectiveCamera());
+    post.resize(800, 400, 1);
+    post.configure({ bloom: true, volumetrics: "quarter" });
+    await post.warm(true, () => {});
+    // its own target: a quarter of the frame each way, with no depth
+    const scattered = () => stub.draws.filter((target) => target && target.width === 200 && target.height === 100 && !target.depthBuffer && target.texture.type === THREE.HalfFloatType);
+    const volumetric = (post as unknown as { volumetric: { target: THREE.WebGLRenderTarget } }).volumetric;
+    expect(scattered()).toContain(volumetric.target);
+    post.dispose();
+  }, 60_000);
+});

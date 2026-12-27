@@ -378,6 +378,10 @@ export class World {
   private readonly postGeo = new THREE.BoxGeometry(0.1, 1.05, 0.1).translate(0, 0.52, 0);
   /** Galvanised steel for the guardrails. */
   private readonly railMat = new THREE.MeshStandardMaterial({ color: 0xb8bdc4, metalness: 0.7, roughness: 0.42, envMapIntensity: 0.8, side: THREE.DoubleSide });
+  /** Instanced posts and piers have materials of their own: sharing one with a plain mesh re-resolves its program at every switch. */
+  private readonly railPostMat = this.railMat.clone();
+  private readonly pierMat: THREE.MeshStandardMaterial;
+  private readonly timberPostMat: THREE.MeshStandardMaterial;
   private readonly wallMats: Record<"jersey" | "stone" | "timber", THREE.MeshStandardMaterial>;
   private readonly surfaceDetail: SurfaceDetail;
   private readonly pierGeo = new THREE.BoxGeometry(1, 1, 1);
@@ -469,8 +473,10 @@ export class World {
       stone: barrierMaterial(false),
       timber: barrierMaterial(true, this.surfaceDetail),
     };
-    this.surfaceDetail.apply(this.wallMats.jersey, "concrete", { scale: 1 / 0.6 });
-    this.surfaceDetail.apply(this.railMat, "metal", { scale: 1 / 0.8 });
+    this.pierMat = this.wallMats.jersey.clone();
+    this.timberPostMat = barrierMaterial(true, this.surfaceDetail);
+    for (const material of [this.wallMats.jersey, this.pierMat]) this.surfaceDetail.apply(material, "concrete", { scale: 1 / 0.6 });
+    for (const material of [this.railMat, this.railPostMat]) this.surfaceDetail.apply(material, "metal", { scale: 1 / 0.8 });
     const highwayTex = highwayRoad.texture;
     this.roadDetails = new RoadDetails(maxAnisotropy, this.cameraFade, this.surfaceDetail);
     highwayTex.anisotropy = maxAnisotropy;
@@ -580,6 +586,7 @@ export class World {
         m.onAfterShadow = () => { m.count = count; };
       }
       m.frustumCulled = true;
+      m.userData.plant = "near";
       if (kind === "pine" || kind === "broad") m.layers.enable(REFLECTION_LAYER);
       this.plants[kind] = m;
       this.group.add(m);
@@ -595,6 +602,7 @@ export class World {
         const slabs = sectors?.slabs ?? [new PlantSlab(card, cardMat, CAP[kind], true)];
         for (const { mesh: far } of slabs) {
           far.name = `${kind} distant`;
+          far.userData.plant = "distant";
           far.frustumCulled = true;
           // the cards are the forest on the hills, and cheap enough to mirror
           if (kind === "pine" || kind === "broad") far.layers.enable(REFLECTION_LAYER);
@@ -935,7 +943,7 @@ export class World {
       mesh.frustumCulled = false;
       group.add(mesh);
     }
-    for (const material of [...this.chevronMats, this.signPostMat, this.poleMat, this.postMat, this.reflectorMat, this.railMat, this.wallMats.jersey]) {
+    for (const material of [...this.chevronMats, this.signPostMat, this.poleMat, this.postMat, this.reflectorMat, this.railPostMat, this.pierMat, this.timberPostMat]) {
       const mesh = new THREE.InstancedMesh(geometry, material, 1);
       // posts and poles are tinted one by one, which needs its own program
       if (material === this.poleMat || material === this.postMat) mesh.setColorAt(0, new THREE.Color(1, 1, 1));
@@ -1871,7 +1879,7 @@ export class World {
         yield;
       }
     }
-    const piers = new THREE.InstancedMesh(this.pierGeo, this.wallMats.jersey, CHUNK + 5);
+    const piers = new THREE.InstancedMesh(this.pierGeo, this.pierMat, CHUNK + 5);
     piers.name = "bridge piers";
     const pierMatrix = new THREE.Matrix4();
     let pierCount = 0;
@@ -1912,9 +1920,9 @@ export class World {
     const rails = this.barriers;
     const beams: Record<string, number[]> = { steel: [], jersey: [], stone: [], timber: [] };
     const beamUvs: Record<string, number[]> = { steel: [], jersey: [], stone: [], timber: [] };
-    const timberPosts = new THREE.InstancedMesh(this.railPostGeo, this.wallMats.timber, CHUNK + 2);
+    const timberPosts = new THREE.InstancedMesh(this.railPostGeo, this.timberPostMat, CHUNK + 2);
     let nt = 0;
-    const railPosts = new THREE.InstancedMesh(this.railPostGeo, this.railMat, CHUNK + 2);
+    const railPosts = new THREE.InstancedMesh(this.railPostGeo, this.railPostMat, CHUNK + 2);
     const railRefl = new THREE.InstancedMesh(this.reflectorGeo, this.reflectorMat, CHUNK / 5 + 4);
     let np = 0;
     let nr = 0;
@@ -2169,7 +2177,7 @@ export class World {
     this.railPostGeo.dispose();
     this.pierGeo.dispose();
     for (const g of [this.signGeo, this.signPostGeo, this.poleGeo]) g.dispose();
-    for (const m of [this.terrainMat, this.roadMat, this.roadMatSolid, this.highwayMat, this.postMat, this.reflectorMat, this.railMat, ...this.chevronMats, ...Object.values(this.wallMats), this.signPostMat, this.poleMat, this.wireMat]) {
+    for (const m of [this.terrainMat, this.roadMat, this.roadMatSolid, this.highwayMat, this.postMat, this.reflectorMat, this.railMat, this.railPostMat, this.pierMat, this.timberPostMat, ...this.chevronMats, ...Object.values(this.wallMats), this.signPostMat, this.poleMat, this.wireMat]) {
       if ("map" in m && m.map) m.map.dispose();
       m.dispose();
     }

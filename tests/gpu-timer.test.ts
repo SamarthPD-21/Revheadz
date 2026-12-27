@@ -108,3 +108,29 @@ describe("GpuTimer query reuse and reporting", () => {
     expect(t.percentile(0.5)).toBe(5);
   });
 });
+
+describe("GpuTimer capture frames", () => {
+  it("keeps the frames that redrew a capture apart from the steady ones", () => {
+    const { state, gl } = countingGl();
+    const t = new GpuTimer(gl);
+    state.ready = true;
+    state.ns = 4_000_000;
+    frame(t); frame(t);
+    t.begin(); t.end(true);
+    state.ns = 9_000_000;
+    frame(t);
+    expect(t.samplesOf(true)).toBe(1);
+    expect(t.samplesOf(false)).toBe(2);
+    expect(t.percentile(0.95, true)).toBe(9);
+    expect(t.percentile(0.95, false)).toBe(4);
+  });
+
+  it("has no capture figures where no frame redrew one", () => {
+    const { state, gl } = countingGl();
+    const t = new GpuTimer(gl);
+    state.ready = true;
+    frame(t); frame(t);
+    expect(t.samplesOf(true)).toBe(0);
+    expect(t.percentile(0.5, true)).toBeNull();
+  });
+});

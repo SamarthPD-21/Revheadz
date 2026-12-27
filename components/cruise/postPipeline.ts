@@ -168,7 +168,11 @@ export class PostPipeline {
     this.output.uniforms.amount.value = 0;
     // the scattering draws once too, with nothing to add, so its program and depth copy are ready
     const volumetric = this.volumetric;
-    if (volumetric) volumetric.warming = true;
+    if (volumetric) {
+      volumetric.warming = true;
+      // switches the pass on for this one frame, whatever the weather
+      volumetric.prepare();
+    }
     this.prepareScattering(true);
     pinSceneTarget(this.composer);
     try {

@@ -27,4 +27,18 @@ describe("graphicsReport", () => {
     expect(graphicsReport(renderer, build(10), []).fingerprint).toBe(a);
     expect(graphicsReport(renderer, build(11), []).fingerprint).not.toBe(a);
   });
+  it("counts the plants being drawn, near ones and distant ones apart", () => {
+    const root = build(10);
+    const plants = (lod: "near" | "distant", count: number) => {
+      const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial(), count);
+      mesh.userData.plant = lod;
+      root.add(mesh);
+      return mesh;
+    };
+    plants("near", 30);
+    plants("near", 5);
+    plants("distant", 400);
+    plants("distant", 7).visible = false;
+    expect(graphicsReport(renderer, root, []).plants).toEqual({ near: 35, distant: 400 });
+  });
 });

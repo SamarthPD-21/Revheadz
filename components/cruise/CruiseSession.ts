@@ -1,6 +1,7 @@
 import type { AudioEngine } from "../../lib/audio/AudioEngine";
 import { enclosureReverb } from "../../lib/audio/spatial";
 import { BENCH_DT, benchReport, type BenchRoute } from "../../lib/cruise/benchmark";
+import { LANE_OFFSET } from "../../lib/cruise/road";
 import type { Impact } from "../../lib/cruise/carBody";
 import { DriveStep, type DriveControls } from "../../lib/cruise/driveStep";
 import { FrameGate } from "../../lib/cruise/frameGate";
@@ -193,6 +194,7 @@ class RoadRun {
     // back where you left off, on the same road
     const was = bench ? null : loadWorld();
     if (bench) setKmh.current = bench.kmh;
+    if (bench?.startS !== undefined) scene.restore({ x: 0, z: 0, yaw: 0, s: bench.startS, lane: LANE_OFFSET });
     if (was && was.seed === seed) {
       scene.restore(was.place);
       scene.trip = was.tripM;
@@ -267,6 +269,7 @@ class RoadRun {
     this.turnCamera();
     this.drawRoad();
     this.finishLoading();
+    this.startBenchEngine();
     this.updateMap();
     this.feelImpact();
     this.updateCluster();
@@ -359,9 +362,14 @@ class RoadRun {
     if (frame.paused) return;
     this.presented = true;
     loader.presented();
-    if (options.bench && options.bench.kmh > 0) options.rig.press();
     options.onReady();
     this.presentationAt = frame.now + OVERLAY_SETTLE_MS;
+  }
+
+  /** A moving route starts its own engine. The press is ignored while the loading screen is up, so it repeats. */
+  private startBenchEngine(): void {
+    const { bench, rig } = this.options;
+    if (bench && bench.kmh > 0 && this.presented && rig.sim.state.ignition === "off") rig.press();
   }
 
   private updateMap(): void {

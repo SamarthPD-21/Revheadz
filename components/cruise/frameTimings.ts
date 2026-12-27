@@ -1,4 +1,6 @@
 export type TimingName = "audioGraph" | "ambienceGraph" | "shaders" | "world" | "render" | "sim" | "landmarks" | "journey" | "save";
+/** Frames a capture holds: a 60-second run at 60 a second, with room to spare. */
+export const CAPTURE_FRAMES = 4096;
 export class FrameTimings {
   enabled = false;
   readonly samples: Record<TimingName, { count: number; totalMs: number; maxMs: number }> = {
@@ -21,11 +23,11 @@ export class FrameTimings {
     sample.totalMs += ms;
     sample.maxMs = Math.max(sample.maxMs, ms);
   }
-  /** Ring of the last 512 rAF intervals (ms), allocated once; untouched unless enabled. */
-  readonly intervals = new Float32Array(512);
+  /** Ring of the last rAF intervals (ms), allocated once; untouched unless enabled. */
+  readonly intervals = new Float32Array(CAPTURE_FRAMES);
   intervalCount = 0;
-  /** Ring of the resolution share of the last 512 drawn frames; untouched unless enabled. */
-  readonly scales = new Float32Array(512);
+  /** Ring of the resolution share of the last drawn frames; untouched unless enabled. */
+  readonly scales = new Float32Array(CAPTURE_FRAMES);
   scaleCount = 0;
   drawnAt(scale: number): void {
     if (this.enabled) this.scales[this.scaleCount++ % this.scales.length] = scale;

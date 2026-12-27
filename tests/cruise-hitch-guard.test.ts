@@ -11,6 +11,9 @@ import { OneShots } from "../lib/audio/OneShots";
 import { AudioEngine } from "../lib/audio/AudioEngine";
 import { Ambience } from "../components/cruise/ambience";
 import { vehicles } from "../lib/vehicles";
+import { PostPipeline } from "../components/cruise/postPipeline";
+import { DEFAULTS, PRESETS, graphicsOf, presetPatch } from "../components/cruise/settings";
+import { stubRenderer } from "./stubRenderer";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -502,3 +505,25 @@ it("keeps frame interval percentiles in a fixed ring and is inert when disabled"
   expect(t.percentile(0.995)).toBeCloseTo(50);
   expect(t.percentile(0)).toBeCloseTo(10);
 });
+
+it("builds no new passes or targets however often the preset is switched", () => {
+  const stub = stubRenderer({ depthResolves: true });
+  const post = new PostPipeline(stub.asRenderer, new THREE.Scene(), new THREE.PerspectiveCamera());
+  post.resize(1920, 1080, 1);
+  const round = () => PRESETS.map(({ id }) => {
+    post.configure(graphicsOf({ ...DEFAULTS, ...presetPatch(id) }));
+    post.bloom.strength = 0.4;
+    post.render(1 / 60, 0.002);
+    return [...post.composer.passes, post.composer.renderTarget1, post.composer.renderTarget2, ...post.bloom.targets];
+  });
+  // the first pass through builds whatever each preset needs
+  round();
+  const settled = round();
+  for (let i = 0; i < 25; i++) {
+    round().forEach((held, preset) => {
+      expect(held).toHaveLength(settled[preset].length);
+      held.forEach((item, at) => expect(item).toBe(settled[preset][at]));
+    });
+  }
+  post.dispose();
+}, 60_000);

@@ -44,6 +44,9 @@ const ahead = new THREE.Vector3();
 const viewPlane = new THREE.Plane();
 const viewClip = new THREE.Vector4();
 
+/** How much more than the main view the mirror takes in, across and down. */
+export const MIRROR_OVERSCAN = 1.2;
+
 /** Places `out` as the mirror image of `source`, clipped at the plane. */
 export function mirrorCamera(plane: THREE.Plane, source: THREE.PerspectiveCamera, out: THREE.PerspectiveCamera): THREE.PerspectiveCamera {
   reflectPoint(plane, at.setFromMatrixPosition(source.matrixWorld), out.position);
@@ -53,6 +56,11 @@ export function mirrorCamera(plane: THREE.Plane, source: THREE.PerspectiveCamera
   out.updateMatrixWorld();
   out.projectionMatrix.copy(source.projectionMatrix);
   const e = out.projectionMatrix.elements;
+  // a little wider than the screen, so the picture's faded rim falls outside it
+  e[0] /= MIRROR_OVERSCAN;
+  e[5] /= MIRROR_OVERSCAN;
+  e[8] /= MIRROR_OVERSCAN;
+  e[9] /= MIRROR_OVERSCAN;
   const near = source.near, far = source.far * FAR_SCALE;
   e[10] = -(far + near) / (far - near);
   e[14] = (-2 * far * near) / (far - near);

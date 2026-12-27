@@ -809,8 +809,9 @@ export class CruiseScene {
     const blur = speedBlurAmount(drive.speedKmh, look.camera === "chase" || look.camera === "far" || look.camera === "hood");
     const renderAt = this.timings.start();
     if (this.gpuTimer) { this.renderer.info.reset(); this.gpuTimer.begin(); }
+    const mirrored = this.planar.captures;
     this.post.render(dt, blur);
-    this.gpuTimer?.end();
+    this.gpuTimer?.end(this.planar.captures !== mirrored);
     this.timings.drawnAt(this.renderScale);
     this.programWatch?.poll(this.renderer.info.programs, ++this.watchFrame);
     this.timings.end("render", renderAt);

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { applyPlanar, PlanarReflection, PlanarUniforms, REFLECTION_LAYER, type PlanarView } from "../components/cruise/planarReflection";
 import { RoadReflection } from "../components/cruise/roadReflection";
 import { DEFAULTS, graphicsOf, presetPatch, restoreSettings } from "../components/cruise/settings";
-import { chooseReceiver, fitRoadPlane, mirrorCamera, obliqueClip, reflectDirection, reflectPoint, ReflectionSchedule } from "../lib/cruise/reflectionPlane";
+import { chooseReceiver, fitRoadPlane, mirrorCamera, MIRROR_OVERSCAN, obliqueClip, reflectDirection, reflectPoint, ReflectionSchedule } from "../lib/cruise/reflectionPlane";
 import { rightOf, surfaceY, type RoadPoint } from "../lib/cruise/road";
 
 const tilted = () => new THREE.Plane(new THREE.Vector3(0.1, 1, -0.05).normalize(), -2);
@@ -48,8 +48,10 @@ describe("reflection geometry", () => {
     expect(mirror.getWorldDirection(new THREE.Vector3()).distanceTo(forward)).toBeLessThan(1e-9);
     const on = plane.projectPoint(new THREE.Vector3(15, 3, 1), new THREE.Vector3());
     const main = on.clone().project(camera), seen = on.clone().project(mirror);
-    expect(seen.x).toBeCloseTo(-main.x, 6);
-    expect(seen.y).toBeCloseTo(main.y, 6);
+    expect(seen.x).toBeCloseTo(-main.x / MIRROR_OVERSCAN, 6);
+    expect(seen.y).toBeCloseTo(main.y / MIRROR_OVERSCAN, 6);
+    // the whole screen, edges included, lands inside where the picture is shown at full strength
+    expect(0.5 - 0.5 / MIRROR_OVERSCAN).toBeGreaterThanOrEqual(0.08);
   });
 
   it("clips everything under the plane with its near plane and keeps what is above", () => {

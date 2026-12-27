@@ -24,6 +24,25 @@ describe("shader warm-up", () => {
     vi.unstubAllGlobals();
   });
 
+  it("never draws a barrier material both plain and instanced, which re-resolves its program every frame", () => {
+    // the lake crossing on road seed 4242: decks, piers, posts and rails together
+    const crossing = new World(new Landscape(4242), 1);
+    const at = new Landscape(4242).road.at(3460, { x: 0, y: 0, z: 0, heading: 0, curvature: 0, grade: 0 });
+    for (let i = 0, left = 1; left > 0 && i < 4000; i++) left = crossing.warmStep(at.x, at.z, 3460, 50);
+    const uses = new Map<THREE.Material, Set<string>>();
+    const names = new Set<string>();
+    crossing.group.traverse((o) => {
+      if (!(o instanceof THREE.Mesh) || !/barrier|bridge|posts/.test(o.name)) return;
+      names.add(o.name);
+      const material = o.material as THREE.Material;
+      if (!uses.has(material)) uses.set(material, new Set());
+      uses.get(material)!.add(o instanceof THREE.InstancedMesh ? "instanced" : "plain");
+    });
+    expect([...names]).toEqual(expect.arrayContaining(["steel barrier", "barrier posts", "bridge deck"]));
+    expect([...uses.values()].filter((kinds) => kinds.size > 1)).toEqual([]);
+    crossing.dispose();
+  }, 60_000);
+
   it("samples the streamed scenery and its custom shadow variants without drawing instances", () => {
     const samples = world.shaderSamples();
     try {
