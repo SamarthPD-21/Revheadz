@@ -257,13 +257,15 @@ it("waits for compilation and a successful driving frame before completing loadi
   try {
     const { default: CruiseView } = await import("../components/cruise/CruiseView");
     const { Children, isValidElement } = await import("react");
-    const { CruiseLoadOverlay } = await import("../components/LoadingStage");
+    const { useCruiseLoading, CruiseLoadOverlay } = await import("../components/LoadingStage");
     const { IgnitionButton } = await import("../components/IgnitionButton");
-    const render = () => {
+    const Render = () => {
       stateIndex = 0;
-      return Children.toArray(CruiseView({ vehicle, prev: vehicle, next: vehicle, maxKmh: 300, garage: [] }).props.children);
+      const { controls, overlay } = useCruiseLoading();
+      const view = CruiseView({ vehicle, prev: vehicle, next: vehicle, maxKmh: 300, garage: [], loadControls: controls });
+      return Children.toArray([view.props.children, overlay]);
     };
-    const overlay = () => render().find(node => isValidElement(node) && node.type === CruiseLoadOverlay);
+    const overlay = () => Render().find(node => isValidElement(node) && node.type === CruiseLoadOverlay);
     const expectLoading = (share = 0.97) => {
       const view = overlay();
       if (!isValidElement<{ share: number }>(view)) throw new Error("Expected the loading overlay");
@@ -271,7 +273,7 @@ it("waits for compilation and a successful driving frame before completing loadi
       expect(view.props.share).toBeCloseTo(share);
       expect(Math.round(view.props.share * 100)).toBeLessThan(100);
     };
-    const [canvas] = render();
+    const [canvas] = Render();
     if (!isValidElement<{ ref: { current: EventTarget } }>(canvas) || canvas.type !== "canvas" || !sceneEffect) {
       throw new Error(`Expected the cruise canvas and scene effect (canvas=${String(isValidElement(canvas) && (canvas as {type?:unknown}).type)} effect=${Boolean(sceneEffect)})`);
     }
@@ -316,11 +318,10 @@ it("waits for compilation and a successful driving frame before completing loadi
     const order = [scene.beginFrame, scene.stepCar, scene.draw, scene.takeImpact].map(call => call.mock.invocationCallOrder.at(-1)!);
     expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(overlay()).toMatchObject({ props: { share: 1, out: true } });
-    const header = render().find(node => isValidElement<{ children: React.ReactNode }>(node) && node.type === "header");
+    const header = Render().find(node => isValidElement<{ children: React.ReactNode }>(node) && node.type === "header");
     if (!isValidElement<{ children: React.ReactNode }>(header)) throw new Error("Expected the cruise header");
-    const ignitionArea = Children.toArray(header.props.children)[1];
-    if (!isValidElement<{ children: React.ReactNode }>(ignitionArea)) throw new Error("Expected the ignition controls");
-    expect(ignitionArea.props.children).toMatchObject({ type: IgnitionButton, props: { disabled: true } });
+    expect(Children.toArray(header.props.children).some(node => isValidElement(node) && node.type === IgnitionButton)).toBe(false);
+    expect(Render().some(node => isValidElement<{ className?: string }>(node) && node.props.className?.includes("cruise-start"))).toBe(false);
   } finally {
     dispose?.();
     vi.doUnmock("react");
@@ -432,13 +433,15 @@ it("does not complete loading after cancellation during pending compilation", as
   try {
     const { default: CruiseView } = await import("../components/cruise/CruiseView");
     const { Children, isValidElement } = await import("react");
-    const { CruiseLoadOverlay } = await import("../components/LoadingStage");
-    const render = () => {
+    const { useCruiseLoading, CruiseLoadOverlay } = await import("../components/LoadingStage");
+    const Render = () => {
       stateIndex = 0;
-      return Children.toArray(CruiseView({ vehicle, prev: vehicle, next: vehicle, maxKmh: 300, garage: [] }).props.children);
+      const { controls, overlay } = useCruiseLoading();
+      const view = CruiseView({ vehicle, prev: vehicle, next: vehicle, maxKmh: 300, garage: [], loadControls: controls });
+      return Children.toArray([view.props.children, overlay]);
     };
-    const overlay = () => render().find(node => isValidElement(node) && node.type === CruiseLoadOverlay);
-    const [canvas] = render();
+    const overlay = () => Render().find(node => isValidElement(node) && node.type === CruiseLoadOverlay);
+    const [canvas] = Render();
     if (!isValidElement<{ ref: { current: EventTarget } }>(canvas) || canvas.type !== "canvas" || !sceneEffect) {
       throw new Error(`Expected the cruise canvas and scene effect (canvas=${String(isValidElement(canvas) && (canvas as {type?:unknown}).type)} effect=${Boolean(sceneEffect)})`);
     }

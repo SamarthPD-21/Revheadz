@@ -27,7 +27,7 @@ import { GasPedal } from "./GasPedal";
 import { PhoneDash } from "./PhoneDash";
 import { useTiltSteer } from "./tiltSteer";
 import { IgnitionButton } from "../IgnitionButton";
-import { CruiseLoadFailure, CruiseLoadOverlay } from "../LoadingStage";
+import { CruiseLoadFailure, type CruiseLoadControls } from "../LoadingStage";
 import { LogoMark } from "../Logo";
 import { SaveNotice } from "../SaveNotice";
 import { ShiftButtons } from "../ShiftButtons";
@@ -37,7 +37,7 @@ import { Tachometer } from "../Tachometer";
 import { VehiclePicker, type PickerVehicle } from "../VehiclePicker";
 import { Ambience } from "./ambience";
 import { forgetRoad } from "../../lib/cruise/tileCache";
-import { loadView, pickDifferentSeed, type LoadFailure, type LoadView } from "./loadProgress";
+import { pickDifferentSeed } from "./loadProgress";
 import { loadWorld, saveWorld } from "./driveSaver";
 import { CruiseSession, OVERLAY_SETTLE_MS } from "./CruiseSession";
 import type { Weather } from "./scene";
@@ -60,6 +60,7 @@ export interface Neighbour {
 }
 
 interface Props {
+  loadControls: CruiseLoadControls;
   vehicle: VehicleConfig;
   prev: Neighbour;
   next: Neighbour;
@@ -202,7 +203,7 @@ function show(on: { current: CruiseSession | null }, session: CruiseSession): vo
   on.current = session;
 }
 
-export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Props) {
+export default function CruiseView({ vehicle, prev, next, maxKmh, garage, loadControls }: Props) {
   const router = useRouter();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const mainRef = useRef<HTMLElement>(null);
@@ -214,13 +215,10 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   const hourRef = useRef(settings.hour);
   // the road you were on last time, or a new one
   const [seed, setSeed] = useState(() => benchOf()?.seed ?? loadWorld()?.seed ?? 1 + Math.floor(Math.random() * 9999));
-  const [loading, setLoading] = useState(true);
-  const [load, setLoad] = useState<LoadView>(() => loadView({ road: 0, model: 0, sound: 0 }));
-  /** The loading screen stays a moment after loading, fading out over the first frame. */
-  const [overlayOn, setOverlayOn] = useState(true);
-  const [failure, setFailure] = useState<LoadFailure | null>(null);
+  const { phase, setPhase, setLoad, setSlow, resetLoad } = loadControls;
+  const failure = typeof phase === "object" ? phase.failure : null;
   const failed = failure !== null;
-  const [slowLoad, setSlowLoad] = useState(false);
+  const driveReady = phase === "ready";
   /** Each try at starting the road; a retry is a fresh one, on a fresh canvas. */
   const [attempt, setAttempt] = useState(0);
   const [pending, setPending] = useState(false);
@@ -262,15 +260,15 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   const [trip, setTrip] = useState({ m: 0, s: 0 });
   /** Frames drawn a second, and how fast the screen refreshes. */
   const [fps, setFps] = useState({ now: 0, screen: 60 });
-  const startBlocked = overlayOn || failed;
+  const startBlocked = !driveReady;
   const [rig] = useState(() => createRig(vehicle, setPending));
   useLayoutEffect(() => { rig.setStartBlocked(startBlocked); }, [rig, startBlocked]);
   useEffect(() => {
-    if (loading || !overlayOn || failed) return;
+    if (phase !== "leaving") return;
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const timer = window.setTimeout(() => setOverlayOn(false), reducedMotion ? 0 : OVERLAY_SETTLE_MS);
+    const timer = window.setTimeout(() => setPhase("ready"), reducedMotion ? 0 : OVERLAY_SETTLE_MS);
     return () => window.clearTimeout(timer);
-  }, [loading, overlayOn, failed]);
+  }, [phase, setPhase]);
   /** The drive on screen. Once ended it has no scene, and asking anything of it does nothing. */
   const sessionRef = useRef<CruiseSession | null>(null);
   const autoFullscreenDone = useRef(false);
@@ -308,7 +306,6 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   const [stalled, setStalled] = useState(false);
   const [hintRouter] = useState(() => new DriveHintRouter(new DriveHintMachine()));
   const hintState = useSyncExternalStore(hintRouter.subscribe, hintRouter.getSnapshot, hintRouter.getSnapshot);
-  const driveReady = !loading && !overlayOn && !failed;
   const hintGateRef = useRef<HintGate>({ loaded: false, paused: true, hidden: false, failed: false });
   useLayoutEffect(() => {
     hintGateRef.current = { loaded: driveReady, paused: settingsOpen, hidden, failed };
@@ -638,7 +635,9 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
       padLook: () => (controllerUsedRef.current ? padState.current : null),
       accent: () => journeyAccentRef.current,
       hudHidden: () => mainRef.current?.dataset.hidden === "1",
-      onLoad: setLoad, onSlow: setSlowLoad, onFail: setFailure, onReady: () => setLoading(false),
+      onLoad: setLoad, onSlow: setSlow,
+      onFail: (failure) => setPhase({ failure }),
+      onReady: () => setPhase("leaving"),
       onClusterLive: setClusterLive,
       onDrive: (drive) => { driveRef.current = drive; },
       onDriven: (s) => { if (tiltSteerRef.current) hintRouter.tiltSteer(tiltSteerRef.current, hintGateRef.current, s.autopilot); },
@@ -664,7 +663,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
     show(sessionRef, session);
     session.start();
     return () => session.end();
-  }, [rig, vehicle, seed, maxKmh, attempt, hintRouter]);
+  }, [rig, vehicle, seed, maxKmh, attempt, hintRouter, setLoad, setSlow, setPhase]);
 
   useGestureResume(() => {
     if (rig.audio.unlocked) rig.audio.unlock();
@@ -688,11 +687,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   const quickBtn = `${iconBtn} cruise-quick-button`;
   /** A fresh start: the old attempt is cleaned up by its effect, and a new canvas gets a new context. */
   const retryLoad = () => {
-    setFailure(null);
-    setSlowLoad(false);
-    setLoading(true);
-    setOverlayOn(true);
-    setLoad(loadView({ road: 0, model: 0, sound: 0 }));
+    resetLoad();
     setAttempt((a) => a + 1);
   };
   const startPress = () => {
@@ -704,7 +699,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
   };
 
   return (
-    <main onClickCapture={(e) => {
+    <main inert={!driveReady && !failed} onClickCapture={(e) => {
       const link = (e.target as HTMLElement).closest<HTMLAnchorElement>("a[href]");
       if (!link || failed || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || link.target === "_blank" || driveRef.current.metres < 5000) return;
       e.preventDefault(); e.stopPropagation();
@@ -715,9 +710,6 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
 
       {failure && (
         <CruiseLoadFailure kind={failure} name={vehicle.name} vehicleId={vehicle.id} onRetry={retryLoad} />
-      )}
-      {overlayOn && !failed && (
-        <CruiseLoadOverlay name={vehicle.name} share={load.share} stage={load.stage} out={!loading} slow={slowLoad} onClear={() => setOverlayOn(false)} />
       )}
 
       {controllerNote && <p className="cruise-controller-note" role="status">Controller connected</p>}
@@ -735,9 +727,9 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
             eyebrow={["Cruise", [vehicle.ui.year, vehicle.ui.make ?? vehicle.ui.category].filter(Boolean).join(" "), vehicle.type === "bike" ? "Beta" : ""].filter(Boolean)}
           />
         </div>
-        <div className="flex items-center gap-1.5 sm:gap-2">
+        {driveReady && (
           <IgnitionButton store={sim.store} onPress={startPress} pending={pending} disabled={ignition === "off" && startBlocked} subscribe={subscribe} state={sim.state} compact />
-        </div>
+        )}
       </header>
 
       <div className="cruise-quick-actions" role="group" aria-label="Quick controls">
@@ -794,9 +786,7 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         instrumentsValue={`${(trip.m / 1000).toFixed(1)} km · ${duration(trip.s)}`} hour={hourShown} weatherNow={weatherShown} road={seed} muted={muted} onMute={toggleMute}
         onNewRoad={() => requestLeave(() => {
           setSettingsOpen(false);
-          setLoading(true);
-          setOverlayOn(true);
-          setLoad(loadView({ road: 0, model: 0, sound: 0 }));
+          resetLoad();
           void forgetRoad(seed);
           saveWorld(null);
           setSeed(pickDifferentSeed(seed));
@@ -875,11 +865,11 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage }: Prop
         </p>
       )}
 
-      {ignition !== "running" && !failed && (
+      {driveReady && ignition !== "running" && (
         <div className="drive-start cruise-start" data-ignition={ignition}>
-          {!overlayOn && ignition === "off" && stalled && <p className="drive-start-warning cruise-stalled">Stalled</p>}
+          {ignition === "off" && stalled && <p className="drive-start-warning cruise-stalled">Stalled</p>}
           <IgnitionButton store={sim.store} onPress={startPress} pending={pending} disabled={ignition === "off" && startBlocked} subscribe={subscribe} state={sim.state} />
-          {!overlayOn && ignition === "off" && (stalled || hintState.hint !== "ignition") && <p className="text-xs text-zinc-300">
+          {ignition === "off" && (stalled || hintState.hint !== "ignition") && <p className="text-xs text-zinc-300">
             {stalled ? <>
               <span className="cruise-key-hint">Knock it into neutral (N) or 1st, then start it again (I)</span>
               <span className="cruise-touch-hint">Shift to neutral or 1st, then tap Start again</span>

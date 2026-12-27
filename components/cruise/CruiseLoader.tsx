@@ -10,7 +10,6 @@ import type { Neighbour } from "./CruiseView";
 // WebGL, Web Audio and requestAnimationFrame: client-only, no SSR. three.js loads only here.
 const CruiseView = dynamic(() => import("./CruiseView"), {
   ssr: false,
-  loading: CruiseLoading,
 });
 
 export function CruiseLoader(props: { vehicle: VehicleConfig; prev: Neighbour; next: Neighbour; maxKmh: number; garage: PickerVehicle[]; modelUrl?: string }) {
@@ -21,7 +20,9 @@ export function CruiseLoader(props: { vehicle: VehicleConfig; prev: Neighbour; n
   }
   return (
     <LoadingCar.Provider value={loadingCarOf(props.vehicle)}>
-      <CruiseView key={props.vehicle.id} {...props} />
+      <CruiseLoading key={props.vehicle.id}>
+        {(controls) => <CruiseView {...props} loadControls={controls} />}
+      </CruiseLoading>
     </LoadingCar.Provider>
   );
 }
