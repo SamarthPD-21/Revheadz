@@ -111,6 +111,64 @@ export function flameStretch(speed: number): number {
   return Math.max(0, Math.min(2.2, Math.abs(speed) * 0.012));
 }
 
+const HAZE_S = 7;
+
+/**
+ * When the pipes smoke: a haze after starting up, and a short puff on a throttle blip, a lift-off,
+ * a gear change or a flame.
+ */
+export class ExhaustSmoke {
+  /** How dense the puffs now due are, 0-1. */
+  opacity = 0;
+  private running = false;
+  private haze = 0;
+  private puffing = 0;
+  private cooldown = 0;
+  private throttle = 0;
+  private gear = 0;
+  private due = 0;
+
+  pop(kind: "bang" | "pop" | "crack"): void {
+    if (this.running) this.puffing = Math.max(this.puffing, kind === "bang" ? 0.35 : 0.18);
+  }
+
+  /** Returns how many puffs each pipe owes this frame. */
+  update(dt: number, state: { ignition: boolean; throttle: number; gear?: number }): number {
+    const gear = state.gear ?? 0;
+    if (!state.ignition) {
+      this.running = false;
+      this.haze = this.puffing = this.due = 0;
+      this.throttle = state.throttle;
+      if (gear) this.gear = gear;
+      return 0;
+    }
+    if (!this.running) {
+      this.running = true;
+      this.haze = HAZE_S;
+      this.throttle = state.throttle;
+    }
+    this.cooldown -= dt;
+    const shifted = gear !== 0 && this.gear !== 0 && gear !== this.gear;
+    if (gear) this.gear = gear;
+    const stabbed = Math.abs(state.throttle - this.throttle) > 0.4 && this.cooldown <= 0;
+    this.throttle += (state.throttle - this.throttle) * (1 - Math.exp(-dt / 0.2));
+    if (shifted || stabbed) {
+      this.puffing = Math.max(this.puffing, 0.25);
+      this.cooldown = 0.6;
+    }
+    const cold = this.haze / HAZE_S;
+    const rate = (this.haze > 0 ? 3 + 9 * cold : 0) + (this.puffing > 0 ? 28 : 0);
+    this.opacity = this.puffing > 0 ? 0.3 : 0.1 + 0.14 * cold;
+    this.haze = Math.max(0, this.haze - dt);
+    this.puffing = Math.max(0, this.puffing - dt);
+    if (!rate) return (this.due = 0);
+    this.due = Math.min(3, this.due + rate * dt);
+    const whole = Math.floor(this.due);
+    this.due -= whole;
+    return whole;
+  }
+}
+
 const FLAME_NOISE = `
   float hash3(vec3 p) {
     p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3));

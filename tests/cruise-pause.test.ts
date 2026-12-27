@@ -38,7 +38,7 @@ function fixture() {
     post: { bloom: { strength: 0 }, render: vi.fn() }, size: { w: 844, h: 390 },
     prevV: 20, accelSm: 0, pitch: 0, pitchVel: 0,
     drive: vi.fn(), pose: vi.fn(), updateLights: vi.fn(), updateNightAtmosphere: vi.fn(), placeCamera: vi.fn(), updateRain: vi.fn(),
-    kickUp: vi.fn(), layRubber: vi.fn(), flames: { update: vi.fn() }, puffs: { update: vi.fn() },
+    kickUp: vi.fn(), smokeUp: vi.fn(), layRubber: vi.fn(), flames: { update: vi.fn() }, puffs: { update: vi.fn() },
   };
   const { scene } = sceneStub(state);
   return { scene, state: scene as unknown as typeof state };

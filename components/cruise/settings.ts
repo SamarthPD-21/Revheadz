@@ -142,6 +142,7 @@ export function graphicsOf(s: Settings): Graphics {
     colorGrade: resolveQuality(s).colorGrade,
     volumetrics: resolveQuality(s).volumetrics,
     planarReflections: resolveQuality(s).planarReflections === "half",
+    tier: resolveQuality(s).tier,
     fov: s.fov,
     shake: s.shake,
     motionBlur: s.distance === "far" || s.distance === "extreme",

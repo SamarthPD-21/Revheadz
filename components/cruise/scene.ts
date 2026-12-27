@@ -17,7 +17,7 @@ import { PostPipeline } from "./postPipeline";
 import { PlanarReflection, REFLECTION_LAYER, type PlanarView } from "./planarReflection";
 import { bridgeAt } from "../../lib/cruise/verge";
 import { emissiveSignal } from "./emissiveBloom";
-import { FRAME_CEILING_MS, GPU_BUDGET_MS, type QualityFeatures } from "../../lib/cruise/graphicsQuality";
+import { FRAME_CEILING_MS, GPU_BUDGET_MS, type QualityFeatures, type Tier } from "../../lib/cruise/graphicsQuality";
 import { easeHour, hourArc, HOURS_PER_S } from "../../lib/cruise/hourTransition";
 import { FIXED_WEATHER, forecastCloud, forecastPace, weatherAt } from "../../lib/cruise/forecast";
 import { mulberry32 } from "../../lib/cruise/noise";
@@ -38,7 +38,8 @@ import { buildCar, type CarModel } from "./carModel";
 import { CarReflections } from "./carEnvironment";
 import { Puffs } from "./particles";
 import { World, type Range } from "./world";
-import { ExhaustFlames, SkidMarks } from "./effects";
+import { ExhaustFlames, ExhaustSmoke, SkidMarks } from "./effects";
+import { Smoke, tyreSmokeAmount, tyreSmokeLook, tyreSmokeRate, type SmokeLook, type TyreState } from "./smoke";
 
 import { graphicsReport } from "./graphicsReport";
 import { type CameraMode } from "./cameraMode";
@@ -69,6 +70,7 @@ export interface Graphics {
   colorGrade?: QualityFeatures["colorGrade"];
   /** Sun shafts and headlight beams in the air. */
   volumetrics?: QualityFeatures["volumetrics"];
+  tier?: Tier;
 }
 
 /** What the scene needs from the car and the driver each frame. */
@@ -90,6 +92,7 @@ export interface Drive {
   steer: number;
   ignition: boolean;
   shiftImpulse?: number;
+  gear?: number;
 }
 
 export interface Look {
@@ -109,6 +112,7 @@ const tmpV = new THREE.Vector3();
 const RUBBER = srgbColor(0.03, 0.03, 0.035);
 const RUT = srgbColor(0.16, 0.12, 0.08);
 const SPARK = srgbColor(1, 0.75, 0.35);
+const FUMES = srgbColor(0.62, 0.63, 0.66);
 const damp = (current: number, target: number, rate: number, dt: number) => current + (target - current) * (1 - Math.exp(-rate * dt));
 /** An angle brought into -π..π (for turning the short way round). */
 const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -197,6 +201,14 @@ export class CruiseScene {
   private formula: boolean;
   private readonly puffs = new Puffs(700);
   private puffDue = 0;
+  private readonly smoke = new Smoke();
+  private readonly exhaustSmoke = new ExhaustSmoke();
+  private readonly smokeLook: SmokeLook = { color: new THREE.Color(), opacity: 0, size: 0, life: 0 };
+  private readonly tyre: TyreState = { slide: 0, spin: 0, locked: false, handbrake: false, brake: 0, speed: 0 };
+  private readonly smokeWheel = { front: false, driven: false };
+  private readonly smokeAt = new THREE.Vector3();
+  private readonly smokeAway = new THREE.Vector3();
+  private readonly smokeRand = mulberry32(131);
   /** The chase camera's own heading: it follows the way the car is travelling, a moment late. */
   private camYaw = 0;
   time = 0;
@@ -332,6 +344,7 @@ export class CruiseScene {
     this.snow.visible = false;
     this.scene.add(this.snow);
     this.scene.add(this.puffs.points);
+    this.scene.add(this.smoke.mesh);
 
     this.post = new PostPipeline(this.renderer, this.scene, this.camera);
     this.post.variants = (compile) => this.shaderVariants(compile);
@@ -554,6 +567,7 @@ export class CruiseScene {
   /** Fire from the exhaust: a backfire's bang, an overrun pop, a hard upshift's crack. */
   burst(kind: "bang" | "pop" | "crack"): void {
     this.flames.burst(kind);
+    this.exhaustSmoke.pop(kind);
   }
 
   resize(w: number, h: number, dpr: number): void {
@@ -584,6 +598,7 @@ export class CruiseScene {
     this.shakeAllowed = g.shake ?? true;
     this.planarAllowed = g.planarReflections ?? false;
     this.post.configure(g);
+    this.smoke.setTier(g.tier ?? "medium");
     // the light is worked out again next frame (shadows and glow go with it)
     this.lastHour = NaN;
   }
@@ -782,6 +797,7 @@ export class CruiseScene {
     this.updateRain(this.weather.snow || this.weather.rain, v, heading);
     this.world.animate(this.time, look.weather === "changing" ? this.weather.cloud * 0.3 + this.weather.rain * 0.7 : look.weather === "rain" ? 1 : look.weather === "fog" ? 0.25 : 0);
     this.kickUp(dt, v);
+    this.smokeUp(dt, v, drive);
     this.flames.update(dt, this.time, Math.abs(v));
     this.layRubber(v, drive);
     // (not with the rest of the car's step: the world, updated above, is laid out from the closed line as it was)
@@ -931,19 +947,17 @@ export class CruiseScene {
   private kickUp(dt: number, v: number) {
     if (this.body.airborne) return;
     const f = this.body.footing;
-    let kind: "dust" | "spray" | "mist" | "smoke" | null = null;
+    let kind: "dust" | "spray" | "mist" | null = null;
     const spin = this.body.spin;
     if (f && f.depth > 0.05 && (v > 1 || spin > 0.2)) kind = "spray";
     else if (f && !f.road && (v > 2 || spin > 0.2)) kind = "dust";
-    else if (spin > 0.25 || this.body.slide > 0.45) kind = "smoke";
     else if (this.atmo.light.wet > 0 && v > 12) kind = "mist";
     if (!kind) {
       this.puffDue = 0;
       return;
     }
     // spinning wheels throw it up even standing still
-    // a drift or a burnout pours out smoke, more the harder and faster the tyres are sliding
-    const rate = kind === "smoke" ? (30 + v * 1.2) * Math.max(spin, this.body.slide) : (kind === "spray" ? 1.5 : kind === "dust" ? 0.9 : 0.35) * Math.max(v, spin * 20);
+    const rate = (kind === "spray" ? 1.5 : kind === "dust" ? 0.9 : 0.35) * Math.max(v, spin * 20);
     this.puffDue += rate * dt * (kind === "mist" ? this.weather.wet : kind === "dust" ? 1 - this.weather.wet * 0.8 : 1);
     if (this.puffDue < 1) return;
     const color =
@@ -951,11 +965,9 @@ export class CruiseScene {
         ? srgbColor(0.3, 0.24, 0.16).lerp(srgbColor(0.74, 0.64, 0.46), f?.dry ?? 0.5)
         : kind === "spray"
           ? srgbColor(0.86, 0.9, 0.95)
-          : kind === "smoke"
-            ? srgbColor(0.88, 0.88, 0.9)
-            : srgbColor(0.72, 0.74, 0.78);
+          : srgbColor(0.72, 0.74, 0.78);
     const [life, size, opacity, lift] =
-      kind === "dust" ? [1.7, 0.7, 0.35 + 0.3 * (f?.dry ?? 0.5), 1.4] : kind === "spray" ? [0.9, 0.5, 0.6, 3] : kind === "smoke" ? [3.2, 1.3, 0.38, 0.7] : [0.8, 0.9, 0.16, 0.6];
+      kind === "dust" ? [1.7, 0.7, 0.35 + 0.3 * (f?.dry ?? 0.5), 1.4] : kind === "spray" ? [0.9, 0.5, 0.6, 3] : [0.8, 0.9, 0.16, 0.6];
     this.carRoot.updateMatrixWorld(true);
     const fwd = this.puffFwd.set(1, 0, 0).transformDirection(this.carRoot.matrixWorld);
     const at = this.puffAt;
@@ -965,11 +977,77 @@ export class CruiseScene {
         if (w.front) continue;
         w.node.getWorldPosition(at);
         const r = () => (this.rand() - 0.5) * 2;
-        // (smoke starts above the road so its puffs don't cut flat where they meet it)
-        const y0 = kind === "smoke" ? at.y + size * 0.25 : at.y - w.r * 0.6;
-        this.puffs.emit(at.x + r() * 0.2, y0, at.z + r() * 0.2, -fwd.x * v * 0.12 + r(), lift * (0.6 + this.rand() * 0.6), -fwd.z * v * 0.12 + r(), life * (0.7 + this.rand() * 0.6), size, color, opacity);
+        this.puffs.emit(at.x + r() * 0.2, at.y - w.r * 0.6, at.z + r() * 0.2, -fwd.x * v * 0.12 + r(), lift * (0.6 + this.rand() * 0.6), -fwd.z * v * 0.12 + r(), life * (0.7 + this.rand() * 0.6), size, color, opacity);
       }
     }
+  }
+
+  /** Smoke off any tyre that's slipping on the road, and from the exhausts. */
+  private smokeUp(dt: number, v: number, drive: Drive): void {
+    this.carRoot.updateMatrixWorld(true);
+    const travel = drive.reverse ? -1 : 1;
+    const fx = Math.cos(this.applied.yaw), fz = Math.sin(this.applied.yaw);
+    const grade = this.body.grade;
+    const gx = fx * grade, gz = fz * grade;
+    const rand = this.smokeRand;
+    const at = this.smokeAt;
+    const f = this.body.footing;
+    // off the road the wheels throw dust or water instead
+    if (!this.body.airborne && (!f || (f.road && f.depth <= 0.05))) {
+      const tyre = this.tyre;
+      tyre.slide = this.body.slide;
+      tyre.spin = this.body.spin;
+      tyre.locked = drive.locked;
+      tyre.handbrake = Boolean(drive.handbrake);
+      tyre.brake = drive.brake;
+      tyre.speed = v;
+      const look = tyreSmokeLook(Math.max(this.weather.wet, this.snowCover), this.smokeLook);
+      const wheels = this.car.wheels;
+      for (let i = 0; i < wheels.length; i++) {
+        const w = wheels[i];
+        const wheel = this.smokeWheel;
+        wheel.front = w.front;
+        wheel.driven = !w.front || this.body.chassis.rearDrive < 1;
+        const amount = tyreSmokeAmount(wheel, tyre);
+        let count = this.smoke.spend(i, tyreSmokeRate(amount, v), dt);
+        if (!count) continue;
+        w.node.getWorldPosition(at);
+        const ground = at.y - w.r;
+        const carried = v * travel * 0.3 - (wheel.driven ? tyre.spin * travel * 2.5 : 0);
+        while (count--) {
+          // strung out along the road just covered, so it doesn't come out in clumps
+          const back = v * travel * dt * rand();
+          this.smoke.emit(
+            at.x - fx * back + (rand() - 0.5) * 0.3, ground + look.size * 0.3, at.z - fz * back + (rand() - 0.5) * 0.3,
+            fx * carried + (rand() - 0.5) * 1.6, 0.3 + rand() * 0.8, fz * carried + (rand() - 0.5) * 1.6,
+            look.life * (0.7 + rand() * 0.6), look.size * (0.8 + rand() * 0.4), look.opacity * (0.5 + 0.5 * amount), look.color,
+            ground, gx, gz,
+          );
+        }
+      }
+    }
+    const fumes = this.exhaustSmoke.update(dt, drive);
+    if (fumes) {
+      const exhausts = this.car.exhausts;
+      const matrix = this.car.body.matrixWorld;
+      const away = this.smokeAway;
+      const carried = v * travel * 0.35;
+      for (let i = 0; i < exhausts.length; i++) {
+        at.copy(exhausts[i].position).applyMatrix4(matrix);
+        away.copy(exhausts[i].direction).transformDirection(matrix);
+        for (let k = 0; k < fumes; k++) {
+          this.smoke.emit(
+            at.x, at.y, at.z,
+            away.x * 1.4 + fx * carried + (rand() - 0.5) * 0.3, away.y * 1.4 + 0.15, away.z * 1.4 + fz * carried + (rand() - 0.5) * 0.3,
+            0.8 + rand() * 0.6, 0.12 + rand() * 0.08, this.exhaustSmoke.opacity, FUMES,
+            this.carRoot.position.y, gx, gz,
+          );
+        }
+      }
+    }
+    // a light breeze the way the clouds go, gusting a little
+    const wind = 1.1 + 0.5 * Math.sin(this.time * 0.13);
+    this.smoke.update(dt, wind * 0.93, wind * 0.36);
   }
 
   get sunElevation(): number { return this.atmo.light.elevation; }
@@ -1025,6 +1103,8 @@ export class CruiseScene {
     this.world.roadReflection.updateTail(carPosition, this.applied.yaw, this.car.length,
       enabled && !this.formula ? night : 0, this.formula ? 0 : night * drive.brake);
     this.setBeamActive(projects);
+    this.smoke.light(this.atmo.sun, this.atmo.hemi);
+    if (!projects) this.smoke.lamps(this.beamLight.position, this.beamLight.target.position, this.beamLight.color, 0);
     const air = this.post.air;
     const shafts = this.atmo.shafts;
     air.sunDirection.copy(shafts.direction);
@@ -1048,6 +1128,7 @@ export class CruiseScene {
     beam.target.position.copy(beam.position).add(tmpV.set(
       Math.cos(this.applied.yaw) * level, Math.sin(this.applied.tiltP), Math.sin(this.applied.yaw) * level,
     ));
+    this.smoke.lamps(beam.position, beam.target.position, beam.color, this.beam === "high" ? 1.3 : 0.9);
     this.world.roadReflection.update(this.beamMaps[this.beam], this.beam, beam.position, beam.target.position, Math.max(0.45, dim));
     air.lampPosition.copy(beam.position);
     air.lampTarget.copy(beam.target.position);
@@ -1507,6 +1588,7 @@ export class CruiseScene {
     this.snow.geometry.dispose();
     this.snow.material.dispose();
     this.puffs.dispose();
+    this.smoke.dispose();
     this.flames.dispose();
     this.skids.dispose();
     this.gpuTimer?.dispose();

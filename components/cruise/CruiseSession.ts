@@ -342,7 +342,7 @@ class RoadRun {
     frame.previousS = scene.s;
     const drive: Drive = {
       speedKmh: state.speedKmh, reverse: frame.reverse, throttle: input.throttle, brake: input.brake, wheelspin: state.wheelspin ?? 0,
-      locked: Boolean(state.locked), handbrake: input.handbrake, steer: this.driveStep.steer, ignition: this.car.running, shiftImpulse: state.shiftImpulse,
+      locked: Boolean(state.locked), handbrake: input.handbrake, steer: this.driveStep.steer, ignition: this.car.running, shiftImpulse: state.shiftImpulse, gear: state.gear,
     };
     const look = this.look(this.settings.cycle);
     if (frame.paused) return scene.drawPaused(this.frameDt, drive, look);
