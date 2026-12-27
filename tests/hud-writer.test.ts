@@ -2,7 +2,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CLUSTER_HOLD_MS,
   CLUSTER_WARNING_HOLD_MS,
+  GRIP_MS,
   HudWriter,
+  LAMP_HOLD_MS,
   type ClusterSample,
   type GripSample,
   type HudElements,
@@ -221,6 +223,32 @@ describe("grip readout", () => {
     expect(lit()).toEqual(expected);
     hud.grip(2000, gripSample());
     expect(lit()).toEqual([false, false, false]);
+  });
+
+  it("keeps the traction light steady while quick stabs of throttle spin the wheels", () => {
+    const el = gripReadout();
+    const hud = setup({ grip: el });
+    const tc = el.children[2].children[1];
+    let changes = 0;
+    let was = false;
+    for (let now = 1000; now < 21_000; now += GRIP_MS + 1) {
+      hud.grip(now, gripSample({ wheelspin: Math.floor(now / 330) % 2 ? 0.12 : 0 }));
+      const is = tc.lit.has("lit");
+      if (is !== was) changes++;
+      was = is;
+    }
+    expect(was).toBe(true);
+    expect(changes).toBe(1);
+    hud.grip(21_000 + LAMP_HOLD_MS, gripSample());
+    expect(tc.lit.has("lit")).toBe(false);
+  });
+
+  it("puts the traction light out at once when traction control is switched off", () => {
+    const el = gripReadout();
+    const hud = setup({ grip: el });
+    hud.grip(1000, gripSample({ wheelspin: 0.12 }));
+    hud.grip(1000 + GRIP_MS + 1, gripSample({ wheelspin: 0.12, tc: false }));
+    expect(el.children[2].children[1].lit.has("lit")).toBe(false);
   });
 });
 

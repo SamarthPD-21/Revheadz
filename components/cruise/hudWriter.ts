@@ -47,6 +47,11 @@ export function clusterIdleEligible(now: number, until: number): boolean {
 export const MAP_MS = 66;
 /** The grip readout and the dash lights are refreshed at most this often. */
 export const GRIP_MS = 120;
+/** A dash light stays on this long after its aid last worked, so quick bursts read as one. */
+export const LAMP_HOLD_MS = 900;
+/** Wheelspin that lights the traction light, and the lower level that keeps it lit. */
+const TC_LAMP_ON = 0.04;
+const TC_LAMP_OFF = 0.02;
 
 export interface HudElements {
   warning: () => HTMLElement | null;
@@ -94,6 +99,7 @@ export class HudWriter {
   private lastMap = 0;
   private lastGrip = 0;
   private clusterUntil = 0;
+  private readonly lampUntil = [0, 0, 0];
   private readonly scratch = minimapScratch();
 
   constructor(private readonly elements: HudElements) {}
@@ -102,6 +108,7 @@ export class HudWriter {
   restart(): void {
     this.lastMap = 0;
     this.lastGrip = 0;
+    this.lampUntil.fill(0);
   }
 
   /** Heading back down the road, or up to where it's closed: tells them to turn round. */
@@ -147,11 +154,18 @@ export class HudWriter {
       el.dataset.warn = warn;
       el.children[1].textContent = warn;
     }
-    // each light flickers on while its aid is working
+    // each light comes on while its aid is working, and stays on between bursts instead of strobing
     const lights = el.lastElementChild!.children;
-    light(lights[0], sample.abs);
-    light(lights[1], sample.tc && wheelspin > 0.04);
-    light(lights[2], sample.stability);
+    const spinning = wheelspin > (this.lampUntil[1] > now ? TC_LAMP_OFF : TC_LAMP_ON);
+    this.lamp(0, lights[0], now, sample.abs, true);
+    this.lamp(1, lights[1], now, spinning, sample.tc);
+    this.lamp(2, lights[2], now, sample.stability, true);
+  }
+
+  private lamp(index: number, el: Element, now: number, working: boolean, enabled: boolean): void {
+    if (!enabled) this.lampUntil[index] = 0;
+    else if (working) this.lampUntil[index] = now + LAMP_HOLD_MS;
+    light(el, this.lampUntil[index] > now);
   }
 }
 
