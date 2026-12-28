@@ -38,6 +38,20 @@ const built = (world: Ground, u: Uniforms) => {
 };
 
 describe("terrain shader grain", () => {
+  it("tilts and filters the rock layers and breaks up the scree line by height and slope", () => {
+    const world = build();
+    const src = compile(world).fragmentShader;
+    expect(src).not.toMatch(/sin\(\s*vGround\.y/);
+    expect(src).toMatch(/float bedding = dot\(vGround, vec3\([^)]+\)\).*broad.*mottled/);
+    expect(src).toContain("fwidth(bedding)");
+    expect(src.indexOf("fwidth(bedding)")).toBeLessThan(src.indexOf("if (near > 0.0)"));
+    expect(src).toMatch(/sin\(bedding\).*layerFade.*bedrock/);
+    expect(src).toMatch(/float alpine = .*vGround\.y/);
+    expect(src).toMatch(/float exposure = .*slope.*alpine.*mottled/);
+    expect(src).toMatch(/float stone = .*bedrock.*scree/);
+    world.dispose();
+  });
+
   it("samples the grain textures only inside the near range, with explicit gradients", () => {
     const src = compile(build()).fragmentShader;
     const branch = src.indexOf("if (near > 0.0) {");

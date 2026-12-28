@@ -22,6 +22,8 @@ import { sceneStub } from "./sceneStub";
 export const TICKS_PER_S = 6;
 /** Road laid before any drive starts: the nearest-road search depends on how much there is. */
 export const ROAD_M = 24_000;
+/** Open hillside beyond the highway, with room to take off and land clear of the rails. */
+export const HILLTOP = { seed: 2, startS: 13730, lane: 575.8, turned: 0.601, kmh: 140 };
 /** The most of it a drive may use up. */
 const ROUTE_M = 4_000;
 

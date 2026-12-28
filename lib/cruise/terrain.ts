@@ -6,7 +6,7 @@ export type RGB = [number, number, number];
 /** Road lookup reach includes the widest rock cuts and mountain foothills. */
 export const WILD_M = 2000;
 const RIDGE_BLEND_M = 420;
-export const TERRAIN_VERSION = 7;
+export const TERRAIN_VERSION = 9;
 export const ROAD_MARGIN = 0.3;
 export const SHOULDER_M = 1.8;
 
@@ -14,25 +14,43 @@ export const roadsideClearance = (halfWidth: number, radius: number) => halfWidt
 
 export const FILL_SLOPE = Math.tan(28 * Math.PI / 180);
 export const ROCK_SLOPE = Math.tan(48 * Math.PI / 180);
+const FACE_GRADE = ROCK_SLOPE * 0.56;
+const TOE_M = 28;
+const MAX_OFFSET = 18;
 
-function terraceAt(t: number, steps: number): number {
-  const level = t * steps;
-  return (Math.floor(level) + smoothstep(0.15, 0.85, level % 1)) / steps;
+// The shortest rock features span 24 m. Fade them out before the lattice
+// can sample opposite sides of a channel as a single spike.
+const rockDetail = (spacing: number) => 1 - smoothstep(4, 12, spacing);
+const formationFloor = (roadY: number, pad: number) =>
+  roadY - ROAD_MARGIN - 0.95 - 0.05 * (HIGHWAY_HALF + SHOULDER_M) - MAX_GRADE * pad;
+
+// Keep a full triangle diagonal clear at either resolution. Beyond the shoulder
+// taper out the extra coarse-grid setback so both meshes climb the same hillside.
+function formationPad(spacing: number, distance: number): number {
+  const pad = Math.SQRT2 * spacing;
+  if (spacing <= 4) return pad;
+  const edge = HIGHWAY_HALF + SHOULDER_M + pad;
+  return lerp(pad, Math.SQRT2 * 4, smoothstep(edge, edge + 280, distance));
 }
 
-export function earthworkHeight(raw: number, floor: number, distance: number, formation: number, rock = false): number {
+export function earthworkHeight(raw: number, floor: number, distance: number, formation: number, rock = false, offset = 0): number {
+  const run = distance - formation;
+  if (run <= 0) return floor;
   const delta = raw - floor;
+  if (run === Infinity) return raw;
   const exposure = rock ? smoothstep(12, 28, delta) : 0;
-  const benches = rock ? smoothstep(18, 36, delta) : 0;
-  const slope = lerp(FILL_SLOPE, ROCK_SLOPE, exposure);
-  const width = Math.max(18, Math.abs(delta) * lerp(1.6, 3.3, benches) / slope);
-  let t = smoothstep(formation, formation + width, distance);
-  if (benches > 0 && t > 0 && t < 1) {
-    const steps = Math.max(2, Math.floor(delta / 8));
-    const terraced = lerp(terraceAt(t, steps), terraceAt(t, steps + 1), smoothstep(0, 1, delta / 8 - steps));
-    t = lerp(t, terraced, benches);
-  }
-  return lerp(floor, raw, t);
+  const soil = smoothstep(0, Math.max(18, Math.abs(delta) * 1.6 / FILL_SLOPE), run);
+  if (!exposure) return soil === 1 ? raw : lerp(floor, raw, soil);
+
+  // A rounded toe approaches a constant grade, even under a very deep cut.
+  // Displace the face horizontally so the relief dies out at both ends.
+  const face = run + clamp(offset, -MAX_OFFSET, MAX_OFFSET) * run / (run + 45);
+  const rise = FACE_GRADE * face * face / (face + TOE_M);
+  // Quadratic fillet tangent to the face at 65% and to the hill at 135%.
+  if (rise >= 1.35 * delta && (exposure === 1 || soil === 1)) return raw;
+  const remaining = Math.max(0, 1.35 * delta - rise);
+  const cut = rise < 0.65 * delta ? rise : delta - remaining * remaining / (1.4 * delta);
+  return floor + lerp(delta * soil, cut, exposure);
 }
 
 // greens closer to real grass than to paint: a little grey and yellow in them
@@ -65,6 +83,7 @@ export interface Ground {
  */
 export class Landscape {
   readonly road: Road;
+  private readonly profile = { base: 0, raw: 0, formation: 0, floor: 0, offset: 0, y: 0 };
   private readonly support = new Map<number, number>();
   private readonly supportSamples = new Map<number, number>();
   private readonly nBase: Noise2;
@@ -92,23 +111,40 @@ export class Landscape {
     return fbm(this.nBase, x / 1800, z / 1800, 4) * 170 + 68 + fbm(this.nHill, x / 550, z / 550, 3) * 18 - basin * 100;
   }
 
-  /** Mountain ridges (sharp crests from folded noise), only where the slow mask allows. */
-  ridge(x: number, z: number): number {
+  /** Warped folds with erosion concentrated on the flanks of the main divide. */
+  ridge(x: number, z: number, spacing = 4): number {
     // (mountains most of the way: the slow mask leaves the odd plain between ranges)
     const mask = smoothstep(-0.12, 0.4, fbm(this.nMask, x / 2400, z / 2400, 3));
     if (mask <= 0) return 0;
-    const wx = x / 950 + this.nHill(x / 1700, z / 1700) * 0.8;
-    const wz = z / 950 + this.nBase(x / 1500 + 23, z / 1500) * 0.8;
-    let ridges = 0, amplitude = 1, frequency = 1, weight = 1;
-    for (let octave = 0; octave < 4; octave++) {
-      const crest = 1 - Math.abs(this.nRidge(wx * frequency + octave * 17.3, wz * frequency - octave * 9.1));
-      const ridge = crest * crest;
-      ridges += ridge * amplitude * weight;
-      weight = clamp(ridge * 1.6, 0, 1);
-      amplitude *= 0.46;
-      frequency *= 2.05;
+    const bend = this.nHill(x / 360 + 13, z / 360 - 7);
+    const wx = x / 950 + this.nHill(x / 1700, z / 1700) * 0.8 + bend * 0.04;
+    const wz = z / 950 + this.nBase(x / 1500 + 23, z / 1500) * 0.8 - bend * 0.03;
+    const divide = this.nRidge(wx, wz);
+    const crest = 1 - Math.abs(divide);
+    const spur = 1 - Math.abs(this.nRidge(wx * 2.05 + 17.3, wz * 2.05 - 9.1));
+    const foothill = smoothstep(0.12, 0.86, crest);
+    const mass = crest * crest + 0.47 * spur * spur * foothill;
+
+    // Estimate the grade of the main fold in its own domain, before adding
+    // tributaries. Loose material rounds off the channels as the grade eases.
+    const dx = this.nRidge(wx + 0.05, wz) - divide;
+    const dz = this.nRidge(wx, wz + 0.05) - divide;
+    const grade = crest * crest * (dx * dx + dz * dz);
+    const flank = smoothstep(0.0002, 0.006, grade) * foothill;
+    const detail = rockDetail(spacing);
+    const channel = this.nRidge(wx * 4 + bend * 0.35 + 34.6, wz * 4 - 18.2);
+    // Round the bottom of a narrow ravine on the coarse grid.
+    const apron = Math.sqrt(channel * channel + 0.035 * (1 - flank) + 0.006 * (1 - detail));
+    let relief = (apron - 0.28) * (12 + 32 * flank) * foothill;
+
+    // The 50 m mesh keeps the same divides and drainage. Only finer grids
+    // resolve the small forks and the broken rock between them.
+    if (detail > 0 && flank > 0) {
+      const fork = this.nTint(x / 74 + channel * 0.5, z / 74 + bend);
+      const crag = this.nHill(x / 28 + fork * 0.4, z / 28);
+      relief += detail * flank * (7 * (Math.abs(fork) - 0.3) + 1.5 * crag);
     }
-    return ridges * 190 * mask;
+    return mask * (mass * 205 + relief);
   }
 
   dryness(x: number, z: number): number {
@@ -119,10 +155,14 @@ export class Landscape {
     return this.naturalHeight(p.x - Math.sin(p.heading) * d, p.z + Math.cos(p.heading) * d, Math.abs(d), p.s ?? 0);
   }
 
-  naturalHeight(x: number, z: number, roadDist: number, roadS: number): number {
+  naturalHeight(x: number, z: number, roadDist: number, roadS: number, spacing = 4): number {
     void roadS;
+    return this.hills(x, z) + this.relief(x, z, roadDist, spacing);
+  }
+
+  private relief(x: number, z: number, roadDist: number, spacing: number): number {
     const wild = smoothstep(45, RIDGE_BLEND_M, roadDist);
-    return this.hills(x, z) + this.supportHeight(x, z) + (wild > 0 ? this.ridge(x, z) * wild : 0);
+    return this.supportHeight(x, z) + (wild > 0 ? this.ridge(x, z, spacing) * wild : 0);
   }
 
   supportHeight(x: number, z: number): number {
@@ -150,35 +190,48 @@ export class Landscape {
   }
 
   height(x: number, z: number, roadDist: number, roadY: number, spacing = 4, roadS = 0): number {
-    const raw = this.naturalHeight(x, z, roadDist, roadS);
-    return this.formedHeight(x, z, raw, roadDist, roadY, spacing);
+    void roadS;
+    return this.profileAt(x, z, roadDist, roadY, spacing).y;
   }
 
-  private formedHeight(x: number, z: number, raw: number, roadDist: number, roadY: number, spacing: number): number {
-    const pad = Math.SQRT2 * spacing;
-    const formation = HIGHWAY_HALF + SHOULDER_M + pad;
-    const floor = roadY - ROAD_MARGIN - 0.95 - 0.05 * (HIGHWAY_HALF + SHOULDER_M) - MAX_GRADE * pad;
-    const rock = raw - floor > 12;
-    const detail = this.nTint(x / 19, z / 19) * 0.65 * smoothstep(formation, formation + 12, roadDist);
-    const profile = earthworkHeight(raw, floor, roadDist, formation, rock);
-    const cutWeight = raw > floor ? smoothstep(0, 1, (raw - profile) / (raw - floor)) : 0;
-    const filled = profile + detail * smoothstep(12, 28, raw - floor) * cutWeight;
-    return lerp(filled, Math.min(raw, filled), smoothstep(8, 12, roadY - raw));
+  private cutOffset(x: number, z: number, depth: number, run: number, spacing: number): number {
+    // Even the most recessed face has merged into the hill by this distance.
+    if (depth <= 12 || run <= 0 || run >= 1.35 * depth / FACE_GRADE + TOE_M + MAX_OFFSET) return 0;
+    // Anchor the buttresses in world space. The nearest road station can
+    // jump by kilometres between neighbouring arms of a hairpin.
+    const fold = this.nTint(x / 205, z / 205);
+    const detail = rockDetail(spacing);
+    if (!detail) return 17 * fold;
+    const gully = this.nHill(x / 67 + fold, z / 67 - fold);
+    const outcrop = this.nRidge(x / 24 + gully * 0.3, z / 24);
+    return 17 * fold + detail * (9 * (Math.abs(gully) - 0.32) + 1.8 * outcrop);
+  }
+
+  // Reuse one scratch record for probe, border and coloured vertex samples.
+  private profileAt(x: number, z: number, roadDist: number, roadY: number, spacing: number) {
+    const p = this.profile;
+    p.base = this.hills(x, z);
+    p.raw = p.base + this.relief(x, z, roadDist, spacing);
+    const pad = formationPad(spacing, roadDist);
+    p.formation = HIGHWAY_HALF + SHOULDER_M + pad;
+    p.floor = formationFloor(roadY, pad);
+    p.offset = this.cutOffset(x, z, p.raw - p.floor, roadDist - p.formation, spacing);
+    const y = earthworkHeight(p.raw, p.floor, roadDist, p.formation, true, p.offset);
+    p.y = lerp(y, Math.min(p.raw, y), smoothstep(8, 12, roadY - p.raw));
+    return p;
   }
 
   ground(x: number, z: number, roadDist: number, roadY: number, spacing = 4, roadS = 0, signedDist = 0): Ground {
-    const raw = this.naturalHeight(x, z, roadDist, roadS);
-    const pad = Math.SQRT2 * spacing;
-    const formation = HIGHWAY_HALF + SHOULDER_M + pad;
-    const floor = roadY - ROAD_MARGIN - 0.95 - 0.05 * (HIGHWAY_HALF + SHOULDER_M) - MAX_GRADE * pad;
-    const rock = raw - floor > 12;
-    const y = this.formedHeight(x, z, raw, roadDist, roadY, spacing);
+    const { base, raw, formation, floor, offset, y } = this.profileAt(x, z, roadDist, roadY, spacing);
     const blend = smoothstep(formation, formation + 25, roadDist);
     const e = 2;
-    const sx = (this.hills(x + e, z) - this.hills(x - e, z)) / (2 * e);
-    const sz = (this.hills(x, z + e) - this.hills(x, z - e)) / (2 * e);
-    const across = Math.abs(earthworkHeight(raw, floor, roadDist + e, formation, rock) - earthworkHeight(raw, floor, Math.max(0, roadDist - e), formation, rock)) / (2 * e);
+    // Reuse the base sample for the broad hill gradient and the displaced
+    // profile for planting. The shader has the full mesh normal.
+    const sx = (this.hills(x + e, z) - base) / e;
+    const sz = (this.hills(x, z + e) - base) / e;
+    const across = Math.abs(earthworkHeight(raw, floor, roadDist + e, formation, true, offset) - earthworkHeight(raw, floor, roadDist - e, formation, true, offset)) / (2 * e);
     const slope = Math.max(Math.hypot(sx, sz) * blend, across);
+    void roadS;
     void signedDist;
 
     const dry = this.dryness(x, z);

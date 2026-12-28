@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { FILL_SLOPE, ROCK_SLOPE, earthworkHeight, Landscape, RoadDistance, WILD_M } from "../lib/cruise/terrain";
+import { FILL_SLOPE, ROCK_SLOPE, SHOULDER_M, earthworkHeight, Landscape, RoadDistance, WILD_M } from "../lib/cruise/terrain";
+import { sampleFarPoint, tileHeight } from "../lib/cruise/tileSample";
 import { rightOf, surfaceY, sectionDrop } from "../lib/cruise/road";
 import { BRIDGE_GAP, bridgeAt, roadTerrainY } from "../lib/cruise/verge";
 import { GroundProbe } from "../lib/cruise/ground";
 
 describe("natural road earthworks", () => {
-  it("bounds soil, fill and benched rock angles and eases both ends into the land", () => {
+  it("bounds soil, fill and rock angles and eases both ends into the land", () => {
     for (const delta of [-12, -8, -1, 1, 8, 12, 18, 24, 35.9, 36, 64, 120, 280]) {
       for (const rock of [false, true]) {
         const limit = rock && delta > 12 ? ROCK_SLOPE : FILL_SLOPE;
@@ -25,16 +26,69 @@ describe("natural road earthworks", () => {
     }
   }, 60_000);
 
-  it("introduces rock and benches continuously as cut height changes", () => {
-    for (const delta of [12, 18, 24, 28, 32, 36, 40, 48, 80]) {
-      for (let d = 16; d <= 300; d++) {
-        expect(Math.abs(earthworkHeight(delta + 0.0001, 0, d, 15, true) - earthworkHeight(delta - 0.0001, 0, d, 15, true))).toBeLessThan(0.005);
+  it("rises through a tall rock face without flat treads, including the deepest gullies", () => {
+    for (const depth of [135, 155, 175, 280]) {
+      for (const offset of [-18, 0, 18]) {
+        let previous = 0, minGrade = Infinity, maxGrade = 0;
+        for (let d = 15.25; d <= 1000 && previous < depth * 0.95; d += 0.25) {
+          const y = earthworkHeight(depth, 0, d, 15, true, offset);
+          const grade = (y - previous) / 0.25;
+          if (previous > depth * 0.05) minGrade = Math.min(minGrade, grade);
+          maxGrade = Math.max(maxGrade, grade);
+          previous = y;
+        }
+        expect(previous).toBeGreaterThanOrEqual(depth * 0.95);
+        expect(minGrade).toBeGreaterThan(0.15);
+        expect(maxGrade).toBeLessThanOrEqual(ROCK_SLOPE);
       }
     }
   });
 
+  it("stays continuous in cut depth and distance from the toe through the crest", () => {
+    const e = 0.0001;
+    for (const delta of [12, 18, 24, 28, 32, 36, 40, 48, 80, 175]) {
+      for (let d = 15; d <= 420; d++) {
+        expect(Math.abs(earthworkHeight(delta + e, 0, d, 15, true) - earthworkHeight(delta - e, 0, d, 15, true))).toBeLessThan(0.005);
+        expect(Math.abs(earthworkHeight(delta, 0, d + e, 15, true) - earthworkHeight(delta, 0, d - e, 15, true))).toBeLessThan(2 * e * ROCK_SLOPE);
+      }
+    }
+  });
+
+  it("varies the deep cuts along the road without breaking up the climb", () => {
+    const land = new Landscape(4242);
+    land.road.ensure(10000);
+    let low = Infinity, high = -Infinity, peak = 0, shallowest = Infinity;
+    for (let s = 5500; s <= 6400; s += 20) {
+      const p = land.road.at(s);
+      const [rx, rz] = rightOf(p.heading);
+      for (const side of [-1, 1]) {
+        let previous = 0;
+        for (let d = 32; d <= 128; d += 4) {
+          const x = p.x + rx * d * side, z = p.z + rz * d * side;
+          if (land.naturalHeight(x, z, d, s) - p.y < 120) {
+            previous = 0;
+            continue;
+          }
+          const rise = land.height(x, z, d, p.y, 4, s) - p.y;
+          if (d === 100) {
+            low = Math.min(low, rise);
+            high = Math.max(high, rise);
+          }
+          if (previous) {
+            peak = Math.max(peak, (rise - previous) / 4);
+            shallowest = Math.min(shallowest, (rise - previous) / 4);
+          }
+          previous = rise;
+        }
+      }
+    }
+    expect(high - low).toBeGreaterThan(4);
+    expect(shallowest).toBeGreaterThan(0.1);
+    expect(peak).toBeLessThanOrEqual(ROCK_SLOPE);
+  }, 60_000);
+
   it("keeps the full formation clear and matches the mesh lattice through both districts", () => {
-    for (const seed of [7, 21, 97]) {
+    for (const seed of [7, 21, 97, 4242]) {
       const land = new Landscape(seed);
       land.road.ensure(36000);
       const probe = new GroundProbe(land);
@@ -51,6 +105,32 @@ describe("natural road earthworks", () => {
         const z = Math.round((p.z + rz * 60) / 4) * 4;
         const [distance, y] = dist.terrainQuery(x, z);
         expect(probe.groundY(x, z).y).toBeCloseTo(land.ground(x, z, distance, y, 4, dist.lastS, dist.lastD).y, 4);
+      }
+    }
+  }, 60_000);
+
+  it("keeps coarse triangles below the road centre and both shoulder edges", () => {
+    const step = 50, heights = new Float32Array(4), point = new Float32Array(4);
+    const q: [number, number] = [0, 0];
+    for (const seed of [7, 21, 97, 4242]) {
+      const land = new Landscape(seed);
+      land.road.ensure(36000);
+      const dist = new RoadDistance(land.road);
+      for (let s = 200; s < 36000; s += 377) {
+        const p = land.road.at(s);
+        const [rx, rz] = rightOf(p.heading);
+        const edge = p.halfWidth! + SHOULDER_M;
+        dist.prepare(p.x - 80, p.z - 80, p.x + 80, p.z + 80, WILD_M);
+        for (const d of [-edge, 0, edge]) {
+          const x = p.x + rx * d, z = p.z + rz * d;
+          const x0 = Math.floor(x / step) * step, z0 = Math.floor(z / step) * step;
+          for (let i = 0; i < 4; i++) {
+            sampleFarPoint(land, dist, x0 + (i % 2) * step, z0 + (i >> 1) * step, step, point, 0, q);
+            heights[i] = point[0];
+          }
+          const y = tileHeight(heights, 0, 2, (x - x0) / step, (z - z0) / step);
+          expect(y).toBeLessThan(surfaceY(p, d) + sectionDrop(d, p.halfWidth));
+        }
       }
     }
   }, 60_000);

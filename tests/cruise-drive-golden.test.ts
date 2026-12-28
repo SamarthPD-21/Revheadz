@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { TICKS_PER_S, driveRig, type Controls, type DriveRig, type RigOptions } from "./driveRig";
+import { HILLTOP, TICKS_PER_S, driveRig, type Controls, type DriveRig, type RigOptions } from "./driveRig";
 
 /**
  * How Cruise drives, recorded: every car, script and frame rate below is driven again and held
@@ -71,12 +71,6 @@ const STRAIGHT = { seed: 3, startS: 2380 };
 const OPEN = { seed: 4, startS: 12820 };
 /** A level left-hander that holds a 230 m radius for 160 m. */
 const BEND = { seed: 8, startS: 14580 };
-
-/**
- * Out on the grass and heading away from the road, up a bank that eases off at the top: at
- * 140 km/h the wheels leave it after 0.7 s and are down again before 2 s, with open hillside after.
- */
-const HILLTOP = { seed: 2, startS: 16800, lane: -45, turned: -0.6, kmh: 140 };
 
 /** Seconds flat out: each car passes 100 km/h before they are up. */
 const LAUNCH_S: Record<Car, number> = { supra_mk4: 7, muscle_v8: 10.5, boxer4_rally: 5, ferrari_f2004: 4, panigale_v4: 4.5, hot_hatch: 7 };
@@ -158,7 +152,7 @@ const SCRIPTS: Record<string, Script> = {
   },
   crest: {
     from: HILLTOP, cars: ["muscle_v8", "boxer4_rally"], feel: ["airS", "slip"],
-    // (in the air for the first two, back on the ground for the last)
+    // Sample the jump and the run out after landing.
     at: () => [6, 9, 15],
     drive: () => ({ throttle: 1 }),
     shows: (feel, rig, knocks) => {

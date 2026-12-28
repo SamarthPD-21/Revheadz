@@ -27,7 +27,7 @@ import { Landscape, RoadDistance, WILD_M, TERRAIN_VERSION, roadsideClearance } f
 import { tileJob, type TileData, type TileJob } from "../../lib/cruise/tileJob";
 import { TileQueue } from "../../lib/cruise/tileQueue";
 import type { FarRequest, TileResponse, WorkerResponse } from "../../lib/cruise/tileWorker";
-import { lin, sampleFarPoint, sampleTileRow } from "../../lib/cruise/tileSample";
+import { lin, sampleFarPoint, sampleTileRow, tileHeight } from "../../lib/cruise/tileSample";
 import { crownFor, readyPlants, type PlantBand } from "../../lib/cruise/plantPrep";
 
 /** Near ground comes in square tiles this wide, m, with this many quads a side (4 m apart). */
@@ -716,10 +716,21 @@ export class World {
             vec3 gx = dFdx( vGround );
             vec3 gy = dFdy( vGround );
             float slope = 1.0 - abs(normalize(vSlope).y);
-            float stone = smoothstep(0.065 + mottled * 0.035, 0.28, slope);
+            // Soil thins first, then loose stone gives way to exposed faces.
+            float alpine = smoothstep(125.0, 295.0, vGround.y + 65.0 * (broad - 0.5));
+            float exposure = slope + 0.055 * alpine + dot(vec2(mottled, clump) - 0.5, vec2(0.095, 0.065));
+            float bare = smoothstep(0.025, 0.115, exposure + 0.025 * dry);
+            float bedrock = smoothstep(0.135, 0.245, exposure);
+            float scree = smoothstep(0.075, 0.155, exposure) * (1.0 - bedrock);
+            float stone = bedrock + 0.55 * scree;
             float verge = (1.0 - smoothstep(1.0, 6.5, vVerge)) * smoothstep(-1.0, 1.0, vVerge);
-            c = mix(c, vec3(0.16, 0.14, 0.105), stone * 0.75);
+            c = mix(c, vec3(0.17, 0.116, 0.063), green * bare * 0.58);
+            green *= 1.0 - bare;
+            c = mix(c, vec3(0.215, 0.188, 0.148) * (0.8 + 0.4 * clump), scree * 0.78);
+            c = mix(c, mix(vec3(0.125, 0.119, 0.112), vec3(0.19, 0.156, 0.119), broad), bedrock * 0.82);
             c = mix(c, vec3(0.15, 0.125, 0.067), verge * 0.55);
+            float bedding = dot(vGround, vec3(0.17, 0.73, -0.11)) + 16.0 * broad + 4.0 * mottled + clump;
+            float layerFade = 1.0 - smoothstep(0.7, 2.5, fwidth(bedding));
             // the grain only counts while near > 0 (inside 480 m); explicit gradients keep the mips identical
             if (near > 0.0) {
               vec2 uv = vGround.xz / 9.0;
@@ -736,8 +747,7 @@ export class World {
                   + textureGrad( uRock, vGround.zy / 18.0, gx.zy / 18.0, gy.zy / 18.0 ).rgb * weights.x
                   + textureGrad( uRock, vGround.xy / 18.0, gx.xy / 18.0, gy.xy / 18.0 ).rgb * weights.z;
               }
-              float strata = sin(vGround.y * 1.6 + clump * 2.5 + mottled);
-              rock *= 0.82 + 0.18 * smoothstep(-0.65, 0.3, strata);
+              rock *= 1.0 + 0.055 * sin(bedding) * layerFade * bedrock * smoothstep(0.28, 0.7, mottled);
               vec3 grain = mix(soil / vec3(0.24, 0.20, 0.14), meadow / vec3(0.16, 0.20, 0.10), green * (1.0 - verge * 0.8));
               grain = mix(grain, rock / vec3(0.25), stone);
               c *= mix(vec3(1.0), clamp(grain, vec3(0.25), vec3(2.4)), near * 0.92);
@@ -1353,24 +1363,27 @@ export class World {
         const z = z0 + (j + rand()) * (TILE / cells);
         dist.terrainQuery(x, z, q);
         if (q[0] < HIGHWAY_HALF + 6) continue;
-        const g = this.land.ground(x, z, q[0], q[1], 4, dist.lastS, dist.lastD);
+        const g = this.land.ground(x, z, q[0], q[1], step, dist.lastS, dist.lastD);
         const roll = rand();
         let kind: TreeKind | null = null;
         const grove = smoothstep(-0.13, 0.18, this.woodland(x / 220, z / 220));
-        const hi = (Math.floor((z - z0) / step) + 1) * B + Math.floor((x - x0) / step) + 1;
+        const fx = (x - x0) / step, fz = (z - z0) / step;
+        const ci = Math.floor(fx), cj = Math.floor(fz);
+        const hi = (cj + 1) * B + ci + 1;
+        const y = tileHeight(hs, hi, B, fx - ci, fz - cj);
         const slope = Math.hypot(hs[hi + 1] - hs[hi - 1], hs[hi + B] - hs[hi - B]) / (2 * step);
         const cover = Math.max(g.trees * 2.5, grove * (1 - g.dry * 0.9) * 0.92 * smoothstep(HIGHWAY_HALF + 10, HIGHWAY_HALF + 35, q[0])) * (1 - smoothstep(0.5, 1, slope));
-        if (roll < Math.min(0.94, cover)) kind = g.dry > 0.55 ? "broad" : g.y > 100 || rand() < 0.35 ? "pine" : "broad";
+        if (roll < Math.min(0.94, cover)) kind = g.dry > 0.55 ? "broad" : y > 100 || rand() < 0.35 ? "pine" : "broad";
         else if (roll > 0.985 - g.dry * 0.04) kind = g.dry > 0.6 && rand() < 0.6 ? "bush" : "rock";
         else if ((g.trees > 0.08 && roll > 0.96) || (q[0] < HIGHWAY_HALF + 15 && roll > 0.4)) kind = "bush";
-        if (!kind || g.y < WATER_Y + 1 || ((kind === "pine" || kind === "broad") && g.y > 270)) continue;
+        if (!kind || y < WATER_Y + 1 || ((kind === "pine" || kind === "broad") && y > 270)) continue;
         if (kind === "rock" && mulberry32(hash2(Math.floor(x / 90), Math.floor(z / 90), this.land.seed + 53))() > 0.35) continue;
         const scale = kind === "rock" ? 0.5 + rand() * 1.8 : 0.8 + rand() * rand() * 1.65;
         if (q[0] < roadsideClearance(dist.halfWidth, PLANT_RADIUS[kind] * scale)) continue;
         const tint = 0.82 + rand() * 0.36;
         const autumn = kind === "broad" ? g.dry : 0;
         // broadleaves turn gold in dry country
-        plants[kind].push(x, g.y - 0.15, z, rand() * Math.PI * 2, scale, tint * (1 + autumn * 0.3), tint * (1 - autumn * 0.08), tint * (1 - autumn * 0.5));
+        plants[kind].push(x, y - 0.15, z, rand() * Math.PI * 2, scale, tint * (1 + autumn * 0.3), tint * (1 - autumn * 0.08), tint * (1 - autumn * 0.5));
       }
       yield;
     }
@@ -1390,8 +1403,7 @@ export class World {
         const cj = Math.min(RES - 1, Math.floor(fz));
         const u = fx - ci;
         const v = fz - cj;
-        const H = (a: number, b: number) => hs[(cj + 1 + b) * B + (ci + 1 + a)];
-        const y = u + v <= 1 ? H(0, 0) + u * (H(1, 0) - H(0, 0)) + v * (H(0, 1) - H(0, 0)) : H(1, 1) + (1 - u) * (H(0, 1) - H(1, 1)) + (1 - v) * (H(1, 0) - H(1, 1));
+        const y = tileHeight(hs, (cj + 1) * B + ci + 1, B, u, v);
         const k = (cj * N + ci) * 3;
         const r = cols[k], g = cols[k + 1], b = cols[k + 2];
         // green enough (linear colour): grass; sand, rock, snow and the verge stay bare

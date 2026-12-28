@@ -9,6 +9,12 @@ import type { Landscape, RoadDistance } from "./terrain";
 /** Colours are picked as sRGB; vertex and instance colours are linear. */
 export const lin = (c: number) => Math.pow(c, 2.2);
 
+/** Height on the same triangle as GroundProbe, given the cell's first vertex and row stride. */
+export function tileHeight(hs: Float32Array, i: number, stride: number, u: number, v: number): number {
+  const a = hs[i], b = hs[i + 1], c = hs[i + stride], d = hs[i + stride + 1];
+  return u + v <= 1 ? a + u * (b - a) + v * (c - a) : d + (1 - u) * (c - d) + (1 - v) * (b - d);
+}
+
 /**
  * One far-ground lattice point at (x, z), `step` apart from its neighbours: height then linear
  * colour, written to `out` from `o`. `dist` must be prepared round it.
@@ -36,11 +42,11 @@ export function sampleTileRow(
     const z = z0 + (j - 1) * step;
     dist.terrainQuery(x, z, q);
     if (i >= 1 && j >= 1 && i <= N && j <= N) {
-      const g = land.ground(x, z, q[0], q[1], 4, dist.lastS, dist.lastD);
+      const g = land.ground(x, z, q[0], q[1], step, dist.lastS, dist.lastD);
       hs[j * B + i] = g.y;
       verge[(j - 1) * N + i - 1] = q[0] - (dist.lastIndex >= 0 ? roadHalfAt(dist.lastIndex * STEP) : ROAD_HALF);
       const k = ((j - 1) * N + (i - 1)) * 3;
       cols[k] = lin(g.color[0]); cols[k + 1] = lin(g.color[1]); cols[k + 2] = lin(g.color[2]);
-    } else hs[j * B + i] = land.height(x, z, q[0], q[1], 4, dist.lastS);
+    } else hs[j * B + i] = land.height(x, z, q[0], q[1], step, dist.lastS);
   }
 }

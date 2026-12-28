@@ -6,7 +6,7 @@ import type { Controls as BodyControls } from "../lib/cruise/carBody";
 import { createPose } from "../lib/cruise/carPose";
 import { chassisOf } from "../lib/cruise/handling";
 import { axleSpan, wheelSpots, type WheelSpot } from "../lib/cruise/stance";
-import { TICKS_PER_S, carOf, driveRig, type Controls, type DriveRig, type RigOptions } from "./driveRig";
+import { HILLTOP, TICKS_PER_S, carOf, driveRig, type Controls, type DriveRig, type RigOptions } from "./driveRig";
 import { loadConfig } from "./helpers";
 import { sceneStub } from "./sceneStub";
 
@@ -112,8 +112,6 @@ function sideBySide(id: string, from: Omit<RigOptions, "car" | "hz">, ticks: num
   return seen;
 }
 
-/** Up a grass bank at 140 km/h and off the top of it (see HILLTOP in cruise-drive-golden). */
-const JUMP = { seed: 2, startS: 16800, lane: -45, turned: -0.6, kmh: 140 };
 const PARKED = { car: "muscle_v8", hz: HZ, seed: 3, startS: 2380 };
 
 describe("cruise car pose in the scene", () => {
@@ -125,7 +123,7 @@ describe("cruise car pose in the scene", () => {
   }, 60_000);
 
   it.each(CARS)("flies and lands %s off the road as the old formulas did", (id) => {
-    const seen = sideBySide(id, JUMP, 3 * TICKS_PER_S, () => ({ throttle: 1 }));
+    const seen = sideBySide(id, HILLTOP, 3 * TICKS_PER_S, () => ({ throttle: 1 }));
     expect(seen.airborne).toBe(true);
     expect(seen.dropped).toBe(true);
   }, 60_000);
@@ -178,7 +176,7 @@ describe("cruise car pose in the scene", () => {
   });
 
   it.each(CARS)("keeps the wheels of %s where they were when its model is swapped", (id) => {
-    const rig = driveRig({ car: id, hz: HZ, ...JUMP });
+    const rig = driveRig({ car: id, hz: HZ, ...HILLTOP });
     const { scene, state } = rig;
     let hanging = 0;
     while (hanging < 4 && rig.state.time < 3) {
