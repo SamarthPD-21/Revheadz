@@ -14,10 +14,16 @@ export class AcousticChunk {
   private readonly ray = new Ray(new Vector3(), new Vector3(0, 1, 0));
 
   constructor(
-    private readonly decks: Float32Array,
-    private readonly walls: Float32Array,
-    private readonly obstacles: Float32Array,
+    private readonly decks: Float32Array | number[],
+    private readonly walls: Float32Array | number[],
+    private readonly obstacles: Float32Array | number[],
   ) {
+    this.refresh();
+  }
+
+  refresh(): void {
+    this.bounds.makeEmpty();
+    const { decks, walls, obstacles } = this;
     for (const vertices of [decks, walls]) {
       for (let i = 0; i < vertices.length; i += 3) this.bounds.expandByPoint(this.point.fromArray(vertices, i));
     }
@@ -49,7 +55,7 @@ export class AcousticChunk {
     }
   }
 
-  private readTriangle(vertices: Float32Array, i: number): void {
+  private readTriangle(vertices: Float32Array | number[], i: number): void {
     this.triangle.a.fromArray(vertices, i);
     this.triangle.b.fromArray(vertices, i + 3);
     this.triangle.c.fromArray(vertices, i + 6);

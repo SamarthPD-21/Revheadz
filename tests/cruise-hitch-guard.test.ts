@@ -1,3 +1,4 @@
+import { RANGES, World } from "../components/cruise/world";
 import { afterEach, expect, it, vi } from "vitest";
 import * as THREE from "three";
 import { JourneyScenery } from "../components/cruise/journeyScenery";
@@ -13,6 +14,8 @@ import { Ambience } from "../components/cruise/ambience";
 import { vehicles } from "../lib/vehicles";
 import { PostPipeline } from "../components/cruise/postPipeline";
 import { DEFAULTS, PRESETS, graphicsOf, presetPatch } from "../components/cruise/settings";
+import { sceneStub } from "./sceneStub";
+import { FIXED_WEATHER } from "../lib/cruise/forecast";
 import { stubRenderer } from "./stubRenderer";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -530,3 +533,102 @@ it("builds no new passes or targets however often the preset is switched", () =>
   }
   post.dispose();
 }, 60_000);
+
+it("returns cancelled builds and keeps transferred tile data independent of render storage", () => {
+  const gradient = { addColorStop() {} };
+  const context = new Proxy({}, { get: (_, key) => key === "createLinearGradient" || key === "createRadialGradient" ? () => gradient : () => {} });
+  vi.stubGlobal("document", { createElement: () => ({ getContext: () => context }) });
+  const loader = vi.spyOn(THREE.TextureLoader.prototype, "load").mockImplementation(() => new THREE.Texture());
+  const world = new World(new Landscape(42), 1);
+  const inner = world as unknown as {
+    far: THREE.Mesh;
+    buildFarSteps(x: number, z: number): Generator;
+    buildTileSteps(x: number, z: number): Generator;
+    buildChunkSteps(c: number): Generator;
+    buildTile(x: number, z: number): void;
+    chunks: Map<number, THREE.Group>;
+    updateRoad(s: number, warming: boolean): void;
+    tiles: Map<string, { mesh: THREE.Mesh }>;
+    tilePool: { active: number; created: number };
+    roadPool: { active: number; created: number };
+  };
+  try {
+    const roads = inner.roadPool.created, tiles = inner.tilePool.created;
+    for (let i = 0; i < 3; i++) {
+      const tile = inner.buildTileSteps(i, 0);
+      const chunk = inner.buildChunkSteps(i);
+      for (let k = 0; k < 12; k++) { tile.next(); chunk.next(); }
+      expect(inner.tilePool.active).toBe(1);
+      expect(inner.roadPool.active).toBe(1);
+      tile.return(undefined);
+      chunk.return(undefined);
+      expect(inner.tilePool.active + inner.roadPool.active).toBe(0);
+    }
+    inner.buildTile(0, 0);
+    const data = world.takeFresh()[0].data;
+    structuredClone(data, { transfer: [data.cols.buffer, data.hs.buffer] });
+    const geo = inner.tiles.get("0,0")!.mesh.geometry;
+    expect(geo.attributes.color.array.byteLength).toBeGreaterThan(0);
+    expect(geo.attributes.position.array.byteLength).toBeGreaterThan(0);
+    const published = inner.far;
+    const positions = published.geometry.attributes.position;
+    const version = (positions as THREE.BufferAttribute).version;
+    const staging = inner.buildFarSteps(2, 2);
+    for (let i = 0; i < 20; i++) staging.next();
+    staging.return(undefined);
+    expect((positions as THREE.BufferAttribute).version).toBe(version);
+    const dispose = vi.spyOn(published.geometry, "dispose");
+    world.setRange(RANGES.near);
+    world.setRange(RANGES.medium);
+    expect(published.parent).toBe(world.group);
+    expect(dispose).not.toHaveBeenCalled();
+    const replacement = inner.buildFarSteps(0, 0);
+    while (!replacement.next().done) { /* finish staging */ }
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(inner.far.visible).toBe(true);
+    const attributes = vi.spyOn(THREE.BufferGeometry.prototype, "setAttribute");
+    const keys = vi.spyOn(inner.chunks, "keys");
+    const values = vi.spyOn(inner.chunks, "values");
+    try {
+      for (const s of [0, 3000, 0]) inner.updateRoad(s, true);
+      inner.updateRoad(1, false);
+      expect(keys).not.toHaveBeenCalled();
+      expect(values).not.toHaveBeenCalled();
+      expect(attributes).not.toHaveBeenCalled();
+    } finally {
+      keys.mockRestore();
+      values.mockRestore();
+      attributes.mockRestore();
+    }
+    expect(inner.roadPool.created).toBe(roads);
+    expect(inner.tilePool.created).toBe(tiles);
+  } finally {
+    world.dispose();
+    loader.mockRestore();
+  }
+  expect(inner.tilePool.active + inner.roadPool.active).toBe(0);
+}, 60_000);
+
+it("reuses the scene forecast across changing weather and season switches", () => {
+  const { scene, state } = sceneStub({
+    world: { setSeason() {}, setLight() {} },
+    atmo: { set() {}, light: { night: 0, wet: 0 }, hemi: {} },
+    reflections: { setLight() {} },
+    post: { bloom: { strength: 0 } },
+  });
+  const output = scene.weather;
+  const look = { hour: 12, camera: "chase", weather: "changing" } as const;
+  state.time = 600;
+  state.applyLook(look, false);
+  expect(scene.weather).toBe(output);
+  expect(output.rain).toBeGreaterThan(0);
+  state.applyLook({ ...look, season: "winter", weather: "rain" }, false);
+  expect(scene.weather).toBe(output);
+  expect(output.snow).toBe(1);
+  expect(FIXED_WEATHER.rain.rain).toBe(1);
+  state.time = 0;
+  state.applyLook(look, false);
+  expect(scene.weather).toBe(output);
+  expect(output.snow).toBeUndefined();
+  expect(output.rain).toBe(0);
+});

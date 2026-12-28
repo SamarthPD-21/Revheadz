@@ -107,7 +107,7 @@ describe("world streaming", () => {
     }
     expect(built.tiles.get("0,0")).not.toBe(previous);
     expect(world.group.children).not.toContain(previous.mesh);
-    expect(dispose).toHaveBeenCalledOnce();
+    expect(dispose).not.toHaveBeenCalled();
     expect(built.staleTiles.has("0,0")).toBe(false);
     let tileSteps = 0;
     const horizon = vi.spyOn(built, "buildFarSteps");
@@ -123,6 +123,7 @@ describe("world streaming", () => {
     expect(tileSteps).toBe(4);
     expect(horizon).not.toHaveBeenCalled();
     world.dispose();
+    expect(dispose).toHaveBeenCalledOnce();
   }, 60_000);
 });
 

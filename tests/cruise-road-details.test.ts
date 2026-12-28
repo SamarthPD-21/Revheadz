@@ -59,6 +59,7 @@ it("builds occasional highway gantries and omits bridge joints on ordinary groun
 
 it("lays decoration into shared, reused batches with cheaper far shapes and conservative bounds", () => {
   const decor = new RoadsideDecor();
+  const reserved = decor.pooled;
   const prop = (s: number): RoadsideProp => ({ family: "stones", s, x: s, y: 1, z: 7, pitch: 0, yaw: 0, roll: 0, spin: 0.4, scale: 1.1, height: 0.9, color: [0.9, 0.8, 0.7] });
   const a = new Group(), b = new Group();
   const first = decor.build(a, 0, 100, [prop(10), prop(90)]);
@@ -99,9 +100,12 @@ it("lays decoration into shared, reused batches with cheaper far shapes and cons
   showDecor(again, 250, 1);
   expect(mesh.count).toBe(1);
   expect(mesh.boundingSphere!.containsPoint(new Vector3(250, 1, 7))).toBe(true);
-  expect(decor.created).toBe(2);
+  expect(decor.created).toBe(reserved);
+  expect(decor.pooled).toBe(reserved - 2);
   decor.release(again);
   decor.dispose();
+  expect(b.children).toHaveLength(0);
+  expect(decor.pooled).toBe(0);
 });
 
 it("gives the edge strips concrete and the frames galvanised detail, measured in metres on instances", () => {

@@ -354,8 +354,11 @@ export class Road {
   }
 
   /** Raw sample i: position and height (assumes it has been laid). */
-  sample(i: number): [number, number, number] {
-    return [this.xs.data[i], this.ys.data[i], this.zs.data[i]];
+  sample(i: number, out: [number, number, number] = [0, 0, 0]): [number, number, number] {
+    out[0] = this.xs.data[i];
+    out[1] = this.ys.data[i];
+    out[2] = this.zs.data[i];
+    return out;
   }
 
   get samples(): number {

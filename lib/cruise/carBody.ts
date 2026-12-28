@@ -438,10 +438,13 @@ export class CarBody implements Stance {
     return gripUnder(this.ground(), this.footing, this.chassis, this.x, this.z, this.conditions, this.airborne, this.roughRide.velocity, this.prevV);
   }
 
-  /** The surface under the car and how its grip compares with a road car's on dry tarmac. */
+  private readonly gripReading = { name: "", factor: 0 };
+
+  /** Reused until the next grip reading. */
   get gripInfo(): { name: string; factor: number } {
-    const factor = this.grip();
-    return { name: this.surfaceReady ? this.surfaceName : this.ground().name, factor };
+    this.gripReading.factor = this.grip();
+    this.gripReading.name = this.surfaceReady ? this.surfaceName : this.ground().name;
+    return this.gripReading;
   }
 
   /** How hard it's being pushed sideways through a bend, m/s². */

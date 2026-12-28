@@ -1,3 +1,4 @@
+import { uploadSpan } from "../../lib/cruise/uploadRange";
 import * as THREE from "three";
 
 /**
@@ -114,11 +115,14 @@ export class Puffs {
   /** Moves every puff on (slowing in the air, falling and settling), grows it and fades it out. */
   update(dt: number, light: number, viewportHeight: number, fovDeg: number): void {
     let active = false;
+    let low = this.n, high = 0;
     for (let i = 0; i < this.n; i++) {
       if (this.age[i] >= this.life[i]) {
         this.alpha[i] = 0;
         continue;
       }
+      low = Math.min(low, i);
+      high = i + 1;
       active = true;
       const age = this.age[i] + dt;
       this.age[i] = age;
@@ -154,10 +158,10 @@ export class Puffs {
     if (!active && this.idle) return;
     this.idle = !active;
     const g = this.points.geometry;
-    g.getAttribute("position").needsUpdate = true;
-    g.getAttribute("aColor").needsUpdate = true;
-    g.getAttribute("aSize").needsUpdate = true;
-    g.getAttribute("aAlpha").needsUpdate = true;
+    uploadSpan(g.getAttribute("position") as THREE.BufferAttribute, low, high);
+    uploadSpan(g.getAttribute("aColor") as THREE.BufferAttribute, low, high);
+    uploadSpan(g.getAttribute("aSize") as THREE.BufferAttribute, low, high);
+    uploadSpan(g.getAttribute("aAlpha") as THREE.BufferAttribute, low, high);
     const m = this.points.material;
     m.uniforms.uLight.value = light;
     // a point of `size` m at 1 m away covers this many pixels

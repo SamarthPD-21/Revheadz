@@ -29,23 +29,50 @@ export function forecastCloud(seconds: number, pace: number): number {
   return cloudAt((Math.max(0, seconds) / pace) % 1260);
 }
 
-/** Seconds at the wheel, independent of the day/night clock or frame rate. */
-export function forecast(seed: number, seconds: number): Forecast {
+export function forecastCycle(seed: number) {
   const rand = mulberry32(seed ^ 0x71ab9e);
-  const pace = weatherPace(rand());
-  const peak = rand() < 0.5 ? 0.4 : 1;
+  return { pace: weatherPace(rand()), peak: rand() < 0.5 ? 0.4 : 1 };
+}
+
+function blend(t: number, a: number, b: number, start: number, end: number) {
+  return a + (b - a) * smoothstep(start, end, t);
+}
+
+/** Seconds at the wheel, independent of the day/night clock or frame rate. */
+function sampleCycle({ pace, peak }: ReturnType<typeof forecastCycle>, seconds: number, out: Forecast) {
   const t = (Math.max(0, seconds) / pace) % 1260;
-  const blend = (a: number, b: number, start: number, end: number) => a + (b - a) * smoothstep(start, end, t);
   const cloud = cloudAt(t);
-  const rain = t < 360 ? 0 : t < 480 ? blend(0, peak, 360, 480) : t < 660 ? peak : blend(peak, 0, 660, 780);
-  const wet = t < 360 ? 0 : t < 780 ? blend(0, 0.7 + peak * 0.3, 360, 780) : blend(0.7 + peak * 0.3, 0, 780, 1260);
+  const rain = t < 360 ? 0 : t < 480 ? blend(t, 0, peak, 360, 480) : t < 660 ? peak : blend(t, peak, 0, 660, 780);
+  const wet = t < 360 ? 0 : t < 780 ? blend(t, 0, 0.7 + peak * 0.3, 360, 780) : blend(t, 0.7 + peak * 0.3, 0, 780, 1260);
   const label = rain > 0.65 ? "heavy rain" : rain > 0.05 ? "light rain" : t >= 660 && cloud > 0.02 ? "clearing" : cloud > 0.05 ? "clouding over" : "clear";
-  return { cloud, rain, haze: cloud * 0.08 + rain * 0.362, wet, label };
+  out.cloud = cloud;
+  out.rain = rain;
+  out.haze = cloud * 0.08 + rain * 0.362;
+  out.wet = wet;
+  out.label = label;
+}
+
+export function sampleWeather(weather: Weather, cycle: ReturnType<typeof forecastCycle>, seconds: number, season: Season, out: Forecast): Forecast {
+  if (weather === "changing") sampleCycle(cycle, seconds, out);
+  else Object.assign(out, FIXED_WEATHER[weather]);
+  out.snow = season === "winter" ? out.rain : undefined;
+  if (season === "winter") {
+    out.haze *= 1 - out.rain * 0.55;
+    out.rain = out.wet = 0;
+    if (out.label === "rain") out.label = "snow";
+    else if (out.label === "heavy rain") out.label = "heavy snow";
+    else if (out.label === "light rain") out.label = "light snow";
+  }
+  return out;
+}
+
+export function forecast(seed: number, seconds: number): Forecast {
+  return weatherAt("changing", seed, seconds);
 }
 
 export function weatherAt(weather: Weather, seed: number, seconds: number, season: Season = "summer"): Forecast {
-  const current = weather === "changing" ? forecast(seed, seconds) : FIXED_WEATHER[weather];
-  return season === "winter" ? { ...current, snow: current.rain, rain: 0, wet: 0, haze: current.haze * (1 - current.rain * 0.55), label: current.label.replace("rain", "snow") } : current;
+  if (weather !== "changing" && season !== "winter") return FIXED_WEATHER[weather];
+  return sampleWeather(weather, forecastCycle(seed), seconds, season, { ...FIXED_WEATHER.clear });
 }
 
 /** Multiplies the ground and tyre grip; standing water takes a little more away. */

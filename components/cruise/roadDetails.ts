@@ -1,3 +1,5 @@
+import { streamGeometry, publishGeometry } from "./streamGeometry";
+import { uploadUsed } from "../../lib/cruise/uploadRange";
 import type { CameraFade } from "./cameraFade";
 import type { SurfaceDetail } from "./surfaceTextures";
 import * as THREE from "three";
@@ -55,15 +57,21 @@ export class RoadDetails {
     while (!work.next().done) {}
   }
 
-  *buildSteps(group: THREE.Group, start: number, end: number, at: (s: number) => RoadPoint, bridge: (p: RoadPoint) => boolean): Generator<void> {
-    const joints = new THREE.InstancedMesh(this.box, this.joint, 6);
-    const strips = new THREE.InstancedMesh(this.box, this.strip, Math.ceil((end - start) / RUMBLE_SPACING) + 1);
-    const frames = new THREE.InstancedMesh(this.box, this.metal, 12);
-    const matrix = new THREE.Matrix4();
-    const rotation = new THREE.Quaternion();
-    const position = new THREE.Vector3();
-    const scale = new THREE.Vector3();
-    const euler = new THREE.Euler();
+  createSlot(length: number) {
+    return {
+      joints: new THREE.InstancedMesh(this.box, this.joint, 6),
+      strips: new THREE.InstancedMesh(this.box, this.strip, Math.ceil(length / RUMBLE_SPACING) + 1),
+      frames: new THREE.InstancedMesh(this.box, this.metal, 12),
+      labelMesh: new THREE.Mesh(streamGeometry(240, { position: 3, uv: 2, normal: 3 }), this.sign),
+      matrix: new THREE.Matrix4(), rotation: new THREE.Quaternion(), position: new THREE.Vector3(),
+      scale: new THREE.Vector3(), euler: new THREE.Euler(),
+    };
+  }
+
+  *buildSteps(group: THREE.Group, start: number, end: number, at: (s: number) => RoadPoint, bridge: (p: RoadPoint) => boolean, pooled?: ReturnType<RoadDetails["createSlot"]>): Generator<void> {
+    const { joints, strips, frames, matrix, rotation, position, scale, euler, labelMesh } = pooled ?? this.createSlot(end - start);
+    const attrs = labelMesh.geometry.attributes;
+    let vertices = 0;
     let nj = 0, nr = 0, nf = 0;
     const place = (mesh: THREE.InstancedMesh, index: number, p: RoadPoint, d: number, y: number, w: number, h: number, length: number) => {
       position.set(p.x - Math.sin(p.heading) * d - group.position.x, surfaceY(p, d) + y - group.position.y, p.z + Math.cos(p.heading) * d - group.position.z);
@@ -84,22 +92,24 @@ export class RoadDetails {
       if (rumbleContact(p.curvature, side * (half - 0.8), half, 1.8) === 0) continue;
       place(strips, nr++, p, side * (half - 0.35), 0.014, 0.65, 0.028, 0.24);
     }
-    const vertices: number[] = [], uv: number[] = [];
     const label = (p: RoadPoint, d: number, y: number, text: string, width: number) => {
       const angle = p.heading + Math.PI / 2;
       const dx = Math.cos(angle), dz = Math.sin(angle);
       const x = p.x - Math.sin(p.heading) * d - group.position.x;
       const z = p.z + Math.cos(p.heading) * d - group.position.z;
       const base = surfaceY(p, d) + y - group.position.y;
-      const chars = [...text, "k"];
+      const chars = text + "k";
       const cell = width / chars.length;
       for (let i = 0; i < chars.length; i++) {
         const left = -width / 2 + i * cell, right = left + cell;
         const u0 = chars[i] === "k" ? 850 / 1024 : Number(chars[i]) * 85 / 1024;
         const u1 = chars[i] === "k" ? 1 : u0 + 85 / 1024;
-        for (const [a, b, u, v] of [[left, 0, u0, 0], [right, 0, u1, 0], [left, 0.65, u0, 1], [right, 0, u1, 0], [right, 0.65, u1, 1], [left, 0.65, u0, 1]]) {
-          vertices.push(x + dx * a, base + b, z + dz * a);
-          uv.push(u, v);
+        for (let corner = 0; corner < 6; corner++) {
+          const onRight = corner === 1 || corner === 3 || corner === 4;
+          const top = corner === 2 || corner >= 4;
+          const a = onRight ? right : left;
+          attrs.position.setXYZ(vertices, x + dx * a, base + (top ? 0.65 : 0), z + dz * a);
+          attrs.uv.setXY(vertices++, onRight ? u1 : u0, top ? 1 : 0);
         }
       }
     };
@@ -121,17 +131,13 @@ export class RoadDetails {
     joints.name = "expansion joints"; strips.name = "bend rumble strips"; frames.name = "distance markers and gantries";
     for (const mesh of [joints, strips, frames]) {
       if (mesh.count) { mesh.receiveShadow = true; group.add(mesh); }
-      else mesh.dispose();
+      else if (!pooled) mesh.dispose();
     }
-    if (vertices.length) {
-      const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
-      geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
-      geometry.computeVertexNormals();
-      const mesh = new THREE.Mesh(geometry, this.sign);
-      mesh.name = "kilometre signs";
-      group.add(mesh);
-    }
+    if (vertices) {
+      publishGeometry(labelMesh.geometry, vertices);
+      labelMesh.name = "kilometre signs";
+      group.add(labelMesh);
+    } else if (!pooled) labelMesh.geometry.dispose();
   }
 
   dispose(): void {
@@ -176,8 +182,8 @@ function copyInstances(batch: DecorBatch, from: number, to: number, mesh: THREE.
 
 function commit(mesh: THREE.InstancedMesh, count: number): void {
   mesh.count = count;
-  mesh.instanceMatrix.needsUpdate = true;
-  mesh.instanceColor!.needsUpdate = true;
+  uploadUsed(mesh.instanceMatrix, count);
+  uploadUsed(mesh.instanceColor!, count);
 }
 
 /**
@@ -253,6 +259,7 @@ function grateGeometry(): THREE.BufferGeometry {
 }
 
 interface DecorBuffers {
+  kind: DecorKind;
   near: THREE.InstancedMesh;
   far: THREE.InstancedMesh;
   matrices: Float32Array;
@@ -276,6 +283,8 @@ export class RoadsideDecor {
   private readonly lent = new Map<THREE.InstancedMesh, DecorBuffers>();
 
   constructor() {
+    this.pools.stones.prewarm();
+    this.pools.grates.prewarm();
     for (const geometry of Object.values(this.far)) geometry.userData.simple = true;
   }
 
@@ -293,6 +302,7 @@ export class RoadsideDecor {
     return new BufferPool<DecorBuffers>(() => {
       this.created++;
       return {
+        kind,
         near: make(this.near[kind], DECOR_NAME[kind]),
         far: make(this.far[kind], `distant ${DECOR_NAME[kind]}`),
         matrices: new Float32Array(capacity * 16),
@@ -302,8 +312,7 @@ export class RoadsideDecor {
   }
 
   /** Fills and adds this stretch's batches, hidden until `showDecor`. Props arrive in station order. */
-  build(group: THREE.Group, start: number, end: number, props: readonly RoadsideProp[]): DecorBatch[] {
-    const write = propWriter(group.position);
+  build(group: THREE.Group, start: number, end: number, props: readonly RoadsideProp[], write = propWriter(group.position)): DecorBatch[] {
     const batches: DecorBatch[] = [];
     for (const kind of ["stones", "grates"] as const) {
       const mine = props.filter((p) => p.family === kind && p.s >= start && p.s < end);
@@ -318,7 +327,7 @@ export class RoadsideDecor {
       near.count = mine.length;
       near.computeBoundingSphere();
       near.boundingSphere!.radius += 0.5;
-      far.boundingSphere = near.boundingSphere!.clone();
+      (far.boundingSphere ??= new THREE.Sphere()).copy(near.boundingSphere!);
       near.count = far.count = 0;
       near.visible = far.visible = false;
       group.add(near, far);
@@ -351,6 +360,12 @@ export class RoadsideDecor {
   }
 
   dispose(): void {
+    for (const buffers of this.lent.values()) {
+      buffers.near.removeFromParent();
+      buffers.far.removeFromParent();
+      this.pools[buffers.kind].release(buffers);
+    }
+    this.lent.clear();
     this.pools.stones.dispose();
     this.pools.grates.dispose();
     for (const kind of ["stones", "grates"] as const) {

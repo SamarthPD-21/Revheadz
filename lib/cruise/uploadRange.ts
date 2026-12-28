@@ -1,10 +1,25 @@
 import type * as THREE from "three";
 
+const ranges = new WeakMap<THREE.BufferAttribute, { start: number; count: number }>();
+
+function mark(attr: THREE.BufferAttribute, start: number, count: number): void {
+  let range = ranges.get(attr);
+  if (!range) {
+    range = { start, count };
+    ranges.set(attr, range);
+  }
+  range.start = start;
+  range.count = count;
+  attr.clearUpdateRanges();
+  if (count > 0) {
+    attr.updateRanges.push(range);
+    attr.needsUpdate = true;
+  }
+}
+
 /** Flag only the first `used` items of a buffer attribute for GPU upload. */
 export function uploadUsed(attr: THREE.BufferAttribute, used: number): void {
-  attr.clearUpdateRanges();
-  if (used > 0) attr.addUpdateRange(0, used * attr.itemSize);
-  attr.needsUpdate = used > 0;
+  mark(attr, 0, used * attr.itemSize);
 }
 
 /** Flag items [from, to) for upload, merged with any range the renderer has not uploaded yet. */
@@ -16,7 +31,5 @@ export function uploadSpan(attr: THREE.BufferAttribute, from: number, to: number
     start = Math.min(start, r.start);
     end = Math.max(end, r.start + r.count);
   }
-  attr.clearUpdateRanges();
-  attr.addUpdateRange(start, end - start);
-  attr.needsUpdate = true;
+  mark(attr, start, end - start);
 }

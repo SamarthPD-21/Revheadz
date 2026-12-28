@@ -8,7 +8,7 @@ import { CruiseScene, type Drive, type Look, type RoadWarning } from "../compone
 import { CameraObstruction, CameraSpring, FollowRig, type FilmShot } from "../lib/cruise/camera";
 import { CarBody, type Impact } from "../lib/cruise/carBody";
 import { createPose, type CarPose } from "../lib/cruise/carPose";
-import { FIXED_WEATHER, type Forecast, type Weather } from "../lib/cruise/forecast";
+import { FIXED_WEATHER, forecastCycle, type Forecast, type Weather } from "../lib/cruise/forecast";
 import type { Footing } from "../lib/cruise/ground";
 import type { Aids, Chassis, Motion } from "../lib/cruise/handling";
 import type { Beam, Headlights } from "../lib/cruise/headlights";
@@ -132,7 +132,7 @@ function neutral() {
     requestedHour: NaN,
     hourFrom: 12.5,
     hourAt: 0,
-    weatherPace: 1,
+    weatherCycle: forecastCycle(1),
     environmentSearchAt: 0,
     prewarmFrom: NaN,
     prewarmHourAt: NaN,

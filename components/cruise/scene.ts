@@ -19,7 +19,7 @@ import { bridgeAt } from "../../lib/cruise/verge";
 import { emissiveSignal } from "./emissiveBloom";
 import { FeatureGovernor, FRAME_CEILING_MS, GPU_BUDGET_MS, type QualityFeatures, type Tier } from "../../lib/cruise/graphicsQuality";
 import { easeHour, hourArc, HOURS_PER_S } from "../../lib/cruise/hourTransition";
-import { FIXED_WEATHER, forecastCloud, forecastPace, weatherAt } from "../../lib/cruise/forecast";
+import { FIXED_WEATHER, forecastCloud, forecastCycle, sampleWeather, type Forecast } from "../../lib/cruise/forecast";
 import { mulberry32 } from "../../lib/cruise/noise";
 import { CarBody, type Impact, type Place, type RoadWarning } from "../../lib/cruise/carBody";
 import { createPose, type CarPose } from "../../lib/cruise/carPose";
@@ -120,6 +120,8 @@ const surfaceColor = (hex: number) => new THREE.Color().setHex(hex, THREE.SRGBCo
 const MARK_COLORS = materials.map((m) => (m === tarmac ? RUBBER : surfaceColor(m.mark)));
 const GRIT_COLORS = materials.map((m) => surfaceColor(m.color));
 const damp = (current: number, target: number, rate: number, dt: number) => current + (target - current) * (1 - Math.exp(-rate * dt));
+const BOX = 26;
+const wrapRain = (v: number) => ((v % BOX) + BOX) % BOX - BOX / 2;
 /** An angle brought into -π..π (for turning the short way round). */
 const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
@@ -230,7 +232,7 @@ export class CruiseScene {
   private pauseMotion = false;
   private pauseAngle = 0;
   private pauseCamera: { position: THREE.Vector3; quaternion: THREE.Quaternion; up: THREE.Vector3; fov: number } | null = null;
-  weather = weatherAt("changing", 1, 0);
+  weather: Forecast = { ...FIXED_WEATHER.clear };
   /** Dragging the mouse turns the chase camera round the car; it drifts back when let go. */
   private orbit = { yaw: 0, pitch: 0, at: -10 };
   private cine: { pos: THREE.Vector3; until: number; shot: FilmShot } | null = null;
@@ -264,7 +266,7 @@ export class CruiseScene {
   private requestedHour = NaN;
   private hourFrom = 12.5;
   private hourAt = 0;
-  private readonly weatherPace: number;
+  private readonly weatherCycle: ReturnType<typeof forecastCycle>;
   private environmentSearchAt = 0;
   private prewarmFrom = NaN;
   private prewarmHourAt = NaN;
@@ -287,8 +289,8 @@ export class CruiseScene {
   private size = { w: 1, h: 1 };
   private camMode: CameraMode = "chase";
 
-  constructor(canvas: HTMLCanvasElement, cfg: VehicleConfig, private readonly seed: number) {
-    this.weatherPace = forecastPace(seed);
+  constructor(canvas: HTMLCanvasElement, cfg: VehicleConfig, seed: number) {
+    this.weatherCycle = forecastCycle(seed);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
     // the resolution governor needs real GPU timings in normal play, not only in ?debug
     this.gpuTimer = GpuTimer.create(this.renderer.getContext() as WebGL2RenderingContext);
@@ -874,9 +876,8 @@ export class CruiseScene {
   }
 
   private railSparks({ sparkX, sparkY, sparkZ, along, dirX, dirZ, sparks }: Readonly<RailResult>): void {
-    const r = () => (this.rand() - 0.5) * 2;
     for (let i = 0; i < sparks; i++) {
-      this.puffs.emit(sparkX, sparkY, sparkZ, dirX * along * 0.4 + r() * 2.5, 1.5 + this.rand() * 3, dirZ * along * 0.4 + r() * 2.5, 0.25 + this.rand() * 0.3, 0.06, SPARK, 1);
+      this.puffs.emit(sparkX, sparkY, sparkZ, dirX * along * 0.4 + (this.rand() - 0.5) * 5, 1.5 + this.rand() * 3, dirZ * along * 0.4 + (this.rand() - 0.5) * 5, 0.25 + this.rand() * 0.3, 0.06, SPARK, 1);
     }
   }
 
@@ -1302,7 +1303,7 @@ export class CruiseScene {
     }
     this.shownHour = easeHour(this.hourFrom, this.requestedHour, now - this.hourAt);
     if (!force && !seasonChanged && look.weather !== "changing" && this.shownHour === this.lastHour && look.weather === this.lastWeather) return;
-    this.weather = weatherAt(look.weather, this.seed, this.time, season);
+    sampleWeather(look.weather, this.weatherCycle, this.time, season, this.weather);
     this.lastHour = this.shownHour;
     this.lastWeather = look.weather;
     this.atmo.set(this.shownHour, look.weather, this.scene, season, this.weather);
@@ -1356,7 +1357,7 @@ export class CruiseScene {
       }
       const hour = easeHour(from, requested, lookTime - at);
       const season = drivingSeason(this.seasonStart, time - this.seasonAt, this.seasonCycle);
-      const cloudy = look.weather === "changing" ? forecastCloud(time, this.weatherPace) : FIXED_WEATHER[look.weather].cloud;
+      const cloudy = look.weather === "changing" ? forecastCloud(time, this.weatherCycle.pace) : FIXED_WEATHER[look.weather].cloud;
       const elevation = sunElevation(hour, season);
       const key = environmentKey(elevation, look.weather, cloudy, season);
       if (key === currentKey) continue;
@@ -1687,19 +1688,21 @@ export class CruiseScene {
     const arr = pos.array as Float32Array;
     const c = this.camera.position;
     const n = this.rainSeeds.length / 3;
-    const BOX = 26;
     const FALL = snow ? 1.2 : 14;
-    const wrap = (v: number) => ((v % BOX) + BOX) % BOX - BOX / 2;
     // each drop has a fixed place in the world, wrapped into a box round the camera, so the
     // car drives through them; streaks slant back against its motion
     const fx = Math.cos(heading) * v * 0.025;
     const fz = Math.sin(heading) * v * 0.025;
     for (let i = 0; i < n; i++) {
       const phase = this.rainSeeds[i * 3 + 1] * Math.PI * 2;
-      const px = c.x + wrap(this.rainSeeds[i * 3] * BOX - c.x + (snow ? Math.sin(this.time * 0.65 + phase) * 1.3 : 0));
-      const pz = c.z + wrap(this.rainSeeds[i * 3 + 2] * BOX - c.z + (snow ? Math.cos(this.time * 0.45 + phase) * 0.8 : 0));
+      const px = c.x + wrapRain(this.rainSeeds[i * 3] * BOX - c.x + (snow ? Math.sin(this.time * 0.65 + phase) * 1.3 : 0));
+      const pz = c.z + wrapRain(this.rainSeeds[i * 3 + 2] * BOX - c.z + (snow ? Math.cos(this.time * 0.45 + phase) * 0.8 : 0));
       const py = c.y - 6 + (1 - ((this.time * FALL) / BOX + this.rainSeeds[i * 3 + 1]) % 1) * BOX * 0.6;
-      arr.set([px, py, pz, px + (snow ? 0 : fx * 0.6), py + (snow ? 0 : 0.32), pz + (snow ? 0 : fz * 0.6)], i * 6);
+      const k = i * 6;
+      arr[k] = px; arr[k + 1] = py; arr[k + 2] = pz;
+      arr[k + 3] = px + (snow ? 0 : fx * 0.6);
+      arr[k + 4] = py + (snow ? 0 : 0.32);
+      arr[k + 5] = pz + (snow ? 0 : fz * 0.6);
     }
     pos.needsUpdate = true;
   }

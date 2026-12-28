@@ -1,3 +1,4 @@
+import { uploadSpan } from "../../lib/cruise/uploadRange";
 import * as THREE from "three";
 import { emitAdditive, preserveSignal } from "./emissiveBloom";
 import type { Tier } from "../../lib/cruise/graphicsQuality";
@@ -156,9 +157,9 @@ export class SkidMarks {
     const geo = this.mesh.geometry;
     this.filled = Math.min(this.max, this.filled + 1);
     geo.setDrawRange(0, this.filled * 6);
-    geo.attributes.position.needsUpdate = true;
-    geo.attributes.color.needsUpdate = true;
-    geo.attributes.aTrack.needsUpdate = true;
+    uploadSpan(geo.attributes.position as THREE.BufferAttribute, i * 4, i * 4 + 4);
+    uploadSpan(geo.attributes.color as THREE.BufferAttribute, i * 4, i * 4 + 4);
+    uploadSpan(geo.attributes.aTrack as THREE.BufferAttribute, i * 4, i * 4 + 4);
   }
 
   dispose(): void {

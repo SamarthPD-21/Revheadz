@@ -19,13 +19,20 @@ export interface SlabCell extends PlantCell {
 export class PlantSlab {
   readonly mesh: THREE.InstancedMesh;
   private readonly ranks: THREE.InstancedBufferAttribute | null;
-  private readonly slots: { src: SlabCell | null; take: number; offset: number; ext: Float64Array }[] = [];
+  private readonly sources: (SlabCell | null)[];
+  private readonly counts: Uint32Array;
+  private readonly offsets: Uint32Array;
+  private readonly extents: Float64Array;
   private used = 0;
   /** Bytes flagged for upload on the last write, and in total. */
   lastUploadBytes = 0;
   uploadedBytes = 0;
 
   constructor(geometry: THREE.BufferGeometry, material: THREE.Material, capacity: number, ranked: boolean) {
+    this.sources = new Array(capacity).fill(null);
+    this.counts = new Uint32Array(capacity);
+    this.offsets = new Uint32Array(capacity);
+    this.extents = new Float64Array(capacity * 7);
     this.mesh = new THREE.InstancedMesh(geometry, material, capacity);
     this.mesh.count = 0;
     this.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
@@ -45,38 +52,37 @@ export class PlantSlab {
   write(batches: PlantBatch<SlabCell>[], takes: number[]): number {
     const mats = this.mesh.instanceMatrix.array as Float32Array;
     const cols = this.mesh.instanceColor!.array as Float32Array;
-    const prev = this.slots;
+    const e = this.extents;
     let n = 0;
     let dirtyLo = Infinity, dirtyHi = 0;
     let lo = Infinity, hi = -Infinity, loY = Infinity, hiY = -Infinity, loZ = Infinity, hiZ = -Infinity, scale = 0;
     for (let b = 0; b < takes.length; b++) {
       const { src } = batches[b];
       const take = takes[b];
-      const slot = (prev[b] ??= { src: null, take: 0, offset: 0, ext: new Float64Array(7) });
-      const e = slot.ext;
-      if (slot.src !== src || slot.take !== take || slot.offset !== n) {
-        mats.set(src.mats.subarray(0, take * 16), n * 16);
-        cols.set(src.cols.subarray(0, take * 3), n * 3);
+      const base = b * 7;
+      if (this.sources[b] !== src || this.counts[b] !== take || this.offsets[b] !== n) {
+        for (let i = 0; i < take * 16; i++) mats[n * 16 + i] = src.mats[i];
+        for (let i = 0; i < take * 3; i++) cols[n * 3 + i] = src.cols[i];
         if (this.ranks) for (let i = 0; i < take; i++) this.ranks.setX(n + i, (i + src.fraction) / (src.cols.length / 3));
-        e[0] = e[2] = e[4] = Infinity; e[1] = e[3] = e[5] = -Infinity; e[6] = 0;
+        e[base + 0] = e[base + 2] = e[base + 4] = Infinity; e[base + 1] = e[base + 3] = e[base + 5] = -Infinity; e[base + 6] = 0;
         for (let i = n * 16, end = (n + take) * 16; i < end; i += 16) {
-          e[0] = Math.min(e[0], mats[i + 12]); e[1] = Math.max(e[1], mats[i + 12]);
-          e[2] = Math.min(e[2], mats[i + 13]); e[3] = Math.max(e[3], mats[i + 13]);
-          e[4] = Math.min(e[4], mats[i + 14]); e[5] = Math.max(e[5], mats[i + 14]);
+          e[base + 0] = Math.min(e[base + 0], mats[i + 12]); e[base + 1] = Math.max(e[base + 1], mats[i + 12]);
+          e[base + 2] = Math.min(e[base + 2], mats[i + 13]); e[base + 3] = Math.max(e[base + 3], mats[i + 13]);
+          e[base + 4] = Math.min(e[base + 4], mats[i + 14]); e[base + 5] = Math.max(e[base + 5], mats[i + 14]);
           // a leaning crown's shear stretches past its columns, so it is added on top
           const column = Math.max(mats[i] ** 2 + mats[i + 1] ** 2 + mats[i + 2] ** 2, mats[i + 5] ** 2, mats[i + 8] ** 2 + mats[i + 9] ** 2 + mats[i + 10] ** 2);
-          e[6] = Math.max(e[6], Math.sqrt(column) + Math.sqrt(mats[i + 4] ** 2 + mats[i + 6] ** 2));
+          e[base + 6] = Math.max(e[base + 6], Math.sqrt(column) + Math.sqrt(mats[i + 4] ** 2 + mats[i + 6] ** 2));
         }
-        slot.src = src; slot.take = take; slot.offset = n;
+        this.sources[b] = src; this.counts[b] = take; this.offsets[b] = n;
         dirtyLo = Math.min(dirtyLo, n); dirtyHi = Math.max(dirtyHi, n + take);
       }
-      lo = Math.min(lo, e[0]); hi = Math.max(hi, e[1]);
-      loY = Math.min(loY, e[2]); hiY = Math.max(hiY, e[3]);
-      loZ = Math.min(loZ, e[4]); hiZ = Math.max(hiZ, e[5]);
-      scale = Math.max(scale, e[6]);
+      lo = Math.min(lo, e[base + 0]); hi = Math.max(hi, e[base + 1]);
+      loY = Math.min(loY, e[base + 2]); hiY = Math.max(hiY, e[base + 3]);
+      loZ = Math.min(loZ, e[base + 4]); hiZ = Math.max(hiZ, e[base + 5]);
+      scale = Math.max(scale, e[base + 6]);
       n += take;
     }
-    for (let b = takes.length; b < this.used && prev[b]; b++) prev[b].src = null;
+    for (let b = takes.length; b < this.used; b++) this.sources[b] = null;
     this.used = takes.length;
     this.mesh.count = n;
     this.fitBounds(n, lo, hi, loY, hiY, loZ, hiZ, scale);

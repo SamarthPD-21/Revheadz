@@ -1,3 +1,4 @@
+import { streamGeometry, publishGeometry, publishInstances, publishTriangles } from "./streamGeometry";
 import { grassTuft, meadowDetail } from "./grass";
 import { CameraFade } from "./cameraFade";
 import { RoadDetails, RoadsideDecor, decorBatch, propWriter, showDecor, type DecorBatch } from "./roadDetails";
@@ -19,7 +20,7 @@ import { IMPOSTOR_SIZE, impostorMaterial, sceneryLod, sceneryTexture, sceneryTra
 import { PlantSectors, PlantSlab, type SlabCell } from "../../lib/cruise/plantSlab";
 import { selectPlantBatches, packPlantBatches, type BatchStats, type PlantBatch, type PlantSelection } from "../../lib/cruise/plantBatches";
 import type { GraphicsDiagnostics } from "../../lib/cruise/graphicsDiagnostics";
-import { mergeVerticesSteps, runSlice, SCENERY_LOOKAHEAD } from "../../lib/cruise/streaming";
+import { BufferPool, runSlice, SCENERY_LOOKAHEAD } from "../../lib/cruise/streaming";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { gradientNoise, hash2, mulberry32, smoothstep } from "../../lib/cruise/noise";
 import { barrierAt, Barriers } from "../../lib/cruise/barriers";
@@ -67,8 +68,33 @@ export const RANGES = {
   far: { ring: 5, trees: 4, grass: 2, far: 84, density: 1 },
   extreme: { ring: 7, trees: 5, grass: 2.4, far: FAR_MAX, density: 1 },
 } satisfies Record<string, Range>;
+// One staging tile beyond the entire retention disc.
+function tileCapacity(ring: number): number {
+  let count = 1;
+  for (let x = -ring - 1; x <= ring + 1; x++)
+    for (let z = -ring - 1; z <= ring + 1; z++)
+      if (Math.hypot(x, z) <= ring + 1.2) count++;
+  return count;
+}
+
 /** Road meshes are built 50 samples (100 m) at a time. */
 const CHUNK = 50;
+
+const beamProfiles = {
+  steel: [[0.06, 0.46], [0, 0.52], [0.05, 0.6], [0, 0.68], [0.06, 0.74]],
+  jersey: [[0.32, 0], [0.32, 0.2], [0.12, 0.58], [0.12, 0.95], [-0.12, 0.95], [-0.12, 0.58], [-0.32, 0.2], [-0.32, 0]],
+  stone: [[0.22, 0], [0.2, 0.75], [-0.2, 0.75], [-0.22, 0]],
+  timber: [[0.08, 0.44], [0.08, 0.7], [-0.08, 0.7], [-0.08, 0.44]],
+};
+
+function tileOffsets(ring: number) {
+  const offsets = [];
+  for (let z = -ring; z <= ring; z++) for (let x = -ring; x <= ring; x++) {
+    const d = Math.hypot(x, z);
+    if (d <= ring + 0.5) offsets.push({ dx: x, dz: z, distance: d, x: NaN, z: NaN, key: "" });
+  }
+  return offsets.sort((a, b) => a.distance - b.distance);
+}
 /** One dash and gap of the centre line, m (the road texture's length). */
 const DASH_PERIOD = 12;
 
@@ -313,6 +339,9 @@ export class World {
   private readonly staleTiles = new Set<string>();
   private readonly chunks = new Map<number, THREE.Group>();
   private readonly footing: GroundProbe;
+  private readonly tileDist: RoadDistance;
+  private readonly tileQuery: [number, number] = [0, 0];
+  private readonly farQuery: [number, number] = [0, 0];
   private readonly farDist: RoadDistance;
   private readonly woodland: ReturnType<typeof gradientNoise>;
   private readonly snowCover = { value: 0 };
@@ -322,9 +351,12 @@ export class World {
   /** The mirrored view that wet road and water show, filled in by the scene. */
   readonly planar = new PlanarUniforms();
   private readonly mirrored = { x: 0, z: 0, reach: 0 };
+  private readonly roadPool: BufferPool<ReturnType<World["createRoadSlot"]>>;
+  private readonly roadSlots = new WeakMap<THREE.Group, ReturnType<World["createRoadSlot"]>>();
   private readonly roadDetails: RoadDetails;
   private readonly decor = new RoadsideDecor();
   private readonly highwayMat: THREE.MeshStandardMaterial;
+  private readonly roadMaterials: THREE.MeshStandardMaterial[];
   private readonly roadMat: THREE.MeshStandardMaterial;
   /** The same road with a solid centre line, for the bends. */
   private readonly roadMatSolid: THREE.MeshStandardMaterial;
@@ -359,7 +391,17 @@ export class World {
   readonly barriers: Barriers;
   private readonly reflectorGeo = new THREE.BoxGeometry(0.11, 0.16, 0.06).translate(0, 0.86, 0);
   /** Every tile's triangles index the same way (each gets its own copy: buffers are freed per tile). */
-  private readonly tileIndex: Uint16Array;
+  private readonly roadSample: [number, number, number] = [0, 0, 0];
+  private readonly border: number[] = [];
+  private readonly tilePool: BufferPool<THREE.Mesh>;
+  private readonly vergeScratch = new Float32Array((RES + 1) ** 2);
+  private readonly coarse = new Map<string, number>();
+  private readonly farStage = {
+    pos: new THREE.BufferAttribute(new Float32Array((2 * FAR_MAX + 1) ** 2 * 3), 3),
+    col: new THREE.BufferAttribute(new Float32Array((2 * FAR_MAX + 1) ** 2 * 3), 3),
+    normals: new Float32Array((2 * FAR_MAX + 1) ** 2 * 3),
+    heights: new Float32Array((2 * FAR_MAX + 1) ** 2),
+  };
   private readonly slabs = new Map<THREE.InstancedMesh, PlantSlab>();
   private readonly plantSlabs: PlantSlab[] = [];
   private readonly batchStats: BatchStats = { poolMisses: 0, rejectedBatches: 0 };
@@ -410,7 +452,17 @@ export class World {
   private readonly wind = { uTime: { value: 0 }, uWind: { value: 1 } };
   private readonly detail = groundDetail();
   private far: THREE.Mesh;
+  private previousFar: THREE.Mesh | null = null;
   private range: Range = RANGES.medium;
+  private offsets = tileOffsets(this.range.ring);
+  private readonly wanted: ReturnType<typeof tileOffsets> = [];
+  private readonly tileCost = (job: TileJob) => Math.hypot(job.ix - this.camTile.x, job.iz - this.camTile.z);
+  private readonly keepJob = (job: TileJob) => {
+    for (const tile of this.wanted) {
+      if (tile.x === job.ix && tile.z === job.iz) return !this.roadNear(job.ix, job.iz, job.roadSamples);
+    }
+    return false;
+  };
   /**
    * The far ground's lattice points, worked out once: a slot per point in one flat array
    * (height, then linear colour), so a long drive's worth of them is no work for the GC.
@@ -429,6 +481,7 @@ export class World {
     this.woodland = gradientNoise(land.seed + 401);
     this.footing = new GroundProbe(land);
     this.barriers = new Barriers(land);
+    this.tileDist = new RoadDistance(land.road);
     this.farDist = new RoadDistance(land.road);
     const highwayRoad = roadTexture(false, true);
     const dashedRoad = roadTexture();
@@ -461,7 +514,8 @@ export class World {
       roadMarkingMask(maxAnisotropy, false, true),
     ];
     this.roadReflection.apply(this.reflectorMat, 6);
-    for (const mat of [this.roadMat, this.roadMatSolid, this.highwayMat]) {
+    this.roadMaterials = [this.roadMat, this.roadMatSolid, this.highwayMat];
+    for (const mat of this.roadMaterials) {
       mat.onBeforeCompile = (shader) => {
         shader.uniforms.uSeason = this.season;
         shader.uniforms.uFreshSnow = this.snowCover;
@@ -487,7 +541,7 @@ export class World {
     this.roadReflection.apply(this.roadMat, 3, this.roadMarkings[0]);
     this.roadReflection.apply(this.roadMatSolid, 3, this.roadMarkings[1]);
     this.roadReflection.apply(this.highwayMat, 3, this.roadMarkings[2]);
-    [this.roadMat, this.roadMatSolid, this.highwayMat].forEach((mat, i) => {
+    this.roadMaterials.forEach((mat, i) => {
       this.surfaceDetail.apply(mat, "road", { season: this.season, markings: this.roadMarkings[i] });
       applyPlanar(mat, this.planar, "road");
     });
@@ -500,7 +554,30 @@ export class World {
         idx.push(a, a + N, a + 1, a + 1, a + N, a + N + 1);
       }
     }
-    this.tileIndex = new Uint16Array(idx);
+    const border = this.border;
+    for (let i = 0; i < RES; i++) border.push(i);
+    for (let j = 0; j < RES; j++) border.push(j * N + RES);
+    for (let i = RES; i > 0; i--) border.push(RES * N + i);
+    for (let j = RES; j > 0; j--) border.push(j * N);
+    const vertices = N * N + border.length;
+    for (let i = 0; i < border.length; i++) {
+      const next = (i + 1) % border.length;
+      idx.push(border[i], N * N + next, N * N + i, border[i], border[next], N * N + next);
+    }
+    const index = new Uint16Array(idx);
+    this.tilePool = new BufferPool<THREE.Mesh>(() => {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setIndex(new THREE.BufferAttribute(index, 1));
+      for (const name of ["position", "normal", "color", "verge"]) {
+        const size = name === "verge" ? 1 : 3;
+        geometry.setAttribute(name, new THREE.BufferAttribute(new Float32Array(vertices * size), size));
+      }
+      const mesh = new THREE.Mesh(geometry, this.terrainMat);
+      mesh.layers.enable(REFLECTION_LAYER);
+      mesh.receiveShadow = true;
+      return mesh;
+    }, mesh => mesh.geometry.dispose(), tileCapacity(RANGES.extreme.ring));
+    this.tilePool.prewarm(tileCapacity(this.range.ring));
 
     for (const kind of KINDS) {
       const tree = kind === "pine" || kind === "broad" || kind === "bush";
@@ -599,6 +676,12 @@ export class World {
 
     this.detailGround(maxAnisotropy);
     this.updateSurface();
+    // Inclusive 300 m behind and 1500 m ahead, plus staging and one overlapping build.
+    this.roadPool = new BufferPool(() => this.createRoadSlot(), slot => {
+      for (const mesh of slot.instances) mesh.dispose();
+      for (const mesh of slot.surfaces) mesh.geometry.dispose();
+    }, Math.ceil(1800 / (CHUNK * STEP)) + 3);
+    this.roadPool.prewarm();
     this.far = this.makeFar();
 
     this.group.add(this.water.mesh);
@@ -768,6 +851,7 @@ export class World {
       }
     }
     fg.setIndex(fi);
+    fg.setAttribute("normal", new THREE.BufferAttribute(new Float32Array(F * F * 3), 3));
     fg.setAttribute("verge", new THREE.Float32BufferAttribute(new Float32Array(F * F).fill(1000), 1));
     const far = new THREE.Mesh(fg, this.terrainMat);
     far.frustumCulled = false;
@@ -791,14 +875,22 @@ export class World {
     this.sceneryShare.value = range.density;
     const old = this.range;
     if (old.ring === range.ring && old.trees === range.trees && old.grass === range.grass && old.far === range.far && old.density === range.density) return;
+    this.tilePool.prewarm(tileCapacity(range.ring));
+    this.cancelTile();
+    this.cancelChunk();
+    if (old.ring !== range.ring) this.offsets = tileOffsets(range.ring);
     this.range = range;
     this.updateSurface();
     this.shadowEpoch++;
-    this.farWork = null;
+    this.cancelFar();
     if (old.far !== range.far) {
-      this.group.remove(this.far);
-      this.far.geometry.dispose();
+      if (!this.previousFar) this.previousFar = this.far;
+      else {
+        this.group.remove(this.far);
+        this.far.geometry.dispose();
+      }
       this.far = this.makeFar();
+      this.far.visible = false;
     }
     this.farCentre = "";
     this.plantsDirty = true;
@@ -858,7 +950,8 @@ export class World {
 
   setLight(wet: number): void {
     this.roadWet.value = wet;
-    for (const m of [this.roadMat, this.roadMatSolid, this.highwayMat]) {
+    for (let i = 0; i < this.roadMaterials.length; i++) {
+      const m = this.roadMaterials[i];
       m.roughness = 0.88 - 0.55 * wet;
       m.color.setScalar(1 - 0.35 * wet);
     }
@@ -989,7 +1082,7 @@ export class World {
     // covers less ground than its length, and driving freely the car can head anywhere.)
     const clear = Math.SQRT2 * this.range.far * FAR_STEP + WILD_M + 300;
     for (let k = 0; k < (warming ? 40 : 4); k++) {
-      const [ex, , ez] = road.sample(road.samples - 1);
+      const [ex, , ez] = road.sample(road.samples - 1, this.roadSample);
       if (Math.hypot(ex - camX, ez - camZ) > clear) break;
       road.ensure(road.length + (warming ? 1000 : 128));
     }
@@ -1017,60 +1110,49 @@ export class World {
       const { ix, iz } = tile;
       if (Math.hypot(ix - tx, iz - tz) > this.range.ring + 1.2 || this.tileClosed(ix, iz)) {
         this.group.remove(tile.mesh);
-        tile.mesh.geometry.dispose();
+        this.tilePool.release(tile.mesh);
         this.tiles.delete(key);
         this.staleTiles.delete(key);
-        this.farWork = null;
+        this.cancelFar();
         this.farCentre = "";
         this.plantsDirty = true;
         this.distantDirty = true;
       } else if (moved) this.water.addTile(ix, iz, tile.mesh.geometry.getAttribute("position").array);
     }
     // build the missing ones, nearest first
-    const want: [number, number, number][] = [];
-    const RING = this.range.ring;
-    for (let dz = -RING; dz <= RING; dz++) {
-      for (let dx = -RING; dx <= RING; dx++) {
-        const d = Math.hypot(dx, dz);
-        if (d > RING + 0.5) continue;
-        const key = `${tx + dx},${tz + dz}`;
-        if ((!this.tiles.has(key) || this.staleTiles.has(key)) && !this.tileClosed(tx + dx, tz + dz)) want.push([tx + dx, tz + dz, d]);
+    const want = this.wanted;
+    let count = 0;
+    let keepWork = false;
+    for (const tile of this.offsets) {
+      const x = tx + tile.dx, z = tz + tile.dz;
+      if (tile.x !== x || tile.z !== z) {
+        tile.x = x;
+        tile.z = z;
+        tile.key = `${x},${z}`;
       }
+      if ((this.tiles.has(tile.key) && !this.staleTiles.has(tile.key)) || this.tileClosed(x, z)) continue;
+      if (this.tileWork?.key === tile.key) keepWork = true;
+      want[count++] = tile;
     }
-    want.sort((a, b) => a[2] - b[2]);
+    want.length = count;
     const t0 = performance.now();
     // a worker that stops answering would leave its tiles unbuilt for good: build them here instead
     if (this.workerWaiting() && t0 - this.workerHeard > WORKER_STALL_MS) this.dropTileWorker();
     const centre = `${tx},${tz}`;
-    let farPending = centre !== this.farCentre;
+    if (this.farWork && this.farWork.centre !== centre) this.cancelFar();
+    if (this.tileWork && !keepWork) this.cancelTile();
     let built = 0;
-    const advanceFar = () => {
-      if (!farPending || (warming && want.length > built)) return;
-      if (!warming && want.some(([ix, iz, distance]) => distance <= 2.5 && !this.tiles.has(`${ix},${iz}`))) return;
-      // the old far ground stays up while the worker samples the new points; laying it from them is cheap
-      if (!this.farWork && !warming && this.tileWorker && this.askFar(tx, tz)) return;
-      this.farWork ??= { centre, work: this.buildFarSteps(tx, tz) };
-      // with no tile left to build this frame the far ground may use the rest of the frame's budget
-      const budget = Math.min(warming || built === want.length ? budgetMs : 0.4, budgetMs - (performance.now() - t0));
-      if (runSlice(this.farWork.work, budget)) {
-        this.farCentre = this.farWork.centre;
-        this.farWork = null;
-        farPending = centre !== this.farCentre;
-      }
-    };
-    advanceFar();
+    this.advanceFar(centre, warming, built, budgetMs, t0);
     // The worker only takes tiles past the car's own ring, so the ground underfoot never waits on it.
     const offload = this.tileWorker !== null && !warming;
     const spread = !warming && Number.isFinite(budgetMs);
     if (this.tileWorker) {
-      const open = (j: TileJob) => want.some(([x, z]) => x === j.ix && z === j.iz) && !this.roadNear(j.ix, j.iz, j.roadSamples);
-      this.tileQueue.retain(open);
-      for (const [key, { job }] of this.tileGround) if (!open(job)) this.tileGround.delete(key);
+      this.tileQueue.retain(this.keepJob);
+      for (const [key, { job }] of this.tileGround) if (!this.keepJob(job)) this.tileGround.delete(key);
     }
-    for (const [ix, iz, distance] of want) {
-      const key = `${ix},${iz}`;
+    for (const { x: ix, z: iz, distance, key } of want) {
       if (this.tiles.has(key) && !this.staleTiles.has(key)) continue;
-      if (!this.tileWork || !want.some(([x, z]) => `${x},${z}` === this.tileWork!.key)) {
+      if (!this.tileWork) {
         const ground = this.tileGround.get(key);
         if (!ground && offload && distance > 1.5 && !this.saved.has(key)) {
           this.tileQueue.add(tileJob(this.land.seed, road.samples, ix, iz));
@@ -1080,11 +1162,10 @@ export class World {
         this.tileWork = { key, work: this.buildTileSteps(ix, iz, ground) };
       }
       if (!runSlice(this.tileWork.work, budgetMs - (performance.now() - t0))) break;
-      this.tileWork = null;
+      this.cancelTile();
       // a far ground half laid would miss ducking under this tile; the points it sampled stay cached
-      this.farWork = null;
+      this.cancelFar();
       this.farCentre = "";
-      farPending = true;
       built++;
       this.plantsDirty = true;
       this.distantDirty = true;
@@ -1094,17 +1175,33 @@ export class World {
     }
     if (!warming || built === want.length) {
       // The loading pass waits for complete coverage before lowering the far ground.
-      advanceFar();
+      this.advanceFar(centre, warming, built, budgetMs, t0);
     }
     if (this.tileWorker) {
-      const cost = (j: TileJob) => Math.hypot(j.ix - tx, j.iz - tz);
       if (!this.workerWaiting()) this.workerHeard = t0;
-      for (let r = this.tileQueue.next(cost); r; r = this.tileQueue.next(cost)) this.tileWorker.postMessage(r);
+      for (let r = this.tileQueue.next(this.tileCost); r; r = this.tileQueue.next(this.tileCost)) this.tileWorker.postMessage(r);
     }
-    const left = want.length - built + (farPending ? 1 : 0);
+    const left = want.length - built + (centre !== this.farCentre ? 1 : 0);
     if (this.plantsDirty && !(warming && left > 0)) this.fillPlants();
     this.tilesPending = left > 0;
     return left;
+  }
+
+  private advanceFar(centre: string, warming: boolean, built: number, budgetMs: number, start: number): void {
+    const pending = this.wanted.length > built;
+    if (this.farCentre === centre || (warming && pending)) return;
+    if (!warming) for (const tile of this.wanted) {
+      if (tile.distance > 2.5) break;
+      if (!this.tiles.has(tile.key)) return;
+    }
+    const { x, z } = this.camTile;
+    if (!this.farWork && !warming && this.tileWorker && this.askFar(x, z)) return;
+    this.farWork ??= { centre, work: this.buildFarSteps(x, z) };
+    const budget = Math.min(warming || !pending ? budgetMs : 0.4, budgetMs - (performance.now() - start));
+    if (runSlice(this.farWork.work, budget)) {
+      this.farCentre = centre;
+      this.cancelFar();
+    }
   }
 
   /**
@@ -1127,8 +1224,8 @@ export class World {
    * ground was shaped without it: build it again.
    */
   private roadGrew(from: number) {
-    this.tileWork = null;
-    this.farWork = null;
+    this.cancelTile();
+    this.cancelFar();
     const road = this.land.road;
     let stale = false;
     for (const [key, tile] of this.tiles) {
@@ -1142,7 +1239,7 @@ export class World {
     // the far ground near it too: forget those lattice points, and lay the far ground again
     let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
     for (let i = from; i < road.samples; i += 10) {
-      const [x, , z] = road.sample(i);
+      const [x, , z] = road.sample(i, this.roadSample);
       x0 = Math.min(x0, x); z0 = Math.min(z0, z);
       x1 = Math.max(x1, x); z1 = Math.max(z1, z);
     }
@@ -1197,7 +1294,7 @@ export class World {
   private roadNear(ix: number, iz: number, from: number): boolean {
     const road = this.land.road;
     for (let i = from; i < road.samples; i += 4) {
-      const [x, , z] = road.sample(i);
+      const [x, , z] = road.sample(i, this.roadSample);
       if (x > ix * TILE - WILD_M && x < (ix + 1) * TILE + WILD_M && z > iz * TILE - WILD_M && z < (iz + 1) * TILE + WILD_M) return true;
     }
     return false;
@@ -1212,7 +1309,16 @@ export class World {
 
   /** `ground` is the tile's sampling already done by the worker (the same numbers as done here). */
   private *buildTileSteps(ix: number, iz: number, ground?: { job: TileJob; data: TileResponse }): Generator<void> {
-    const dist = new RoadDistance(this.land.road);
+    const mesh = this.tilePool.acquire();
+    try {
+      yield* this.fillTile(mesh, ix, iz, ground);
+    } finally {
+      if (!mesh.parent) this.tilePool.release(mesh);
+    }
+  }
+
+  private *fillTile(mesh: THREE.Mesh, ix: number, iz: number, ground?: { job: TileJob; data: TileResponse }): Generator<void> {
+    const dist = this.tileDist;
     const x0 = ix * TILE;
     const z0 = iz * TILE;
     const step = TILE / RES;
@@ -1227,22 +1333,18 @@ export class World {
     const sampled = saved ? undefined : ground;
     const hs = saved ? saved.hs : sampled ? sampled.data.hs : new Float32Array(B * B);
     const cols = saved ? saved.cols : sampled ? sampled.data.cols : new Float32Array(N * N * 3);
-    const q: [number, number] = [0, 0];
-    const vergeSamples = sampled ? sampled.data.verge : new Float32Array(N * N);
+    const q = this.tileQuery;
+    const vergeSamples = sampled ? sampled.data.verge : this.vergeScratch;
     for (let j = 0; j < (saved || sampled ? 0 : B); j++) {
       sampleTileRow(this.land, dist, x0, z0, step, N, j, hs, cols, vergeSamples, q);
       yield;
     }
-    const border: number[] = [];
-    for (let i = 0; i < RES; i++) border.push(i);
-    for (let j = 0; j < RES; j++) border.push(j * N + RES);
-    for (let i = RES; i > 0; i--) border.push(RES * N + i);
-    for (let j = RES; j > 0; j--) border.push(j * N);
-    const vertices = N * N + border.length;
-    const pos = new Float32Array(vertices * 3);
-    const nor = new Float32Array(vertices * 3);
-    const verge = new Float32Array(vertices);
-    const colors = new Float32Array(vertices * 3);
+    const border = this.border;
+    const geo = mesh.geometry;
+    const pos = geo.attributes.position.array as Float32Array;
+    const nor = geo.attributes.normal.array as Float32Array;
+    const colors = geo.attributes.color.array as Float32Array;
+    const verge = geo.attributes.verge.array as Float32Array;
     colors.set(cols);
     for (let j = 0; j < N; j++) {
       for (let i = 0; i < N; i++) {
@@ -1251,12 +1353,12 @@ export class World {
           dist.terrainQuery(x0 + i * step, z0 + j * step, q);
           verge[j * N + i] = q[0] - (dist.lastIndex >= 0 ? roadHalfAt(dist.lastIndex * STEP) : ROAD_HALF);
         } else verge[j * N + i] = vergeSamples[j * N + i];
-        const h = (a: number, b: number) => hs[(j + 1 + b) * B + (i + 1 + a)];
+        const center = (j + 1) * B + i + 1;
         pos[k] = i * step;
-        pos[k + 1] = h(0, 0);
+        pos[k + 1] = hs[center];
         pos[k + 2] = j * step;
-        const nx = h(-1, 0) - h(1, 0);
-        const nz = h(0, -1) - h(0, 1);
+        const nx = hs[center - 1] - hs[center + 1];
+        const nz = hs[center - B] - hs[center + B];
         const ny = 2 * step;
         const l = Math.hypot(nx, ny, nz);
         nor[k] = nx / l;
@@ -1266,7 +1368,8 @@ export class World {
       yield;
     }
     // Sloped collars meet the coarse terrain; neighbouring tiles cover their inner joins.
-    const coarse = new Map<string, number>();
+    const coarse = this.coarse;
+    coarse.clear();
     const coarseY = (x: number, z: number) => {
       const ix = Math.floor(x / FAR_STEP), iz = Math.floor(z / FAR_STEP);
       const u = x / FAR_STEP - ix, v = z / FAR_STEP - iz;
@@ -1284,10 +1387,8 @@ export class World {
       return (u + v <= 1 ? h(0, 0) + u * (h(1, 0) - h(0, 0)) + v * (h(0, 1) - h(0, 0))
         : h(1, 1) + (1 - u) * (h(0, 1) - h(1, 1)) + (1 - v) * (h(1, 0) - h(1, 1))) - 0.6;
     };
-    const indices = Array.from(this.tileIndex);
     for (let i = 0; i < border.length; i++) {
       const top = border[i], bottom = N * N + i;
-      pos.set(pos.subarray(top * 3, top * 3 + 3), bottom * 3);
       const x = pos[top * 3], z = pos[top * 3 + 2];
       const bx = x + (x === 0 ? -16 : x === TILE ? 16 : 0);
       const bz = z + (z === 0 ? -16 : z === TILE ? 16 : 0);
@@ -1297,24 +1398,15 @@ export class World {
       const groundY = this.land.height(x0 + bx, z0 + bz, q[0], q[1], 4, dist.lastS);
       pos[bottom * 3 + 1] = Math.min(groundY, coarseY(x0 + bx, z0 + bz)) - 0.08;
       pos[bottom * 3 + 2] = bz;
-      nor.set(nor.subarray(top * 3, top * 3 + 3), bottom * 3);
-      colors.set(cols.subarray(top * 3, top * 3 + 3), bottom * 3);
+      nor.copyWithin(bottom * 3, top * 3, top * 3 + 3);
+      colors.copyWithin(bottom * 3, top * 3, top * 3 + 3);
       verge[bottom] = verge[top];
-      const next = (i + 1) % border.length;
-      indices.push(top, N * N + next, bottom, top, border[next], N * N + next);
       if (i % 8 === 7) yield;
     }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-    geo.setAttribute("normal", new THREE.BufferAttribute(nor, 3));
-    geo.setAttribute("verge", new THREE.BufferAttribute(verge, 1));
-    geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-    geo.setIndex(indices);
+    for (const name in geo.attributes) geo.attributes[name].needsUpdate = true;
     geo.computeBoundingSphere();
-    const mesh = new THREE.Mesh(geo, this.terrainMat);
     mesh.layers.enable(REFLECTION_LAYER);
     mesh.position.set(x0, 0, z0);
-    mesh.receiveShadow = true;
 
     // Closer spacing inside groves, with open ground between them.
     const plants: Tile["plants"] = { pine: [], broad: [], bush: [], rock: [], grass: [], flower: [] };
@@ -1408,7 +1500,7 @@ export class World {
     const previous = this.tiles.get(key);
     if (previous) {
       this.group.remove(previous.mesh);
-      previous.mesh.geometry.dispose();
+      this.tilePool.release(previous.mesh);
     }
     this.staleTiles.delete(key);
     this.group.add(mesh);
@@ -1572,13 +1664,11 @@ export class World {
     const cx = Math.round(((tx + 0.5) * TILE) / FAR_STEP);
     const cz = Math.round(((tz + 0.5) * TILE) / FAR_STEP);
     const geo = this.far.geometry;
-    const pos = new THREE.BufferAttribute(new Float32Array(F * F * 3), 3);
-    const col = new THREE.BufferAttribute(new Float32Array(F * F * 3), 3);
-    const heights = new Float32Array(F * F);
+    const { pos, col, heights, normals } = this.farStage;
     // Duck only under tiles that have actually arrived, including on the circular rim.
     const covered = (x: number, z: number) => this.tiles.has(`${Math.floor(x / TILE)},${Math.floor(z / TILE)}`);
     let prepared = false;
-    const q: [number, number] = [0, 0];
+    const q = this.farQuery;
     const ox = (cx - FAR_HALF) * FAR_STEP;
     const oz = (cz - FAR_HALF) * FAR_STEP;
     for (let j = 0; j < F; j++) {
@@ -1608,7 +1698,6 @@ export class World {
       }
       yield;
     }
-    const normals = new Float32Array(F * F * 3);
     for (let j = 0; j < F; j++) {
       const back = Math.max(0, j - 1), front = Math.min(F - 1, j + 1);
       for (let i = 0; i < F; i++) {
@@ -1624,48 +1713,75 @@ export class World {
       yield;
     }
     if (geo !== this.far.geometry) return;
-    const oldPos = geo.getAttribute("position") as THREE.BufferAttribute;
-    const oldCol = geo.getAttribute("color") as THREE.BufferAttribute;
-    oldPos.copyArray(pos.array);
-    oldCol.copyArray(col.array);
-    oldPos.needsUpdate = true;
-    oldCol.needsUpdate = true;
-    const normal = geo.getAttribute("normal") as THREE.BufferAttribute | undefined;
-    if (normal) {
-      normal.copyArray(normals);
-      normal.needsUpdate = true;
-    } else geo.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
+    const size = F * F * 3;
+    geo.attributes.position.array.set(pos.array.subarray(0, size));
+    geo.attributes.color.array.set(col.array.subarray(0, size));
+    geo.attributes.normal.array.set(normals.subarray(0, size));
+    geo.attributes.position.needsUpdate = geo.attributes.color.needsUpdate = geo.attributes.normal.needsUpdate = true;
+    geo.computeBoundingSphere();
     this.far.position.set(ox, 0, oz);
+    this.far.visible = true;
+    if (this.previousFar) {
+      this.group.remove(this.previousFar);
+      this.previousFar.geometry.dispose();
+      this.previousFar = null;
+    }
   }
+
+  private cancelTile(): void {
+    this.tileWork?.work.return(undefined);
+    this.tileWork = null;
+  }
+
+  private cancelFar(): void {
+    this.farWork?.work.return(undefined);
+    this.farWork = null;
+  }
+
+  private cancelChunk(): void {
+    this.chunkWork?.work.return(undefined);
+    this.chunkWork = null;
+  }
+
+  private readonly roadWindow = { first: 0, last: 0, carS: 0 };
+
+  private readonly updateChunk = (g: THREE.Group, c: number) => {
+    const { first, last, carS } = this.roadWindow;
+    if (c < first || c > last) {
+      this.evictChunk(c, g);
+      return;
+    }
+    const distant = Math.abs(c * CHUNK * STEP - carS) > (this.range.ring > 3 ? 1000 : 400);
+    if (g.userData.distant === distant) return;
+    g.userData.distant = distant;
+    for (let i = 0; i < g.children.length; i++) {
+      const child = g.children[i];
+      if (child instanceof THREE.InstancedMesh || child instanceof THREE.LineSegments) child.visible = !distant;
+    }
+  };
 
   private updateRoad(carS: number, warming = false) {
     // (never behind the closed line: the road there is gone)
     const first = Math.max(0, Math.floor((carS - 300) / (CHUNK * STEP)), Math.floor((this.progress?.boundary ?? 0) / (CHUNK * STEP)));
     const last = Math.floor((carS + 1500) / (CHUNK * STEP));
-    for (const [c, g] of this.chunks) {
-      if (c < first || c > last) {
-        this.evictChunk(c, g);
-      } else {
-        const distant = Math.abs(c * CHUNK * STEP - carS) > (this.range.ring > 3 ? 1000 : 400);
-        if (g.userData.distant !== distant) {
-          g.userData.distant = distant;
-          for (const child of g.children) {
-            if (child instanceof THREE.InstancedMesh || child instanceof THREE.LineSegments) child.visible = !distant;
-          }
-        }
-      }
-    }
-    if (this.chunkWork && (this.chunkWork.index < first || this.chunkWork.index > last)) this.chunkWork = null;
+    this.roadWindow.first = first;
+    this.roadWindow.last = last;
+    this.roadWindow.carS = carS;
+    this.chunks.forEach(this.updateChunk);
+    if (this.chunkWork && (this.chunkWork.index < first || this.chunkWork.index > last)) this.cancelChunk();
     const tier = decorTier(this.range.ring);
     if (warming) {
-      this.chunkWork = null;
+      this.cancelChunk();
       for (let c = this.nextChunk(first, last, carS, tier); c !== null; c = this.nextChunk(first, last, carS, tier)) this.buildChunk(c);
     } else {
       const c = this.chunkWork ? null : this.nextChunk(first, last, carS, tier);
       if (c !== null) this.chunkWork = { index: c, work: this.buildChunkSteps(c) };
-      if (this.chunkWork && runSlice(this.chunkWork.work, 0.8)) this.chunkWork = null;
+      if (this.chunkWork && runSlice(this.chunkWork.work, 0.8)) this.cancelChunk();
     }
-    for (const g of this.chunks.values()) showDecor(g.userData.decor as DecorBatch[], carS, tier);
+    for (let c = first; c <= last; c++) {
+      const g = this.chunks.get(c);
+      if (g) showDecor(g.userData.decor as DecorBatch[], carS, tier);
+    }
   }
 
   /** The next piece of road to build: a missing one, else one in reach that lacks this tier's decoration. */
@@ -1682,11 +1798,7 @@ export class World {
   private evictChunk(c: number, g: THREE.Group): void {
     this.group.remove(g);
     this.decor.release((g.userData.decor ?? []) as DecorBatch[]);
-    // the posts share one geometry between every piece of road: free only this piece's own
-    g.traverse((o) => {
-      if (o instanceof THREE.InstancedMesh) o.dispose();
-      else if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments) o.geometry.dispose();
-    });
+    this.releaseRoad(g);
     this.chunks.delete(c);
   }
 
@@ -1706,8 +1818,99 @@ export class World {
     return result.value;
   }
 
+  private readonly hillsAt = (x: number, z: number) => this.land.hills(x, z);
+  private readonly supportAt = (x: number, z: number) => this.land.supportHeight(x, z);
+  private readonly terrainAt = (x: number, z: number) => this.footing.groundY(x, z).y;
+  private readonly elevated = (p: RoadPoint) => bridgeAt(p, this.hillsAt, this.supportAt);
+
+  private createRoadSlot() {
+    const group = new THREE.Group();
+    const details = this.roadDetails.createSlot(CHUNK * STEP);
+    const piers = new THREE.InstancedMesh(this.pierGeo, this.pierMat, CHUNK + 5);
+    const timberPosts = new THREE.InstancedMesh(this.railPostGeo, this.timberPostMat, CHUNK + 2);
+    const railPosts = new THREE.InstancedMesh(this.railPostGeo, this.railPostMat, CHUNK + 2);
+    const railRefl = new THREE.InstancedMesh(this.reflectorGeo, this.reflectorMat, CHUNK / 5 + 4);
+    const signPosts = new THREE.InstancedMesh(this.signPostGeo, this.signPostMat, Math.ceil(CHUNK / 8) + 2);
+    const poles = new THREE.InstancedMesh(this.poleGeo, this.poleMat, 4);
+    const posts = new THREE.InstancedMesh(this.postGeo, this.postMat, 4 + familyCapacity("markers", CHUNK * STEP));
+    const refl = new THREE.InstancedMesh(this.reflectorGeo, this.reflectorMat, 4);
+    const boards: [THREE.InstancedMesh, THREE.InstancedMesh] = [
+      new THREE.InstancedMesh(this.signGeo, this.chevronMats[0], Math.ceil(CHUNK / 8) + 2),
+      new THREE.InstancedMesh(this.signGeo, this.chevronMats[1], Math.ceil(CHUNK / 8) + 2),
+    ];
+    const nb = [0, 0];
+    const tint = new THREE.Color();
+    posts.setColorAt(0, tint);
+    poles.setColorAt(0, tint);
+    const instances = [piers, timberPosts, railPosts, railRefl, signPosts, poles, posts, refl, ...boards, details.joints, details.strips, details.frames];
+    const cols = SECTION.length;
+    const geo = streamGeometry((CHUNK + 1) * cols, { position: 3, normal: 3, uv: 2, color: 3, bankBlend: 1, kerbBlend: 1 });
+    const idx: number[] = [];
+    for (let i = 0; i < CHUNK; i++) {
+      for (let k = 0; k < cols - 1; k++) {
+        const a = i * cols + k;
+        idx.push(a, a + 1, a + cols, a + 1, a + cols + 1, a + cols);
+      }
+    }
+    geo.setIndex(idx);
+    const mesh = new THREE.Mesh(geo, this.roadMat);
+    // At most one split per interval, eight points per bank ring on each side.
+    const bank = new THREE.Mesh(streamGeometry(2 * (2 * CHUNK + 1) * 8, { position: 3, normal: 3, color: 3, verge: 1 }, 2 * CHUNK * 7 * 6), this.terrainMat);
+    const edge = new THREE.Mesh(streamGeometry(CHUNK * 30, { position: 3, normal: 3 }), this.wallMats.jersey);
+    const barrier = (segments: number, mat: THREE.Material) =>
+      new THREE.Mesh(streamGeometry(CHUNK * 12 * segments, { position: 3, normal: 3, uv: 2 }), mat);
+    const barriers: Record<string, THREE.Mesh> = {
+      steel: barrier(4, this.railMat), stone: barrier(3, this.wallMats.stone),
+      timber: barrier(3, this.wallMats.timber), jersey: barrier(7, this.wallMats.jersey),
+    };
+    const lines = new THREE.LineSegments(streamGeometry(96, { position: 3 }), this.wireMat);
+    const surfaces = [mesh, bank, edge, ...Object.values(barriers), lines, details.labelMesh];
+    const deck: number[] = [], cutting: number[] = [], obstacles: number[] = [];
+    const beamCounts: Record<string, number> = { steel: 0, jersey: 0, stone: 0, timber: 0 };
+    const quad = new Array<number[]>(6);
+    const rings = Array.from({ length: 2 }, () => Array.from({ length: 9 }, () => [0, 0, 0, 0, 0]));
+    const slot = {
+      deck, cutting, obstacles, acoustics: new AcousticChunk(deck, cutting, obstacles),
+      writeProp: propWriter(group.position),
+      markers: decorBatch("markers", [], new Float32Array(posts.instanceMatrix.count * 16),
+        new Float32Array(posts.instanceMatrix.count * 3), posts),
+      beamCounts, rings, quad, reflected: [] as THREE.Object3D[],
+      group, nb, details, instances, surfaces, mesh, bank, edge, barriers, lines,
+      piers, timberPosts, railPosts, railRefl, signPosts, poles, posts, refl, boards, tint,
+      matrix: new THREE.Matrix4(), scale: new THREE.Vector3(), dist: new RoadDistance(this.land.road),
+    };
+    this.roadSlots.set(group, slot);
+    return slot;
+  }
+
+  private releaseRoad(group: THREE.Group): void {
+    const slot = this.roadSlots.get(group)!;
+    group.clear();
+    group.userData.distant = false;
+    group.userData.acoustics = group.userData.reflected = group.userData.decor = undefined;
+    for (const mesh of slot.instances) {
+      mesh.count = 0;
+      mesh.visible = true;
+    }
+    for (const mesh of slot.surfaces) {
+      mesh.geometry.setDrawRange(0, 0);
+      mesh.visible = true;
+    }
+    this.roadPool.release(slot);
+  }
+
   private *buildChunkSteps(c: number): Generator<void, THREE.Group> {
-    const dist = new RoadDistance(this.land.road);
+    const slot = this.roadPool.acquire();
+    try {
+      return yield* this.fillChunk(c, slot);
+    } finally {
+      if (!slot.group.parent) this.releaseRoad(slot.group);
+    }
+  }
+
+  private *fillChunk(c: number, slot: ReturnType<World["createRoadSlot"]>): Generator<void, THREE.Group> {
+    const { group, mesh, bank, edge, lines, dist, piers, timberPosts, railPosts, railRefl, signPosts, poles, posts, refl, boards, tint } = slot;
+    const elevated = this.elevated;
     const road = this.land.road;
     const i0 = c * CHUNK;
     const origin = road.at(i0 * STEP);
@@ -1717,64 +1920,60 @@ export class World {
     dist.prepare(ox - 30, oz - 30, ox + 130, oz + 130, WILD_M);
     const clear = (x: number, z: number, radius: number) => dist.terrainQuery(x, z)[0] >= roadsideClearance(dist.halfWidth, radius);
     const cols = SECTION.length;
-    const pos: number[] = [];
-    const uv: number[] = [];
-    const roadColors: number[] = [];
-    const kerbs: number[] = [];
-    const banks: number[] = [];
+    const geo = mesh.geometry;
+    const { position, uv, color: roadColors, kerbBlend, bankBlend } = geo.attributes;
+    let vertex = 0;
     for (let i = 0; i <= CHUNK; i++) {
       const s = (i0 + i) * STEP;
       const p = road.at(s, this.pt);
-      const [rx, rz] = rightOf(p.heading);
-      const surface = roadSurfaceAt(s, bridgeAt(p, (x, z) => this.land.hills(x, z), (x, z) => this.land.supportHeight(x, z)), p.halfWidth ?? ROAD_HALF);
+      const rx = -Math.sin(p.heading), rz = Math.cos(p.heading);
+      const surface = roadSurfaceAt(s, elevated(p), p.halfWidth ?? ROAD_HALF);
       for (const [baseD, dy, u] of SECTION) {
         const half = p.halfWidth!;
         const d = Math.abs(baseD) <= ROAD_HALF ? baseD * half / ROAD_HALF : Math.sign(baseD) * (Math.abs(baseD) + half - ROAD_HALF);
-        pos.push(p.x + rx * d - ox, surfaceY(p, d) + dy - oy, p.z + rz * d - oz);
-        uv.push(u, s / DASH_PERIOD);
-        kerbs.push(highwayAt(s));
-        banks.push(surface === "bridge" ? 0 : 1);
+        position.setXYZ(vertex, p.x + rx * d - ox, surfaceY(p, d) + dy - oy, p.z + rz * d - oz);
+        uv.setXY(vertex, u, s / DASH_PERIOD);
+        kerbBlend.setX(vertex, highwayAt(s));
+        bankBlend.setX(vertex, surface === "bridge" ? 0 : 1);
         const phase = s / 37;
         const patch = 1 - 0.09 * Math.pow(Math.max(0, Math.sin(phase) * Math.sin(phase * 0.71 + u * 9)), 4);
         const tint = surface === "fresh" ? 0.82 : surface === "concrete" ? 1.4 : surface === "bridge" ? 1.18 : 1;
         const color = Math.abs(baseD) <= ROAD_HALF && u > 0.12 && u < 0.88 && Math.abs(u - 0.5) > 0.025 ? tint * patch : 1;
-        roadColors.push(color, color, color);
+        roadColors.setXYZ(vertex++, color, color, color);
       }
     }
-    const idx: number[] = [];
-    for (let i = 0; i < CHUNK; i++) {
-      for (let k = 0; k < cols - 1; k++) {
-        const a = i * cols + k;
-        idx.push(a, a + 1, a + cols, a + 1, a + cols + 1, a + cols);
-      }
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
-    geo.setAttribute("color", new THREE.Float32BufferAttribute(roadColors, 3));
-    geo.setAttribute("bankBlend", new THREE.Float32BufferAttribute(banks, 1));
-    geo.setAttribute("kerbBlend", new THREE.Float32BufferAttribute(kerbs, 1));
-    geo.setIndex(idx);
-    geo.computeVertexNormals();
+    publishGeometry(geo, (CHUNK + 1) * cols, geo.index!.count);
     yield;
-    const group = new THREE.Group();
     group.position.set(ox, oy, oz);
     // a solid centre line through the bends, dashed on the straights
     let kMax = 0;
     for (let i = 0; i <= CHUNK; i += 5) kMax = Math.max(kMax, Math.abs(road.curvatureAt((i0 + i) * STEP)));
-    const mesh = new THREE.Mesh(geo, origin.halfWidth! > 6 ? this.highwayMat : kMax > 1 / 350 ? this.roadMatSolid : this.roadMat);
+    mesh.material = origin.halfWidth! > 6 ? this.highwayMat : kMax > 1 / 350 ? this.roadMatSolid : this.roadMat;
     mesh.receiveShadow = true;
     group.add(mesh);
 
-    const earth: number[] = [];
-    const deck: number[] = [];
-    const support = (x: number, z: number) => this.land.supportHeight(x, z);
-    const elevated = (p: RoadPoint) => bridgeAt(p, (x, z) => this.land.hills(x, z), support);
+    const { deck, cutting, obstacles, beamCounts, rings, reflected } = slot;
+    deck.length = cutting.length = obstacles.length = reflected.length = 0;
+    for (const kind in beamCounts) beamCounts[kind] = 0;
+    const bg = bank.geometry;
+    let bankVertices = 0, bankIndices = 0;
+    const writeRing = (ring: number[][]) => {
+      const first = bankVertices;
+      for (const point of ring) {
+        const x = point[0] + ox, z = point[2] + oz;
+        const [d, y] = dist.terrainQuery(x, z);
+        const color = this.land.ground(x, z, d, y, 4, dist.lastS, dist.lastD).color;
+        bg.attributes.position.setXYZ(bankVertices, point[0], point[1], point[2]);
+        bg.attributes.color.setXYZ(bankVertices, lin(color[0]), lin(color[1]), lin(color[2]));
+        bg.attributes.verge.setX(bankVertices++, d - dist.halfWidth);
+      }
+      return first;
+    };
     const details = group.children.length;
-    yield* this.roadDetails.buildSteps(group, i0 * STEP, (i0 + CHUNK) * STEP, (s) => road.at(s), elevated);
+    yield* this.roadDetails.buildSteps(group, i0 * STEP, (i0 + CHUNK) * STEP, (s) => road.at(s), elevated, slot.details);
     const detailsEnd = group.children.length;
     yield;
-    const approach = (p: RoadPoint): boolean | number => elevated(p) ? true : abutmentBlend(bridgeClearance(p, (x, z) => this.land.hills(x, z), support));
+    const approach = (p: RoadPoint): boolean | number => elevated(p) ? true : abutmentBlend(bridgeClearance(p, this.hillsAt, this.supportAt));
     const boundary = (s: number) => {
       let lo = s, hi = s + STEP;
       const startsOnBridge = elevated(road.at(lo));
@@ -1787,15 +1986,33 @@ export class World {
     };
     for (const side of [-1, 1] as const) {
       const ringAt = (p: RoadPoint, profile = approach(p)) => {
-        const [rx, rz] = rightOf(p.heading);
-        return vergeSection(p, side, (x, z) => this.footing.groundY(x, z).y, profile)
+        const rx = -Math.sin(p.heading), rz = Math.cos(p.heading);
+        return vergeSection(p, side, this.terrainAt, profile)
           .map(([d, y]) => [p.x + rx * d - ox, y - oy, p.z + rz * d - oz]);
       };
-      const join = (previous: number[][], ring: number[][], surface: number[]) => {
+      // Adjacent bank strips share the entire ring, without hashing triangle corners.
+      let lastRing = -1;
+      const join = (previous: number[][], ring: number[][], bridge: boolean) => {
+        if (!bridge) {
+          const start = lastRing < 0 ? writeRing(previous) : lastRing;
+          lastRing = writeRing(ring);
+          const index = bg.index!.array;
+          for (let k = 0; k < ring.length - 1; k++) {
+            const a = start + k, b = a + 1, e = lastRing + k, f = e + 1;
+            index[bankIndices++] = a;
+            index[bankIndices++] = side === 1 ? b : e;
+            index[bankIndices++] = side === 1 ? e : b;
+            index[bankIndices++] = b;
+            index[bankIndices++] = side === 1 ? f : e;
+            index[bankIndices++] = side === 1 ? e : f;
+          }
+          return;
+        }
+        lastRing = -1;
         for (let k = 0; k < ring.length - 1; k++) {
           const a = previous[k], b = previous[k + 1], e = ring[k], f = ring[k + 1];
-          if (side === 1) surface.push(...a, ...b, ...e, ...b, ...f, ...e);
-          else surface.push(...a, ...e, ...b, ...b, ...e, ...f);
+          if (side === 1) deck.push(...a, ...b, ...e, ...b, ...f, ...e);
+          else deck.push(...a, ...e, ...b, ...b, ...e, ...f);
         }
       };
       let previous = ringAt(road.at(i0 * STEP));
@@ -1807,40 +2024,17 @@ export class World {
         const onBridge = elevated(p);
         if (onBridge !== wasBridge) {
           const end = road.at(boundary(s - STEP));
-          join(previous, ringAt(end, wasBridge ? true : 1), wasBridge ? deck : earth);
+          join(previous, ringAt(end, wasBridge ? true : 1), wasBridge);
           previous = ringAt(end, onBridge ? true : 1);
         }
-        join(previous, ring, onBridge ? deck : earth);
+        join(previous, ring, onBridge);
         previous = ring;
         wasBridge = onBridge;
         yield;
       }
     }
-    const eg = new THREE.BufferGeometry();
-    eg.setAttribute("position", new THREE.Float32BufferAttribute(earth, 3));
-    const earthColors: number[] = [], earthVerge: number[] = [];
-    const colors = new Map<string, { color: number[]; verge: number }>();
-    for (let i = 0; i < earth.length; i += 3) {
-      const x = earth[i] + ox, z = earth[i + 2] + oz;
-      const key = `${x},${z}`;
-      let sample = colors.get(key);
-      if (!sample) {
-        const [d, y] = dist.terrainQuery(x, z);
-        sample = { color: this.land.ground(x, z, d, y, 4, dist.lastS, dist.lastD).color.map(lin), verge: d - dist.halfWidth };
-        colors.set(key, sample);
-      }
-      earthColors.push(...sample.color);
-      earthVerge.push(sample.verge);
-      if (i % 96 === 0) yield;
-    }
-    eg.setAttribute("color", new THREE.Float32BufferAttribute(earthColors, 3));
-    eg.setAttribute("verge", new THREE.Float32BufferAttribute(earthVerge, 1));
-    // welding every vertex at once took ~5 ms, far over a road slice
-    const bankGeometry = yield* mergeVerticesSteps(eg);
-    bankGeometry.computeVertexNormals();
-    eg.dispose();
+    publishGeometry(bg, bankVertices, bankIndices);
     yield;
-    const bank = new THREE.Mesh(bankGeometry, this.terrainMat);
     bank.name = "road earthwork";
     bank.receiveShadow = true;
     group.add(bank);
@@ -1852,7 +2046,7 @@ export class World {
       if (!aBridge) a = road.at(boundary(s));
       if (!bBridge) b = road.at(boundary(s));
       const underside = (p: RoadPoint, side: number) => {
-        const [rx, rz] = rightOf(p.heading);
+        const rx = -Math.sin(p.heading), rz = Math.cos(p.heading);
         const d = side * (p.halfWidth! + 3.4);
         return [p.x + rx * d - ox, surfaceY(p, d) - 0.9 - oy, p.z + rz * d - oz];
       };
@@ -1860,37 +2054,37 @@ export class World {
       deck.push(...al, ...bl, ...ar, ...ar, ...bl, ...br);
     }
     if (deck.length) {
-      const dg = new THREE.BufferGeometry();
-      dg.setAttribute("position", new THREE.Float32BufferAttribute(deck, 3));
-      dg.computeVertexNormals();
-      const edge = new THREE.Mesh(dg, this.wallMats.jersey);
+      publishTriangles(edge, deck);
       edge.name = "bridge deck";
       edge.receiveShadow = true;
       group.add(edge);
     }
-    const cutting: number[] = [];
     for (const side of [-1, 1] as const) {
       let previous: number[][] | null = null;
       for (let i = 0; i <= CHUNK; i += 2) {
         const p = road.at((i0 + i) * STEP);
-        const [rx, rz] = rightOf(p.heading);
-        const ring: number[][] = [];
+        const rx = -Math.sin(p.heading), rz = Math.cos(p.heading);
+        const ring = rings[(i / 2) % 2];
         for (let offset = 14; offset <= 46; offset += 4) {
           const d = side * (p.halfWidth! + offset);
           const x = p.x + rx * d, z = p.z + rz * d;
-          ring.push([x - ox, this.footing.groundY(x, z).y - oy, z - oz]);
+          const v = ring[(offset - 14) / 4];
+          v[0] = x - ox;
+          v[1] = this.footing.groundY(x, z).y - oy;
+          v[2] = z - oz;
         }
         if (previous) for (let k = 0; k < ring.length - 1; k++) {
           if (Math.max(ring[k][1], ring[k + 1][1]) < p.y - oy + 2) continue;
-          cutting.push(...previous[k], ...previous[k + 1], ...ring[k], ...previous[k + 1], ...ring[k + 1], ...ring[k]);
+          const a = previous[k], b = previous[k + 1], c2 = ring[k], d = ring[k + 1];
+          cutting.push(a[0], a[1], a[2], b[0], b[1], b[2], c2[0], c2[1], c2[2],
+            b[0], b[1], b[2], d[0], d[1], d[2], c2[0], c2[1], c2[2]);
         }
         previous = ring;
         yield;
       }
     }
-    const piers = new THREE.InstancedMesh(this.pierGeo, this.pierMat, CHUNK + 5);
     piers.name = "bridge piers";
-    const pierMatrix = new THREE.Matrix4();
+    const pierMatrix = slot.matrix;
     let pierCount = 0;
     for (let i = 0; i < CHUNK; i++) {
       if ((i0 + i) % 12 !== 0) continue;
@@ -1899,7 +2093,7 @@ export class World {
       const base = this.footing.groundY(p.x, p.z).y;
       const height = p.y - 0.75 - base;
       pierMatrix.makeRotationY(-p.heading);
-      pierMatrix.scale(new THREE.Vector3(2, height, 2));
+      pierMatrix.scale(slot.scale.set(2, height, 2));
       pierMatrix.setPosition(p.x - ox, base + height / 2 - oy, p.z - oz);
       piers.setMatrixAt(pierCount++, pierMatrix);
     }
@@ -1908,12 +2102,12 @@ export class World {
       if (elevated(road.at(s)) === elevated(road.at(s + STEP))) continue;
       const p = road.at(boundary(s));
       const width = p.halfWidth! + 3.4;
-      const [rx, rz] = rightOf(p.heading);
+      const rx = -Math.sin(p.heading), rz = Math.cos(p.heading);
       const lean = surfaceY(p, width) - surfaceY(p, -width);
-      const base = Math.min(...[-1, 0, 1].map((side) => this.footing.groundY(p.x + rx * width * side, p.z + rz * width * side).y)) - Math.abs(lean) / 2 - 0.2;
+      const base = Math.min(this.terrainAt(p.x - rx * width, p.z - rz * width), this.terrainAt(p.x, p.z), this.terrainAt(p.x + rx * width, p.z + rz * width)) - Math.abs(lean) / 2 - 0.2;
       const height = Math.max(0.9, p.y - 0.75 - base);
       pierMatrix.makeRotationY(-p.heading);
-      pierMatrix.scale(new THREE.Vector3(1.2, height, width * 2));
+      pierMatrix.scale(slot.scale.set(1.2, height, width * 2));
       pierMatrix.elements[9] = lean;
       pierMatrix.setPosition(p.x - ox, base + height / 2 - oy, p.z - oz);
       piers.setMatrixAt(pierCount++, pierMatrix);
@@ -1922,57 +2116,62 @@ export class World {
     group.add(piers);
     const groundAt = (p: RoadPoint, d: number) => {
       const side = d < 0 ? -1 : 1;
-      return vergeHeight(vergeSection(p, side, (x, z) => this.footing.groundY(x, z).y, approach(p)), d);
+      return vergeHeight(vergeSection(p, side, this.terrainAt, approach(p)), d);
     };
 
     // guardrails where they're planned: a corrugated steel beam on posts
     const rails = this.barriers;
-    const beams: Record<string, number[]> = { steel: [], jersey: [], stone: [], timber: [] };
-    const beamUvs: Record<string, number[]> = { steel: [], jersey: [], stone: [], timber: [] };
-    const timberPosts = new THREE.InstancedMesh(this.railPostGeo, this.timberPostMat, CHUNK + 2);
     let nt = 0;
-    const railPosts = new THREE.InstancedMesh(this.railPostGeo, this.railPostMat, CHUNK + 2);
-    const railRefl = new THREE.InstancedMesh(this.reflectorGeo, this.reflectorMat, CHUNK / 5 + 4);
     let np = 0;
     let nr = 0;
-    const m4r = new THREE.Matrix4();
-    // the beam's cross-section, outward offset (m) and height above the shoulder (m): a W
-    const W: [number, number][] = [[0.06, 0.46], [0, 0.52], [0.05, 0.6], [0, 0.68], [0.06, 0.74]];
+    const m4r = slot.matrix;
     for (const side of [-1, 1] as const) {
-      let prev: number[][] | null = null;
+      let previousSize = 0;
       for (let i = 0; i <= CHUNK; i++) {
         yield;
         const s = (i0 + i) * STEP;
         const kind = rails.kind(s, side);
         const on = kind !== "none";
         if (!on) {
-          prev = null;
+          previousSize = 0;
           continue;
         }
         const p = road.at(s, this.pt);
-        const [rx, rz] = rightOf(p.heading);
+        const rx = -Math.sin(p.heading), rz = Math.cos(p.heading);
         const d = side * barrierAt(s);
         const base = groundAt(p, d) - oy;
-        const profile: [number, number][] = kind === "jersey" ? [[0.32, 0], [0.32, 0.2], [0.12, 0.58], [0.12, 0.95], [-0.12, 0.95], [-0.12, 0.58], [-0.32, 0.2], [-0.32, 0]]
-          : kind === "stone" ? [[0.22, 0], [0.2, 0.75], [-0.2, 0.75], [-0.22, 0]]
-          : kind === "timber" ? [[0.08, 0.44], [0.08, 0.7], [-0.08, 0.7], [-0.08, 0.44]] : W;
-        const beam = beams[kind];
-        const ring = profile.map(([out, h]) => {
-          const dd = d + side * out;
-          return [p.x + rx * dd - ox, base + h, p.z + rz * dd - oz, s, h];
-        });
-        if (prev) {
+        const profile = beamProfiles[kind];
+        const ring = rings[i % 2], prev = rings[1 - i % 2];
+        for (let k = 0; k < profile.length; k++) {
+          const dd = d + side * profile[k][0], h = profile[k][1];
+          const v = ring[k];
+          v[0] = p.x + rx * dd - ox;
+          v[1] = base + h;
+          v[2] = p.z + rz * dd - oz;
+          v[3] = s;
+          v[4] = h;
+        }
+        if (previousSize) {
+          const attrs = slot.barriers[kind].geometry.attributes;
+          const ratio = (previousSize - 1) / (profile.length - 1);
           for (let k = 0; k + 1 < profile.length; k++) {
-            const a = prev[Math.round(k * (prev.length - 1) / (profile.length - 1))], b = prev[Math.round((k + 1) * (prev.length - 1) / (profile.length - 1))], c2 = ring[k + 1], e = ring[k];
-            // facing the road: the quad's winding depends on which side it's on
-            const vertices = side === 1 ? [a, b, c2, a, c2, e] : [a, c2, b, a, e, c2];
-            for (const v of vertices) {
-              beam.push(v[0], v[1], v[2]);
-              beamUvs[kind].push(v[3], v[4]);
+            const a = prev[Math.round(k * ratio)], b = prev[Math.round((k + 1) * ratio)];
+            const c2 = ring[k + 1], e = ring[k];
+            // Reverse the winding on the opposite shoulder.
+            const quad = slot.quad;
+            quad[0] = quad[3] = a;
+            quad[1] = side === 1 ? b : c2;
+            quad[2] = side === 1 ? c2 : b;
+            quad[4] = side === 1 ? c2 : e;
+            quad[5] = side === 1 ? e : c2;
+            for (const v of quad) {
+              const index = beamCounts[kind]++;
+              attrs.position.setXYZ(index, v[0], v[1], v[2]);
+              attrs.uv.setXY(index, v[3], v[4]);
             }
           }
         }
-        prev = ring;
+        previousSize = profile.length;
         // a post every 4 m behind the beam, a reflector on every fifth
         if ((i0 + i) % 2 === 0 && (kind === "steel" || kind === "timber")) {
           m4r.makeRotationY(-p.heading);
@@ -1988,13 +2187,9 @@ export class World {
         }
       }
     }
-    for (const [kind, beam] of Object.entries(beams)) if (beam.length) {
-      const bg = new THREE.BufferGeometry();
-      bg.setAttribute("position", new THREE.Float32BufferAttribute(beam, 3));
-      bg.setAttribute("uv", new THREE.Float32BufferAttribute(beamUvs[kind], 2));
-      bg.computeVertexNormals();
-      const material = kind === "steel" ? this.railMat : this.wallMats[kind as "jersey" | "stone" | "timber"];
-      const bm = new THREE.Mesh(bg, material);
+    for (const kind in beamCounts) if (beamCounts[kind]) {
+      const bm = slot.barriers[kind];
+      publishGeometry(bm.geometry, beamCounts[kind]);
       bm.name = `${kind} barrier`;
       group.add(bm);
     }
@@ -2006,20 +2201,16 @@ export class World {
     group.add(railPosts, timberPosts, railRefl);
 
     // chevron boards on the outside of the tight bends, every 16 m, facing the traffic coming
-    const boards: [THREE.InstancedMesh, THREE.InstancedMesh] = [
-      new THREE.InstancedMesh(this.signGeo, this.chevronMats[0], CHUNK / 8 + 2),
-      new THREE.InstancedMesh(this.signGeo, this.chevronMats[1], CHUNK / 8 + 2),
-    ];
-    const signPosts = new THREE.InstancedMesh(this.signPostGeo, this.signPostMat, CHUNK / 8 + 2);
-    const nb = [0, 0];
+    const nb = slot.nb;
+    nb.fill(0);
     let ns = 0;
-    const m4s = new THREE.Matrix4();
+    const m4s = slot.matrix;
     for (let i = 0; i < CHUNK; i += 8) {
       const sAt = (i0 + i) * STEP;
       const p = road.at(sAt, this.pt);
       if (Math.abs(p.curvature) < 1 / 125) continue;
       const outside = p.curvature > 0 ? -1 : 1; // a right-hand bend's outside is on the left
-      const [rx, rz] = rightOf(p.heading);
+      const rx = -Math.sin(p.heading), rz = Math.cos(p.heading);
       const d = outside * (p.halfWidth! + 3);
       if (!clear(p.x + rx * d, p.z + rz * d, 0.75)) continue;
       const base = groundAt(p, d) - oy;
@@ -2040,7 +2231,7 @@ export class World {
     const poleAt = (sAt: number) => {
       const p = road.at(sAt, this.pt);
       const side = poleSide(sAt);
-      const [rx, rz] = rightOf(p.heading);
+      const rx = -Math.sin(p.heading), rz = Math.cos(p.heading);
       const d = side * (p.halfWidth! + 9);
       const x = p.x + rx * d;
       const z = p.z + rz * d;
@@ -2050,11 +2241,8 @@ export class World {
       if (y < WATER_Y + 0.5 || Math.abs(y - p.y) > 7) return null;
       return { x, y, z, heading: p.heading, side };
     };
-    const poles = new THREE.InstancedMesh(this.poleGeo, this.poleMat, 4);
-    const tint = new THREE.Color();
     poles.setColorAt(0, tint.setRGB(1, 1, 1));
-    const wires: number[] = [];
-    let np2 = 0;
+    let np2 = 0, wireVertices = 0;
     for (let i = 0; i < CHUNK; i += 25) {
       const sAt = (i0 + i) * STEP;
       const a = poleAt(sAt);
@@ -2074,33 +2262,31 @@ export class World {
         const pb = [b.x + cb[0] * off - ox, b.y + 8.45 - oy, b.z + cb[1] * off - oz];
         const steps = 8;
         for (let k = 0; k < steps; k++) {
-          for (const t of [k / steps, (k + 1) / steps]) {
+          for (let end = k; end <= k + 1; end++) {
+            const t = end / steps;
             const sag = 0.55 * 4 * t * (1 - t);
-            wires.push(pa[0] + (pb[0] - pa[0]) * t, pa[1] + (pb[1] - pa[1]) * t - sag, pa[2] + (pb[2] - pa[2]) * t);
+            lines.geometry.attributes.position.setXYZ(wireVertices++, pa[0] + (pb[0] - pa[0]) * t, pa[1] + (pb[1] - pa[1]) * t - sag, pa[2] + (pb[2] - pa[2]) * t);
           }
         }
       }
     }
     poles.count = np2;
     group.add(poles);
-    if (wires.length) {
-      const wg = new THREE.BufferGeometry();
-      wg.setAttribute("position", new THREE.Float32BufferAttribute(wires, 3));
-      group.add(new THREE.LineSegments(wg, this.wireMat));
+    if (wireVertices) {
+      publishGeometry(lines.geometry, wireVertices);
+      group.add(lines);
     }
 
     // a post on each side every 50 m, with a reflector facing the traffic (none where there's a rail)
     // (room past the four mandatory posts for the weathered markers)
-    const posts = new THREE.InstancedMesh(this.postGeo, this.postMat, 4 + familyCapacity("markers", CHUNK * STEP));
     posts.name = "delineators";
     posts.setColorAt(0, tint.setRGB(1, 1, 1));
-    const refl = new THREE.InstancedMesh(this.reflectorGeo, this.reflectorMat, 4);
     refl.name = "delineator reflectors";
-    const m4 = new THREE.Matrix4();
+    const m4 = slot.matrix;
     let n = 0;
     for (let i = 0; i < CHUNK; i += 25) {
       const p = road.at((i0 + i) * STEP, this.pt);
-      const [rx, rz] = rightOf(p.heading);
+      const rx = -Math.sin(p.heading), rz = Math.cos(p.heading);
       for (const side of [-1, 1] as const) {
         if (rails.has((i0 + i) * STEP, side)) continue;
         const d = side * (p.halfWidth! + 2.5);
@@ -2117,8 +2303,7 @@ export class World {
     }
     posts.count = refl.count = n;
     group.add(posts, refl);
-    const obstacles: number[] = [];
-    const acousticMatrix = new THREE.Matrix4();
+    const acousticMatrix = slot.matrix;
     for (const mesh of [poles, piers, railPosts, timberPosts, posts]) {
       for (let i = 0; i < mesh.count; i++) {
         mesh.getMatrixAt(i, acousticMatrix);
@@ -2129,37 +2314,49 @@ export class World {
       }
     }
     // what a wet road can mirror: the banks, bridges, barriers and posts, not the road or its flat markings
-    const reflected = group.children.filter((child, i) => child !== mesh && (i < details || i >= detailsEnd)
-      && child instanceof THREE.Mesh && child !== refl && child.material !== this.reflectorMat);
-    for (const child of reflected) child.layers.enable(REFLECTION_LAYER);
+    for (let i = 0; i < group.children.length; i++) {
+      const child = group.children[i];
+      if (child === mesh || (i >= details && i < detailsEnd) || !(child instanceof THREE.Mesh) || child === refl || child.material === this.reflectorMat) continue;
+      reflected.push(child);
+      child.layers.enable(REFLECTION_LAYER);
+    }
     group.userData.reflected = reflected;
-    group.userData.acoustics = new AcousticChunk(new Float32Array(deck), new Float32Array(cutting), new Float32Array(obstacles));
+    slot.acoustics.refresh();
+    group.userData.acoustics = slot.acoustics;
     const site: RoadsideSite = {
       at: (s) => road.at(s),
       bridge: elevated,
       barrier: (s, side) => s >= 0 && rails.has(s, side),
       clear,
       ground: groundAt,
-      terrain: (x, z) => this.footing.groundY(x, z).y,
+      terrain: this.terrainAt,
     };
     const start = i0 * STEP, end = (i0 + CHUNK) * STEP;
     const tier = decorTier(this.range.ring);
     const props = tier ? yield* roadsideSteps(this.land.seed, start, end, site, tier) : [];
     // nothing below yields, so an abandoned build never holds a pooled batch
+    for (const instance of slot.instances) publishInstances(instance);
     const old = this.chunks.get(c);
     if (old) this.evictChunk(c, old);
-    const decor = this.decor.build(group, start, end, props);
-    const markers = props.filter((p) => p.family === "markers").slice(0, posts.instanceMatrix.count - n);
-    if (markers.length) {
-      const write = propWriter(group.position);
-      markers.forEach((prop, i) => write(posts, n + i, prop));
-      const matrices = posts.instanceMatrix.array.slice(n * 16, (n + markers.length) * 16) as Float32Array;
-      const colors = posts.instanceColor!.array.slice(n * 3, (n + markers.length) * 3) as Float32Array;
-      // bounds cover the markers however many are showing
-      posts.count = n + markers.length;
+    const decor = this.decor.build(group, start, end, props, slot.writeProp);
+    const markers = slot.markers;
+    markers.stations.length = 0;
+    for (const prop of props) {
+      if (prop.family !== "markers") continue;
+      const index = markers.stations.length;
+      if (n + index >= posts.instanceMatrix.count) break;
+      slot.writeProp(posts, n + index, prop);
+      markers.stations.push(prop.s);
+      for (let k = 0; k < 16; k++) markers.matrices[index * 16 + k] = posts.instanceMatrix.array[(n + index) * 16 + k];
+      for (let k = 0; k < 3; k++) markers.colors[index * 3 + k] = posts.instanceColor!.array[(n + index) * 3 + k];
+    }
+    if (markers.stations.length) {
+      markers.base = n;
+      markers.lo = markers.nearLo = markers.nearHi = markers.hi = -1;
+      posts.count = n + markers.stations.length;
       posts.computeBoundingSphere();
       posts.count = n;
-      decor.push(decorBatch("markers", markers.map((p) => p.s), matrices, colors, posts, undefined, n));
+      decor.push(markers);
     }
     group.userData.decor = decor;
     group.userData.decorTier = tier;
@@ -2170,9 +2367,17 @@ export class World {
 
   dispose(): void {
     this.dropTileWorker();
-    this.tileWork = null;
-    this.farWork = null;
-    this.chunkWork = null;
+    this.cancelTile();
+    this.cancelFar();
+    this.cancelChunk();
+    for (const [c, group] of this.chunks) this.evictChunk(c, group);
+    this.roadPool.dispose();
+    for (const tile of this.tiles.values()) {
+      this.group.remove(tile.mesh);
+      this.tilePool.release(tile.mesh);
+    }
+    this.tiles.clear();
+    this.tilePool.dispose();
     this.group.remove(this.water.mesh);
     this.group.traverse((o) => {
       if (o instanceof THREE.InstancedMesh) o.dispose();

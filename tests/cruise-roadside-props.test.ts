@@ -223,7 +223,7 @@ function expectDecor(built: Built, carS: number, tier: number): Record<RoadsideF
 
 const familiesBuilt = (built: Built) => [...new Set(everyBatch(built).map((b) => b.family))].sort();
 const contents = (built: Built, c: number) => batchesOf(built.chunks.get(c)!)
-  .map((b) => [b.family, b.stations, Array.from(b.matrices.subarray(0, b.stations.length * 16))]);
+  .map((b) => [b.family, b.stations.slice(), Array.from(b.matrices.subarray(0, b.stations.length * 16))]);
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -276,7 +276,7 @@ describe("streamed decoration", () => {
       built.updateRoad(5000, true);
       built.updateRoad(0, true);
     }
-    expect(built.decor.created).toBeLessThanOrEqual(made + 4);
+    expect(built.decor.created).toBe(made);
     expect(built.decor.pooled).toBeLessThanOrEqual(48);
     expect(built.decor.created).toBeGreaterThan(0);
     world.dispose();
@@ -308,9 +308,11 @@ describe("streamed decoration", () => {
       built.buildChunk(3);
       return probe.mock.calls.length;
     };
+    const reserved = built.decor.pooled;
     const low = calls(RANGES.near);
     expect(batchesOf(built.chunks.get(3)!)).toEqual([]);
-    expect(built.decor.created).toBe(0);
+    expect(built.decor.created).toBe(reserved);
+    expect(built.decor.pooled).toBe(reserved);
     expect(calls(RANGES.extreme)).toBeGreaterThan(low);
     for (const [range, families] of [[RANGES.medium, ["stones"]], [RANGES.far, ["grates", "stones"]], [RANGES.extreme, ["grates", "markers", "stones"]]] as const) {
       world.setRange(range);
@@ -350,7 +352,10 @@ describe("streamed decoration", () => {
     built.updateRoad(3050, true);
     expect(everyBatch(built)).toEqual([]);
     const chunks = built.chunks.size;
-    const before = built.chunks.get(30);
+    const before = built.chunks.get(30)!;
+    // A later replacement can immediately reuse this group for another station.
+    const removed = vi.fn(() => before.parent);
+    before.addEventListener("removed", removed);
     world.setRange(RANGES.extreme);
     const stale = () => [28, 29, 30, 31, 32].filter((c) => built.chunks.get(c)!.userData.decorTier !== 3);
     for (let frame = 0; frame < 20_000 && stale().length; frame++) {
@@ -359,7 +364,8 @@ describe("streamed decoration", () => {
     }
     expect(stale()).toEqual([]);
     expect(built.chunks.get(30)).not.toBe(before);
-    expect(before!.parent).toBeNull();
+    expect(removed).toHaveReturnedWith(null);
+    before.removeEventListener("removed", removed);
     expectDecor(built, 3050, 3);
     // chunks far beyond the decoration are left until the car gets near them
     expect(built.chunks.get(44)!.userData.decorTier).toBe(0);

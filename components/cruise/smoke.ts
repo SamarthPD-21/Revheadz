@@ -1,3 +1,4 @@
+import { uploadUsed } from "../../lib/cruise/uploadRange";
 import * as THREE from "three";
 import type { Tier } from "../../lib/cruise/graphicsQuality";
 import { mulberry32 } from "../../lib/cruise/noise";
@@ -329,9 +330,9 @@ export class Smoke {
     }
     this.mesh.geometry.instanceCount = n;
     if (!n) return;
-    this.centres.needsUpdate = true;
-    this.data.needsUpdate = true;
-    this.tints.needsUpdate = true;
+    uploadUsed(this.centres, n);
+    uploadUsed(this.data, n);
+    uploadUsed(this.tints, n);
   }
 
   /** The daylight or moonlight on the puffs. */
