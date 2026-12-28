@@ -1,3 +1,4 @@
+import { gravelMask, sandMask } from "./surfaceContact";
 import { clamp, fbm, gradientNoise, lerp, smoothstep, type Noise2 } from "./noise";
 import { HIGHWAY_HALF, MAX_GRADE, Road, WATER_Y, STEP, type RoadPoint, roadHalfAt } from "./road";
 
@@ -231,7 +232,6 @@ export class Landscape {
     const sz = (this.hills(x, z + e) - base) / e;
     const across = Math.abs(earthworkHeight(raw, floor, roadDist + e, formation, true, offset) - earthworkHeight(raw, floor, roadDist - e, formation, true, offset)) / (2 * e);
     const slope = Math.max(Math.hypot(sx, sz) * blend, across);
-    void roadS;
     void signedDist;
 
     const dry = this.dryness(x, z);
@@ -246,9 +246,12 @@ export class Landscape {
     const snowLine = 290 + tint * 45;
     c = mix(c, SNOW, smoothstep(snowLine, snowLine + 25, y) * (1 - smoothstep(0.9, 1.4, slope)));
     // a strip of beach at the water's edge, darker where the water's wet it
-    c = mix(c, SAND, 1 - smoothstep(WATER_Y + 0.6, WATER_Y + 1.9, y));
+    c = mix(c, SAND, sandMask(y));
     c = mix(c, WET_SAND, 1 - smoothstep(WATER_Y - 0.2, WATER_Y + 0.5, y));
     c = mix(VERGE, c, smoothstep(HIGHWAY_HALF + 0.5, HIGHWAY_HALF + 5, roadDist));
+    const edge = roadDist - roadHalfAt(roadS);
+    const gravel = edge >= 0 ? gravelMask(edge) * (1 - sandMask(y)) : 0;
+    c = mix(c, mix(VERGE, ROCK, 0.48 + tint * 0.2), gravel);
 
     const forest = smoothstep(-0.02, 0.28, fbm(this.nForest, x / 520, z / 520, 2));
     const grove = smoothstep(-0.18, 0.32, this.nForest(x / 95 + 17, z / 95 - 43));

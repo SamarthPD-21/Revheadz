@@ -13,6 +13,11 @@ export interface TyreSound {
   joint?: number;
   /** What's under them. */
   surface: "road" | "loose" | "water";
+  /** Shared surface material id, and its tyre noise level, tone and settle time. */
+  material?: number;
+  surfaceGain?: number;
+  surfaceHz?: number;
+  surfaceAttack?: number;
 }
 
 /**
@@ -28,11 +33,15 @@ export class Ambience {
   private wind: { filter: BiquadFilterNode; gain: GainNode } | null = null;
   private rain: { gain: GainNode; spray: GainNode } | null = null;
   private master: GainNode | null = null;
-  private road: { drone: GainNode; droneF: BiquadFilterNode; crunch: GainNode; squeal: GainNode; squealF: BiquadFilterNode } | null = null;
+  private road: { drone: GainNode; droneF: BiquadFilterNode; crunch: GainNode; crunchF: BiquadFilterNode; squeal: GainNode; squealF: BiquadFilterNode } | null = null;
   private contact: { gain: GainNode; filter: BiquadFilterNode } | null = null;
   private whoosh: GainNode | null = null;
   private volume = 0.8;
   private noise: AudioBuffer | null = null;
+  /** Short swell when the tyres cross onto a new loose surface, decaying over a few frames. */
+  private surfaceTransient = 0;
+  private surfaceMaterial = 0;
+  private surfaceSoundAt = 0;
 
   /** True once the audio graph has been prepared. */
   get unlocked(): boolean {
@@ -135,7 +144,7 @@ export class Ambience {
     contactG.gain.value = 0;
     src(0.75).connect(contactF).connect(contactG).connect(this.master);
     this.contact = { gain: contactG, filter: contactF };
-    this.road = { drone: dg, droneF: df, crunch: cg, squeal: qg, squealF: qf };
+    this.road = { drone: dg, droneF: df, crunch: cg, crunchF: cf, squeal: qg, squealF: qf };
   }
 
   setVolume(v: number): void {
@@ -151,13 +160,30 @@ export class Ambience {
     if (road) {
       const moving = Math.min(1, speedKmh / 140);
       const onRoad = tyres.surface === "road";
+      const loose = tyres.surface === "loose";
+      const water = tyres.surface === "water";
       ramp(road.drone.gain, onRoad ? roadRoarGain(tyres.roadSurface ?? "aged", speedKmh) : 0.02 * moving, ctx, 0.15);
       ramp(road.droneF.frequency, roadRoarHz(tyres.roadSurface ?? "aged", speedKmh), ctx, 0.2);
-      ramp(road.crunch.gain, tyres.surface === "loose" ? looseTyreGain(speedKmh) : 0, ctx, 0.35);
+      // loose ground and water each have their own level, tone and settling time; a short,
+      // damped swell on entering them gives gravel its crunch and water its splash
+      const now = ctx.currentTime ?? 0;
+      const dt = Math.max(0, Math.min(0.25, now - (this.surfaceSoundAt ?? now)));
+      let transient = (this.surfaceTransient ?? 0) * (dt > 0 ? Math.exp(-dt / 0.08) : 1);
+      const material = tyres.material ?? this.surfaceMaterial ?? 0;
+      if ((loose || water) && material !== (this.surfaceMaterial ?? 0)) transient = Math.max(transient, 0.45);
+      this.surfaceTransient = transient;
+      this.surfaceMaterial = material;
+      this.surfaceSoundAt = now;
+      const settle = Math.min(0.4, Math.max(0.02, tyres.surfaceAttack ?? (water ? 0.08 : loose ? 0.16 : 0.3)));
+      const base = water ? looseTyreGain(speedKmh) * 1.15 : loose || tyres.surfaceGain ? looseTyreGain(speedKmh) : 0;
+      const level = Math.min(1.6, Math.max(0, tyres.surfaceGain ?? 1));
+      ramp(road.crunch.gain, base * level * (1 + transient * 0.8), ctx, settle);
+      const hz = water || loose || tyres.surfaceGain ? Math.min(4000, Math.max(160, tyres.surfaceHz ?? (water ? 1500 : 520))) : 520;
+      ramp(road.crunchF.frequency, hz * (1 + transient * 0.18), ctx, settle);
       // a squeal on tarmac only; it wavers in pitch as the tyres chatter
       const squeal = onRoad && speedKmh > 3 ? Math.min(1, tyres.slide * 1.3) : 0;
       ramp(road.squeal.gain, squeal * squeal * 0.9, ctx, 0.06);
-      ramp(road.squealF.frequency, 900 + 300 * tyres.slide + 60 * Math.sin(ctx.currentTime * 23), ctx, 0.05);
+      ramp(road.squealF.frequency, 900 + 300 * tyres.slide + 60 * Math.sin(now * 23), ctx, 0.05);
     }
     if (this.contact) {
       const contact = this.contact;
@@ -221,6 +247,9 @@ export class Ambience {
     this.road = null;
     this.whoosh = null;
     this.contact = null;
+    this.surfaceTransient = 0;
+    this.surfaceMaterial = 0;
+    this.surfaceSoundAt = 0;
     if (ctx && ctx.state !== "closed") void ctx.close();
   }
 }

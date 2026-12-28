@@ -39,7 +39,8 @@ import { CarReflections } from "./carEnvironment";
 import { Puffs } from "./particles";
 import { World, type Range } from "./world";
 import { ExhaustFlames, ExhaustSmoke, SkidMarks } from "./effects";
-import { Smoke, tyreSmokeAmount, tyreSmokeLook, tyreSmokeRate, type SmokeLook, type TyreState } from "./smoke";
+import { Smoke, surfaceSmokeLook, tyreSmokeAmount, tyreSmokeLook, tyreSmokeRate, type SmokeLook, type TyreState } from "./smoke";
+import { SURFACE_TIERS, emission, grass as grassSurface, gravel as gravelSurface, materials, sand as sandSurface, snow as snowSurface, road as tarmac } from "../../lib/cruise/surfaceContact";
 
 import { graphicsReport } from "./graphicsReport";
 import { GraphicsDiagnostics } from "../../lib/cruise/graphicsDiagnostics";
@@ -111,9 +112,13 @@ const srgbColor = (r: number, g: number, b: number) => new THREE.Color().setRGB(
 const tmpV = new THREE.Vector3();
 /** Tyre rubber on tarmac, and ruts torn into the ground. */
 const RUBBER = srgbColor(0.03, 0.03, 0.035);
-const RUT = srgbColor(0.16, 0.12, 0.08);
 const SPARK = srgbColor(1, 0.75, 0.35);
 const FUMES = srgbColor(0.62, 0.63, 0.66);
+const SPRAY = srgbColor(0.86, 0.9, 0.95);
+const MIST = srgbColor(0.72, 0.74, 0.78);
+const surfaceColor = (hex: number) => new THREE.Color().setHex(hex, THREE.SRGBColorSpace);
+const MARK_COLORS = materials.map((m) => (m === tarmac ? RUBBER : surfaceColor(m.mark)));
+const GRIT_COLORS = materials.map((m) => surfaceColor(m.color));
 const damp = (current: number, target: number, rate: number, dt: number) => current + (target - current) * (1 - Math.exp(-rate * dt));
 /** An angle brought into -π..π (for turning the short way round). */
 const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -196,16 +201,17 @@ export class CruiseScene {
   private readonly pivot = new THREE.Vector3();
   private flames!: ExhaustFlames;
   private readonly skids = new SkidMarks();
+  private surfaceTier = SURFACE_TIERS.medium;
+  private gritDue = 0;
+  private readonly surfaceLook: SmokeLook = { color: new THREE.Color(), opacity: 0, size: 0, life: 0 };
   private readonly rubberAt = new THREE.Vector3();
   private cameraRoof = 1.8;
   private readonly bonnetEye = new THREE.Vector3(1, 1.4, 0);
   private readonly rubberFwd = new THREE.Vector3();
-  private readonly puffFwd = new THREE.Vector3();
   private readonly puffAt = new THREE.Vector3();
   private readonly turned = new THREE.Vector3();
   private formula: boolean;
   private readonly puffs = new Puffs(700);
-  private puffDue = 0;
   private readonly smoke = new Smoke();
   private readonly exhaustSmoke = new ExhaustSmoke();
   private readonly smokeLook: SmokeLook = { color: new THREE.Color(), opacity: 0, size: 0, life: 0 };
@@ -485,6 +491,10 @@ export class CruiseScene {
     this.pose();
     this.camYaw = this.applied.yaw;
     this.world.progress = this.body.progress;
+    this.skids?.clear?.();
+    this.smoke?.clear?.();
+    this.puffs?.clear?.();
+    this.gritDue = 0;
   }
 
   /** Saved map tiles to use instead of building them. */
@@ -506,6 +516,10 @@ export class CruiseScene {
   /** Stands the car where it was just put back on the road, with the camera straight behind it. */
   private showReset(): void {
     this.cine = null;
+    this.skids?.clear?.();
+    this.smoke?.clear?.();
+    this.puffs?.clear?.();
+    this.gritDue = 0;
     this.place();
     this.camYaw = this.applied.yaw;
     this.placeCamera(0, this.camMode, 0, true);
@@ -607,7 +621,10 @@ export class CruiseScene {
     this.planarAllowed = g.planarReflections ?? false;
     this.mirrorWetRoad = g.tier === "ultra";
     this.post.configure(g);
-    this.smoke.setTier(g.tier ?? "medium");
+    const tier = g.tier ?? "medium";
+    this.smoke?.setTier?.(tier);
+    this.skids?.setTier?.(tier);
+    this.surfaceTier = SURFACE_TIERS[tier];
     // the light is worked out again next frame (shadows and glow go with it)
     this.lastHour = NaN;
   }
@@ -810,9 +827,11 @@ export class CruiseScene {
     if (this.shakeAllowed) this.camera.rotateX((drive.shiftImpulse ?? 0) * 0.004);
     this.updateRain(this.weather.snow || this.weather.rain, v, heading);
     this.world.animate(this.time, look.weather === "changing" ? this.weather.cloud * 0.3 + this.weather.rain * 0.7 : look.weather === "rain" ? 1 : look.weather === "fog" ? 0.25 : 0);
+    this.carRoot.updateMatrixWorld(true);
     this.kickUp(dt, v);
     this.smokeUp(dt, v, drive);
     this.flames.update(dt, this.time, Math.abs(v));
+    this.skids.setTime(this.time);
     this.layRubber(v, drive);
     // (not with the rest of the car's step: the world, updated above, is laid out from the closed line as it was)
     this.body.followProgress(dt, v, (drive.reverse ? -1 : 1) * (drive.speedKmh < 0 ? -1 : 1));
@@ -935,80 +954,171 @@ export class CruiseScene {
   }
 
   /**
-   * Skid marks under any tyre that's sliding: the driven ones when they spin, the rears in a
-   * drift, all four when the brakes lock. Black rubber on the road, dark ruts off it.
+   * Tracks under any tyre that is sliding or spinning: black rubber on the road, ruts on loose
+   * ground and lighter rolling tracks on sand and snow.
    */
   private layRubber(v: number, drive: Drive) {
-    if (this.body.airborne) return;
-    const f = this.body.footing;
-    const onRoad = !f || f.road;
-    const ground = onRoad ? RUBBER : RUT;
-    const rearSlide = Math.max(0, this.body.slide - 0.25) / 0.75;
-    const at = this.rubberAt;
+    const contacts = this.body.contacts;
+    const samples = contacts.surfaces;
+    const loads = contacts.load;
+    const spots = this.body.wheelSpots;
+    const wheels = this.car.wheels;
+    const airborne = this.body.airborne;
     const fwd = this.rubberFwd.set(Math.cos(this.applied.yaw), 0, Math.sin(this.applied.yaw));
-    this.car.wheels.forEach((w, i) => {
+    const at = this.rubberAt;
+    const rearSlide = Math.max(0, this.body.slide - 0.25) / 0.75;
+    const bike = this.body.chassis.bike;
+    for (let i = 0; i < wheels.length; i++) {
+      const w = wheels[i];
+      const sample = samples && i < samples.length ? samples[i] : null;
+      const footing = sample ? sample.footing : this.body.footing;
+      const loaded = !airborne && !(loads && i < loads.length && loads[i] <= 0.5) && spots.length > i;
+      if (!loaded || (footing && footing.depth > 0.05)) {
+        this.skids.lift(i);
+        continue;
+      }
+      const mat = sample ? sample.material : tarmac;
       const driven = w.front ? this.body.chassis.rearDrive < 1 : true;
       const locked = drive.locked && (!drive.handbrake || !w.front || drive.brake > 0);
       let amount = Math.max(locked ? 0.9 : 0, w.front ? rearSlide * 0.35 : rearSlide, driven ? Math.max(0, this.body.spin - 0.15) * 1.4 : 0);
       if (v < 0.5 && this.body.spin < 0.2) amount = 0;
-      if (f && f.depth > 0.05) amount = 0; // nothing to mark under water
+      const rolling = mat === sandSurface || mat === snowSurface;
+      if (rolling && v > 0.8) amount = Math.max(amount, 0.1 + Math.min(0.22, v / 42));
+      amount = Math.min(1, amount * Math.sqrt(contacts.share[i] * wheels.length));
       w.node.getWorldPosition(at);
-      at.y = this.probe.at(at.x, at.z).y;
-      this.skids.lay(i, at, fwd, this.body.chassis.bike ? 0.12 : 0.22, Math.min(1, amount), ground);
-    });
+      at.y = footing ? footing.y : at.y - w.r;
+      const color = MARK_COLORS[mat.id] ?? RUBBER;
+      const width = (bike ? 0.12 : 0.22) * (mat === tarmac ? 1 : 0.85 + 0.3 * mat.rut);
+      this.skids.lay(i, at, fwd, width, amount, color, mat.id, mat.track, mat.rut);
+    }
   }
 
-  /** What the rear wheels throw up: dust off the road, spray in water, a mist on wet tarmac. */
+  /**
+   * What the loaded tyres throw up: suspended dust, powder, spray or wet-road mist into the soft
+   * smoke pool, and heavier ballistic grit into the particle pool on gravel, sand and snow.
+   */
   private kickUp(dt: number, v: number) {
-    if (this.body.airborne) return;
-    const f = this.body.footing;
-    let kind: "dust" | "spray" | "mist" | null = null;
-    const spin = this.body.spin;
-    if (f && f.depth > 0.05 && (v > 1 || spin > 0.2)) kind = "spray";
-    else if (f && !f.road && (v > 2 || spin > 0.2)) kind = "dust";
-    else if (this.atmo.light.wet > 0 && v > 12) kind = "mist";
-    if (!kind) {
-      this.puffDue = 0;
+    const surface = this.body.surface;
+    const contacts = this.body.contacts;
+    const samples = contacts.surfaces;
+    const loads = contacts.load;
+    const wheels = this.car.wheels;
+    if (surface.airborne || !samples || !samples.length) {
+      this.gritDue = 0;
       return;
     }
-    // spinning wheels throw it up even standing still
-    const rate = (kind === "spray" ? 1.5 : kind === "dust" ? 0.9 : 0.35) * Math.max(v, spin * 20);
-    this.puffDue += rate * dt * (kind === "mist" ? this.weather.wet : kind === "dust" ? 1 - this.weather.wet * 0.8 : 1);
-    if (this.puffDue < 1) return;
-    const color =
-      kind === "dust"
-        ? srgbColor(0.3, 0.24, 0.16).lerp(srgbColor(0.74, 0.64, 0.46), f?.dry ?? 0.5)
-        : kind === "spray"
-          ? srgbColor(0.86, 0.9, 0.95)
-          : srgbColor(0.72, 0.74, 0.78);
-    const [life, size, opacity, lift] =
-      kind === "dust" ? [1.7, 0.7, 0.35 + 0.3 * (f?.dry ?? 0.5), 1.4] : kind === "spray" ? [0.9, 0.5, 0.6, 3] : [0.8, 0.9, 0.16, 0.6];
-    this.carRoot.updateMatrixWorld(true);
-    const fwd = this.puffFwd.set(1, 0, 0).transformDirection(this.carRoot.matrixWorld);
+    const tier = this.surfaceTier;
+    const wet = this.weather.wet;
+    const spin = this.body.spin;
+    const slide = this.body.slide;
+    const strength = Math.max(v / 18, spin, slide * 0.8);
+    const fx = Math.cos(this.applied.yaw), fz = Math.sin(this.applied.yaw);
+    const grade = this.body.grade;
+    const gx = fx * grade, gz = fz * grade;
     const at = this.puffAt;
-    while (this.puffDue >= 1) {
-      this.puffDue -= 1;
-      for (const w of this.car.wheels) {
-        if (w.front) continue;
+    const wheelsCount = Math.min(wheels.length, samples.length);
+    for (let i = 0; i < wheelsCount; i++) {
+      const w = wheels[i];
+      if (loads[i] <= 0.5) continue;
+      const load = Math.min(1.5, contacts.share[i] * wheelsCount) * (w.front ? 0.35 : 0.8);
+      const sample = samples[i];
+      const mat = sample.material;
+      const footing = sample.footing;
+      if (footing.depth > 0.05) {
+        if (!(v > 1 || spin > 0.2)) continue;
+        const rate = load * 1.5 * Math.max(v, spin * 20) * tier.dust * 0.55;
+        const count = this.smoke.spendSurface(i, rate, dt);
+        if (!count) continue;
+        const look = surfaceSmokeLook(mat, wet, this.surfaceLook);
         w.node.getWorldPosition(at);
-        const r = () => (this.rand() - 0.5) * 2;
-        this.puffs.emit(at.x + r() * 0.2, at.y - w.r * 0.6, at.z + r() * 0.2, -fwd.x * v * 0.12 + r(), lift * (0.6 + this.rand() * 0.6), -fwd.z * v * 0.12 + r(), life * (0.7 + this.rand() * 0.6), size, color, opacity);
+        const ground = footing.y + footing.depth;
+        for (let k = 0; k < count; k++) {
+          const r = this.rand;
+          this.smoke.emit(
+            at.x + (r() - 0.5) * 0.5, ground + 0.1 + r() * 0.2, at.z + (r() - 0.5) * 0.5,
+            -fx * v * 0.16 + (r() - 0.5) * 2.4, 1.4 + r() * 2.4, -fz * v * 0.16 + (r() - 0.5) * 2.4,
+            look.life * (0.7 + r() * 0.5), look.size * (0.8 + r() * 0.4), look.opacity * (0.6 + 0.4 * Math.min(1, v / 18)),
+            look.color, ground, gx, gz,
+          );
+        }
+        continue;
+      }
+      if (mat === tarmac) {
+        if (!(this.atmo.light.wet > 0.05 && v > 12)) continue;
+        const rate = load * 0.35 * v * tier.dust * Math.max(0.15, wet);
+        const count = this.smoke.spendSurface(i, rate, dt);
+        if (!count) continue;
+        w.node.getWorldPosition(at);
+        const ground = footing.y;
+        for (let k = 0; k < count; k++) {
+          const r = this.rand;
+          this.smoke.emit(
+            at.x + (r() - 0.5) * 0.4, ground + 0.12 + r() * 0.15, at.z + (r() - 0.5) * 0.4,
+            -fx * v * 0.12 + (r() - 0.5) * 1.3, 0.5 + r() * 0.7, -fz * v * 0.12 + (r() - 0.5) * 1.3,
+            0.8 * (0.7 + r() * 0.5), 0.9 * (0.8 + r() * 0.4), 0.16 * (0.6 + 0.4 * Math.min(1, v / 20)),
+            MIST, ground, gx, gz,
+          );
+        }
+        continue;
+      }
+      const plume = emission(load, false, footing.depth > 0 ? 1 : wet, mat);
+      const active = v > 1.2 || spin > 0.15 || slide > 0.3;
+      if (!active || plume <= 0) {
+        this.gritDue *= 0.8;
+        continue;
+      }
+      const coeff = mat === grassSurface ? 0.45 : mat === gravelSurface ? 0.35 : mat === sandSurface ? 0.9 : mat === snowSurface ? 0.6 : 0.9;
+      const rate = coeff * (0.45 + Math.min(1.2, strength * 1.7)) * 30 * plume * tier.dust;
+      const count = this.smoke.spendSurface(i, rate, dt);
+      w.node.getWorldPosition(at);
+      const ground = footing.y;
+      if (count) {
+        const look = surfaceSmokeLook(mat, wet, this.surfaceLook);
+        const lift = mat === snowSurface ? 1.7 : mat === sandSurface ? 1.2 : mat === gravelSurface ? 0.8 : 1.1;
+        for (let k = 0; k < count; k++) {
+          const r = this.rand;
+          this.smoke.emit(
+            at.x + (r() - 0.5) * 0.4, ground + 0.1 + r() * 0.25, at.z + (r() - 0.5) * 0.4,
+            -fx * v * 0.13 + (r() - 0.5) * 1.7, lift * (0.5 + r() * 0.7), -fz * v * 0.13 + (r() - 0.5) * 1.7,
+            look.life * (0.7 + r() * 0.55), look.size * (0.75 + r() * 0.45),
+            look.opacity * (0.55 + 0.45 * Math.min(1, strength)), look.color, ground, gx, gz,
+          );
+        }
+      }
+      const heavy = mat === gravelSurface || mat === sandSurface || mat === snowSurface;
+      if (heavy && tier.grit > 0) {
+        const gritRate = coeff * (0.4 + Math.min(1.5, strength * 2)) * 26 * plume * tier.grit;
+        this.gritDue += gritRate * dt;
+        if (this.gritDue > 12) this.gritDue = 12;
+        const grain = (mat === gravelSurface ? 0.05 : mat === sandSurface ? 0.032 : 0.058) * tier.gritSize;
+        const gritColor = GRIT_COLORS[mat.id] ?? SPRAY;
+        const floor = ground;
+        while (this.gritDue >= 1) {
+          this.gritDue -= 1;
+          const r = this.rand;
+          this.puffs.emit(
+            at.x + (r() - 0.5) * 0.35, ground + 0.06 + r() * 0.1, at.z + (r() - 0.5) * 0.35,
+            -fx * v * 0.22 + (r() - 0.5) * 2.6, 1.4 + r() * 2.6 + strength,
+            -fz * v * 0.22 + (r() - 0.5) * 2.6,
+            0.45 + r() * 0.45, grain * (0.65 + r() * 0.7), gritColor, 0.85, 9.81, 0.32, floor, 0.12, 0.5,
+          );
+        }
       }
     }
   }
 
-  /** Smoke off any tyre that's slipping on the road, and from the exhausts. */
+  /** Smoke off any loaded tyre slipping on the road, and from the exhausts. */
   private smokeUp(dt: number, v: number, drive: Drive): void {
-    this.carRoot.updateMatrixWorld(true);
     const travel = drive.reverse ? -1 : 1;
     const fx = Math.cos(this.applied.yaw), fz = Math.sin(this.applied.yaw);
     const grade = this.body.grade;
     const gx = fx * grade, gz = fz * grade;
     const rand = this.smokeRand;
     const at = this.smokeAt;
-    const f = this.body.footing;
-    // off the road the wheels throw dust or water instead
-    if (!this.body.airborne && (!f || (f.road && f.depth <= 0.05))) {
+    const samples = this.body.contacts.surfaces;
+    const loads = this.body.contacts.load;
+    const airborne = this.body.airborne;
+    if (!airborne && samples) {
       const tyre = this.tyre;
       tyre.slide = this.body.slide;
       tyre.spin = this.body.spin;
@@ -1018,19 +1128,22 @@ export class CruiseScene {
       tyre.speed = v;
       const look = tyreSmokeLook(Math.max(this.weather.wet, this.snowCover), this.smokeLook);
       const wheels = this.car.wheels;
-      for (let i = 0; i < wheels.length; i++) {
+      const count = Math.min(wheels.length, samples.length);
+      for (let i = 0; i < count; i++) {
         const w = wheels[i];
+        if (loads && i < loads.length && loads[i] <= 0.5) continue;
+        const sample = samples[i];
+        if (sample.footing.depth > 0.05 || sample.loose || sample.material !== tarmac) continue;
         const wheel = this.smokeWheel;
         wheel.front = w.front;
         wheel.driven = !w.front || this.body.chassis.rearDrive < 1;
         const amount = tyreSmokeAmount(wheel, tyre);
-        let count = this.smoke.spend(i, tyreSmokeRate(amount, v), dt);
-        if (!count) continue;
+        const owed = this.smoke.spend(i, tyreSmokeRate(amount, v), dt);
+        if (!owed) continue;
         w.node.getWorldPosition(at);
         const ground = at.y - w.r;
         const carried = v * travel * 0.3 - (wheel.driven ? tyre.spin * travel * 2.5 : 0);
-        while (count--) {
-          // strung out along the road just covered, so it doesn't come out in clumps
+        for (let k = 0; k < owed; k++) {
           const back = v * travel * dt * rand();
           this.smoke.emit(
             at.x - fx * back + (rand() - 0.5) * 0.3, ground + look.size * 0.3, at.z - fz * back + (rand() - 0.5) * 0.3,
@@ -1048,9 +1161,11 @@ export class CruiseScene {
       const away = this.smokeAway;
       const carried = v * travel * 0.35;
       for (let i = 0; i < exhausts.length; i++) {
+        const owed = this.smoke.spendExhaust(i, fumes / Math.max(dt, 1e-4), dt);
+        if (!owed) continue;
         at.copy(exhausts[i].position).applyMatrix4(matrix);
         away.copy(exhausts[i].direction).transformDirection(matrix);
-        for (let k = 0; k < fumes; k++) {
+        for (let k = 0; k < owed; k++) {
           this.smoke.emit(
             at.x, at.y, at.z,
             away.x * 1.4 + fx * carried + (rand() - 0.5) * 0.3, away.y * 1.4 + 0.15, away.z * 1.4 + fz * carried + (rand() - 0.5) * 0.3,

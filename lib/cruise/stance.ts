@@ -1,3 +1,4 @@
+import { contact, type Contact } from "./surfaceContact";
 import type { Footing } from "./ground";
 import type { Chassis } from "./handling";
 import { WATER_Y } from "./road";
@@ -19,6 +20,7 @@ export interface WheelSpot {
 
 /** The ground under each wheel and what its suspension is doing, in the wheels' own order. Reused each step. */
 export interface WheelContacts extends WheelSamples {
+  surfaces: Contact[];
   /** m. */
   height: Float64Array;
   /** The small bumps on top of that, m; 0 on the road. */
@@ -94,7 +96,6 @@ const front = group();
 const rear = group();
 const left = group();
 const right = group();
-const footing: Footing = { y: 0, road: false, s: 0, d: 0, dry: 0, depth: 0 };
 const suspensionInput: SuspensionStep = { baseY: 0, tiltP: 0, tiltR: 0, dt: 0 };
 const landing: Landing = { jolt: 0, share: 1, strength: 0 };
 
@@ -123,6 +124,7 @@ export function wheelSpots(wheels: readonly { front: boolean; r: number; node: {
 }
 
 export const wheelContacts = (wheels: number): WheelContacts => ({
+  surfaces: Array.from({ length: wheels }, contact),
   height: new Float64Array(wheels), rough: new Float64Array(wheels),
   compression: new Float64Array(wheels), velocity: new Float64Array(wheels),
   spring: new Float64Array(wheels), damping: new Float64Array(wheels),
@@ -179,7 +181,10 @@ export function stepStance(state: Stance, contacts: WheelContacts, car: Readonly
     const { x, z } = spots[i];
     const wx = car.x + c * x - sn * z;
     const wz = car.z + sn * x + c * z;
-    const ground = probe.at(wx, wz, footing);
+    const sample = contacts.surfaces[i];
+    sample.x = wx; sample.z = wz;
+    const ground = probe.at(wx, wz, sample.footing);
+    if (ground !== sample.footing) Object.assign(sample.footing, ground);
     const h = height[i] = ground.y;
     const bumps = rough[i] = ground.road ? 0 : roughHeight(wx, wz, ground.dry) * moving;
     add(spots[i].front ? front : rear, h, bumps, z);

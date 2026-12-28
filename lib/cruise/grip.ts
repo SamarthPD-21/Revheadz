@@ -1,8 +1,11 @@
 import { roadPuddle, wetGrip } from "./forecast";
 import type { Footing } from "./ground";
 import { surfaceGrip, type Chassis } from "./handling";
-import { snowfallGrip, winterGrip } from "./seasons";
+import { classify, contact, edgeOf, roadEdgeWeight, type Contact } from "./surfaceContact";
 import { bumpContact } from "./suspension";
+
+/** Reused sample for callers that only want the ground record, not a wheel's classification. */
+const scratch = contact();
 
 /** The weather and season as the tyres feel them. */
 export interface GripConditions {
@@ -30,19 +33,27 @@ function set(out: Ground, name: string, mu: number, loose: boolean): Ground {
 }
 
 /** The surface at (x, z), written into `out`. With no footing yet it's dry tarmac. */
-export function groundUnder(footing: Readonly<Footing> | null, chassis: Readonly<Chassis>, x: number, z: number, conditions: Readonly<GripConditions>, out: Ground): Ground {
+export function groundUnder(footing: Readonly<Footing> | null, chassis: Readonly<Chassis>, x: number, z: number, conditions: Readonly<GripConditions>, out: Ground, sample: Contact = scratch): Ground {
   if (!footing) return set(out, "Tarmac", 1, false);
-  const { road, depth, dry } = footing;
-  if (depth > 0.05) return set(out, "Water", 0.35, true);
-  if (conditions.winter) return set(out, road ? "Packed snow / ice" : "Loose snow", winterGrip(chassis.offRoad, road, x, z) * snowfallGrip(conditions.snowCover), !road);
-  if (road) return set(out, conditions.lightWet > 0.05 ? "Wet tarmac" : "Tarmac", 1, false);
-  // grass grips better than loose dry dirt and sand
-  return dry > 0.6 ? set(out, "Dirt", 0.55, true) : set(out, "Grass", 0.64 - 0.1 * dry, true);
+  sample.x = x; sample.z = z;
+  classify(sample, footing, conditions.winter, conditions.snowCover, chassis.offRoad);
+  if (sample.name === "Tarmac" && conditions.lightWet > 0.05) sample.name = "Wet tarmac";
+  return set(out, sample.name, sample.mu, sample.loose);
 }
 
 /** Grip under this car's tyres: the surface's, times what its tyres make of it. */
 export function gripUnder(ground: Readonly<Ground>, footing: Readonly<Footing> | null, chassis: Readonly<Chassis>, x: number, z: number, conditions: Readonly<GripConditions>, airborne: boolean, heaveVelocity: number, speed: number): number {
   if (airborne) return 0.02; // nothing to grip in the air: the wheels spin free
   const standing = footing?.road ? roadPuddle(conditions.wet, x, z) : footing?.depth ?? 0;
-  return surfaceGrip(chassis, ground.mu, ground.loose) * wetGrip(conditions.wet, ground.loose, standing) * bumpContact(heaveVelocity, speed);
+  const bump = bumpContact(heaveVelocity, speed);
+  if (footing && !footing.road && footing.depth <= 0.05 && !conditions.winter) {
+    const edge = edgeOf(footing);
+    const on = edge >= 0 ? roadEdgeWeight(edge) : 0;
+    if (on > 0) {
+      const paved = surfaceGrip(chassis, on, false) * wetGrip(conditions.wet, false, standing);
+      const loose = surfaceGrip(chassis, Math.max(0, ground.mu - on), true) * wetGrip(conditions.wet, true, standing);
+      return (paved + loose) * bump;
+    }
+  }
+  return surfaceGrip(chassis, ground.mu, ground.loose) * wetGrip(conditions.wet, ground.loose, standing) * bump;
 }

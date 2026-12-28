@@ -1,3 +1,4 @@
+import { dirt, grass } from "../lib/cruise/surfaceContact";
 import { describe, expect, it } from "vitest";
 import { brakeLimit, chassisOf, looseResistance, stepHandling, surfaceGrip, tractionLimit, type Chassis, type Motion } from "../lib/cruise/handling";
 import { bumpContact, cameraSway, roughHeight, stepSpring } from "../lib/cruise/suspension";
@@ -37,7 +38,7 @@ function stop(id: string, loose: boolean) {
   for (let i = 0; i < 30 / STEP && sim.state.speedKmh > 0; i++) {
     const before = sim.state.speedKmh / 3.6;
     sim.input.brakeGrip = brakeLimit(c, surfaceGrip(c, loose ? 0.55 : 1, loose), before);
-    sim.input.resist = loose ? 0.07 * 9.81 * c.massKg * Math.min(1, before * 3.6 / 15) + looseResistance(c, 1, before) : 0;
+    sim.input.resist = loose ? looseResistance(c.massKg, dirt.drag, before * 3.6) : 0;
     sim.step(STEP);
     distance += (before + sim.state.speedKmh / 3.6) * 0.5 * STEP;
   }
@@ -71,8 +72,8 @@ describe("loose ground", () => {
   });
   it("loose ground scrubs speed and produces more wheelspin under power", () => {
     const c = chassis("ferrari_f40");
-    expect(looseResistance(c, 1, 16)).toBeGreaterThan(looseResistance(c, 0, 16));
-    expect(looseResistance(c, 1, 0)).toBe(0);
+    expect(looseResistance(c.massKg, dirt.drag, 16)).toBeGreaterThan(looseResistance(c.massKg, grass.drag, 16));
+    expect(looseResistance(c.massKg, dirt.drag, 0)).toBe(0);
     const spin = (loose: boolean) => {
       const cfg = cfgOf("ferrari_f40");
       const sim = new Simulation(cfg, () => 0.5);

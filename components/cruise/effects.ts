@@ -1,75 +1,164 @@
 import * as THREE from "three";
 import { emitAdditive, preserveSignal } from "./emissiveBloom";
+import type { Tier } from "../../lib/cruise/graphicsQuality";
+import { SURFACE_TIERS } from "../../lib/cruise/surfaceContact";
 
 /**
- * Skid marks: dark rubber left on the road where a tyre slides or spins (or ruts torn in the
- * ground off it). Each tyre lays a ribbon of quads behind it while it's sliding; they're kept
- * in one ring of segments, so the oldest fade out of existence as new ones are laid.
+ * Skid marks: dark rubber left on the road where a tyre slides or spins, and ruts or light
+ * tracks torn into loose ground. Each tyre lays a ribbon of quads behind it while it is
+ * marking; they are kept in one ring of segments, each with its creation time and lifetime so
+ * the shader fades old tracks out.
  */
 export class SkidMarks {
   readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   private readonly max: number;
   private readonly pos: Float32Array;
   private readonly col: Float32Array;
+  private readonly track: Float32Array;
+  private readonly timeUniform = { value: 0 };
   private next = 0;
   private filled = 0;
-  /** Where each tyre's ribbon last reached, and how dark it was there (null: not laying one). */
-  private readonly last = new Map<number, { l: THREE.Vector3; r: THREE.Vector3; a: number } | null>();
+  private time = 0;
+  private lifeScale = SURFACE_TIERS.medium.trackLife;
+  private widthScale = SURFACE_TIERS.medium.trackWidth;
+  private step = SURFACE_TIERS.medium.trackStep;
+  private readonly lastL = new Float32Array(8 * 3);
+  private readonly lastR = new Float32Array(8 * 3);
+  private readonly lastA = new Float32Array(8);
+  private readonly active = new Uint8Array(8);
 
   constructor(segments = 3000) {
     this.max = segments;
     this.pos = new Float32Array(segments * 4 * 3);
     this.col = new Float32Array(segments * 4 * 4);
+    this.track = new Float32Array(segments * 4 * 4);
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
     g.setAttribute("color", new THREE.BufferAttribute(this.col, 4).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute("aTrack", new THREE.BufferAttribute(this.track, 4).setUsage(THREE.DynamicDrawUsage));
     const idx = new Uint32Array(segments * 6);
-    for (let i = 0; i < segments; i++) idx.set([i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3], i * 6);
+    for (let i = 0; i < segments; i++) {
+      const a = i * 4;
+      const k = i * 6;
+      idx[k] = a; idx[k + 1] = a + 1; idx[k + 2] = a + 2;
+      idx[k + 3] = a; idx[k + 4] = a + 2; idx[k + 5] = a + 3;
+    }
     g.setIndex(new THREE.BufferAttribute(idx, 1));
     g.setDrawRange(0, 0);
-    this.mesh = new THREE.Mesh(
-      g,
-      new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }),
-    );
+    const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+    material.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = this.timeUniform;
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", "#include <common>\nattribute vec4 aTrack;\nvarying vec4 vTrack;")
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\nvTrack = aTrack;");
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", "#include <common>\nuniform float uTime;\nvarying vec4 vTrack;")
+        .replace("#include <color_fragment>", "#include <color_fragment>\nfloat trackAge = uTime - vTrack.x;\ndiffuseColor.a *= 1.0 - smoothstep(vTrack.y * 0.55, vTrack.y, trackAge);");
+    };
+    material.customProgramCacheKey = () => "cruise-skid-track-fade";
+    this.mesh = new THREE.Mesh(g, material);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 1;
   }
 
+  /** Shader clock and birth time for newly laid tracks, s. */
+  setTime(time: number): void {
+    this.time = time;
+    this.timeUniform.value = time;
+  }
+
+  /** Tier scaling for track lifetime, segment spacing and width. */
+  setTier(tier: Tier): void {
+    const { trackLife, trackStep, trackWidth } = SURFACE_TIERS[tier];
+    this.lifeScale = trackLife;
+    this.step = trackStep;
+    this.widthScale = trackWidth;
+  }
+
+  /** Lifts one tyre's ribbon so the next mark starts a fresh strip. */
+  lift(tyre: number): void {
+    if (tyre >= 0 && tyre < 8) this.active[tyre] = 0;
+  }
+
+  /** Drops every mark and breaks every ribbon, for a reset, restore or teleport. */
+  clear(): void {
+    this.next = 0;
+    this.filled = 0;
+    this.active.fill(0);
+    this.mesh.geometry.setDrawRange(0, 0);
+  }
+
   /**
-   * A tyre at `at` (on the ground), heading along `fwd`, `width` wide, sliding this hard (0-1;
-   * 0 lifts the ribbon). `ground` is the colour of what it marks.
+   * A tyre at `at` (on the ground), heading along `fwd`, `width` wide, marking this hard (0-1;
+   * 0 lifts the ribbon). `ground` is the colour of what it marks. `surfaceId` and `life` feed
+   * the fade shader; `rut` (0-1) is stored with the segment as well.
    */
-  lay(tyre: number, at: THREE.Vector3, fwd: THREE.Vector3, width: number, amount: number, ground: THREE.Color): void {
-    const prev = this.last.get(tyre) ?? null;
+  lay(tyre: number, at: THREE.Vector3, fwd: THREE.Vector3, width: number, amount: number, ground: THREE.Color, surfaceId = 0, life = 14, rut = 1): void {
+    if (tyre < 0 || tyre >= 8) return;
     if (amount < 0.05) {
-      this.last.set(tyre, null);
+      this.active[tyre] = 0;
       return;
     }
-    const side = new THREE.Vector3(-fwd.z, 0, fwd.x).multiplyScalar(width / 2);
-    const l = at.clone().add(side);
-    const r = at.clone().sub(side);
-    l.y += 0.02;
-    r.y += 0.02;
-    const a = Math.min(0.75, amount * 0.85);
-    if (!prev) {
-      this.last.set(tyre, { l, r, a });
+    const half = width * this.widthScale * 0.5;
+    const sx = -fwd.z * half;
+    const sz = fwd.x * half;
+    const lx = at.x + sx, ly = at.y + 0.02, lz = at.z + sz;
+    const rx = at.x - sx, rz = at.z - sz;
+    const a = Math.min(0.75, amount * rut * 0.85);
+    const o = tyre * 3;
+    const L = this.lastL, R = this.lastR;
+    if (!this.active[tyre]) {
+      this.active[tyre] = 1;
+      L[o] = lx; L[o + 1] = ly; L[o + 2] = lz;
+      R[o] = rx; R[o + 1] = ly; R[o + 2] = rz;
+      this.lastA[tyre] = a;
       return;
     }
-    // a new segment every 25 cm or so
-    if (prev.l.distanceToSquared(l) < 0.06) return;
+    const dx = L[o] - lx, dz = L[o + 2] - lz;
+    const dist = dx * dx + dz * dz;
+    if (dist < this.step * this.step) return;
+    if (dist > 144) {
+      // a teleport or reset: start a new strip instead of stretching a quad across the world
+      L[o] = lx; L[o + 1] = ly; L[o + 2] = lz;
+      R[o] = rx; R[o + 1] = ly; R[o + 2] = rz;
+      this.lastA[tyre] = a;
+      return;
+    }
     const i = this.next;
     this.next = (this.next + 1) % this.max;
     const p = this.pos;
-    const corners = [prev.l, prev.r, r, l];
-    corners.forEach((v, k) => p.set([v.x, v.y, v.z], (i * 4 + k) * 3));
-    const alphas = [prev.a, prev.a, a, a];
-    alphas.forEach((al, k) => this.col.set([ground.r, ground.g, ground.b, al], (i * 4 + k) * 4));
-    const g = this.mesh.geometry;
+    const c = this.col;
+    const t = this.track;
+    const prevA = this.lastA[tyre];
+    let k = i * 12;
+    p[k] = L[o]; p[k + 1] = L[o + 1]; p[k + 2] = L[o + 2];
+    k += 3;
+    p[k] = R[o]; p[k + 1] = R[o + 1]; p[k + 2] = R[o + 2];
+    k += 3;
+    p[k] = rx; p[k + 1] = ly; p[k + 2] = rz;
+    k += 3;
+    p[k] = lx; p[k + 1] = ly; p[k + 2] = lz;
+    const r = ground.r, g = ground.g, b = ground.b;
+    k = i * 16;
+    c[k] = r; c[k + 1] = g; c[k + 2] = b; c[k + 3] = prevA;
+    c[k + 4] = r; c[k + 5] = g; c[k + 6] = b; c[k + 7] = prevA;
+    c[k + 8] = r; c[k + 9] = g; c[k + 10] = b; c[k + 11] = a;
+    c[k + 12] = r; c[k + 13] = g; c[k + 14] = b; c[k + 15] = a;
+    const lifeS = (life * this.lifeScale);
+    k = i * 16;
+    for (let v = 0; v < 4; v++) {
+      const j = k + v * 4;
+      t[j] = this.time; t[j + 1] = lifeS; t[j + 2] = surfaceId; t[j + 3] = rut;
+    }
+    L[o] = lx; L[o + 1] = ly; L[o + 2] = lz;
+    R[o] = rx; R[o + 1] = ly; R[o + 2] = rz;
+    this.lastA[tyre] = a;
+    const geo = this.mesh.geometry;
     this.filled = Math.min(this.max, this.filled + 1);
-    g.setDrawRange(0, this.filled * 6);
-    g.attributes.position.needsUpdate = true;
-    g.attributes.color.needsUpdate = true;
-    this.last.set(tyre, { l, r, a });
+    geo.setDrawRange(0, this.filled * 6);
+    geo.attributes.position.needsUpdate = true;
+    geo.attributes.color.needsUpdate = true;
+    geo.attributes.aTrack.needsUpdate = true;
   }
 
   dispose(): void {

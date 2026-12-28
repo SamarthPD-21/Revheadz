@@ -1,4 +1,5 @@
-import { Group, PerspectiveCamera, Quaternion, Scene, Vector3 } from "three";
+import { Color, Group, PerspectiveCamera, Quaternion, Scene, Vector3 } from "three";
+import { SURFACE_TIERS } from "../lib/cruise/surfaceContact";
 import type { CameraMode } from "../components/cruise/cameraMode";
 import { FrameTimings } from "../components/cruise/frameTimings";
 import { GraphicsDiagnostics } from "../lib/cruise/graphicsDiagnostics";
@@ -64,7 +65,7 @@ function neutral() {
     },
     pivot: new Vector3(),
     flames: { update() {}, burst() {}, dispose() {} },
-    skids: { lay() {} },
+    skids: { lay() {}, lift() {}, clear() {}, setTime() {}, setTier() {} },
     rubberAt: new Vector3(),
     cameraRoof: 1.8,
     bonnetEye: new Vector3(1, 1.4, 0),
@@ -72,9 +73,14 @@ function neutral() {
     puffFwd: new Vector3(),
     puffAt: new Vector3(),
     turned: new Vector3(),
-    puffs: { emit() {}, update() {} },
-    puffDue: 0,
-    smoke: { spend: () => 0, emit() {}, update() {}, light() {}, lamps() {}, setTier() {}, dispose() {} },
+    puffs: { emit() {}, update() {}, clear() {} },
+    surfaceTier: SURFACE_TIERS.medium,
+    gritDue: 0,
+    surfaceLook: { color: new Color(), opacity: 0, size: 0, life: 0 },
+    smoke: {
+      spend: () => 0, spendSurface: () => 0, spendExhaust: () => 0,
+      emit() {}, update() {}, light() {}, lamps() {}, setTier() {}, clear() {}, dispose() {},
+    },
     exhaustSmoke: { update: () => 0, pop() {} },
     smokeAt: new Vector3(),
     smokeAway: new Vector3(),

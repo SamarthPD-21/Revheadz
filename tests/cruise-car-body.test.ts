@@ -355,7 +355,8 @@ describe("cruise car body without a scene", () => {
         sim.input.brakeGrip = body.brakeGrip;
         sim.canStall = false;
         // (the verge before the rail drags at the wheels; there is no water on these drives)
-        const soft = body.surface.offRoad ? 0.07 : 0;
+        const under = body.surface;
+        const soft = under.airborne ? 0 : under.blocked ? 1.2 : under.drag;
         sim.input.resist = soft * 9.81 * (sim.model?.massKg ?? cfg.dynamics.massKg) * Math.min(1, sim.state.speedKmh / 15) + body.scrub;
         if (body.escActive) sim.input.throttle *= 0.4;
         sim.advance(dt);

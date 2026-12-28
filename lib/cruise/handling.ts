@@ -162,8 +162,9 @@ export function surfaceGrip(c: Chassis, mu: number, loose: boolean): number {
   return loose ? mu * Math.min(1.4, 0.35 + c.offRoad * 0.65) : mu * c.tyre;
 }
 
-export function looseResistance(c: Chassis, dry: number, speed: number): number {
-  return ((0.025 + 0.035 * dry) / Math.max(0.65, c.offRoad)) * c.massKg * G * Math.min(1, Math.abs(speed) / 5);
+/** Rolling drag builds from rest so even a light engine can pull away. */
+export function looseResistance(massKg: number, drag: number, speedKmh: number, blocked = false): number {
+  return drag * G * massKg * (blocked ? 1 : Math.min(1, Math.abs(speedKmh) / 15));
 }
 
 /** The most braking force the tyres can take before they lock, N (a bike's rear lifts first). */
@@ -215,6 +216,8 @@ export interface Controls {
   bank?: number;
   /** Loose ground has a wider, gentler slip curve. */
   loose?: boolean;
+  /** How much wider the slip curve is than dry tarmac, 1 for tarmac. */
+  slip?: number;
   frontAxle?: Axle;
   rearAxle?: Axle;
 }
@@ -233,6 +236,8 @@ const FRONT = { stiffness: 20, shape: 1.42 };
 const REAR = { stiffness: 30, shape: 1.25 };
 const LOOSE_FRONT = { stiffness: 5.5, shape: 1.12 };
 const LOOSE_REAR = { stiffness: 10, shape: 1.08 };
+const slippedFront = { stiffness: LOOSE_FRONT.stiffness, shape: LOOSE_FRONT.shape };
+const slippedRear = { stiffness: LOOSE_REAR.stiffness, shape: LOOSE_REAR.shape };
 type Tyre = typeof FRONT;
 /**
  * The steering a bend needs beyond its geometry, rad per m/s² of cornering: that's the
@@ -275,8 +280,22 @@ const estimatedRear = axle();
  */
 export function stepHandling(m: Motion, c: Chassis, u: Controls, dt: number): number {
   const vx = Math.max(0, u.vx);
-  const frontTyre = u.loose ? LOOSE_FRONT : FRONT;
-  const rearTyre = u.loose ? LOOSE_REAR : REAR;
+  let frontTyre: Tyre = FRONT;
+  let rearTyre: Tyre = REAR;
+  if (u.loose) {
+    const slip = Math.min(1.5, Math.max(0.85, u.slip ?? 1));
+    if (slip === 1) {
+      frontTyre = LOOSE_FRONT;
+      rearTyre = LOOSE_REAR;
+    } else {
+      slippedFront.stiffness = LOOSE_FRONT.stiffness / slip;
+      slippedFront.shape = LOOSE_FRONT.shape;
+      slippedRear.stiffness = LOOSE_REAR.stiffness / slip;
+      slippedRear.shape = LOOSE_REAR.shape;
+      frontTyre = slippedFront;
+      rearTyre = slippedRear;
+    }
+  }
   const aids = u.aids ?? c.aids;
   const L = c.wheelbase;
   const a = L * (1 - c.front); // centre of mass to front axle

@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { Tier } from "../../lib/cruise/graphicsQuality";
 import { mulberry32 } from "../../lib/cruise/noise";
+import type { SurfaceMaterial } from "../../lib/cruise/surfaceContact";
 
 export const SMOKE_CAPACITY = 480;
 
@@ -53,6 +54,26 @@ export function tyreSmokeLook(wet: number, out: SmokeLook): SmokeLook {
   out.opacity = 0.52 - 0.18 * w;
   out.size = 0.7 - 0.25 * w;
   out.life = 2.4 - 1.3 * w;
+  return out;
+}
+
+/** Dust, powder or spray off a loose surface or water, written into `out`. */
+export function surfaceSmokeLook(m: SurfaceMaterial, wet: number, out: SmokeLook): SmokeLook {
+  const w = Math.min(1, Math.max(0, wet));
+  out.color.setHex(m.color, THREE.SRGBColorSpace);
+  if (m.id === 6) {
+    out.opacity = 0.55;
+    out.size = 0.55;
+    out.life = m.life;
+  } else if (m.id === 5) {
+    out.opacity = 0.46;
+    out.size = 0.82;
+    out.life = m.life;
+  } else {
+    out.opacity = 0.36 - 0.18 * w;
+    out.size = 0.62 + 0.24 * m.rut;
+    out.life = m.life * (1 - Math.min(0.55, w * 0.5));
+  }
   return out;
 }
 
@@ -167,6 +188,9 @@ export class Smoke {
   private readonly tints = new THREE.InstancedBufferAttribute(new Float32Array(SMOKE_CAPACITY * 3), 3).setUsage(THREE.DynamicDrawUsage);
   /** Part-puffs owed to each source: up to four wheels. */
   private readonly due = new Float32Array(4);
+  /** Separate budgets so exhaust and loose-ground plumes never starve tyre smoke. */
+  private readonly exhaustDue = new Float32Array(4);
+  private readonly surfaceDue = new Float32Array(4);
   private tier: Tier = "medium";
   private next = 0;
 
@@ -213,11 +237,42 @@ export class Smoke {
 
   /** How many whole puffs a source giving `rate` a second owes this frame, thinned for the tier. */
   spend(source: number, rate: number, dt: number): number {
-    if (rate <= 0) return (this.due[source] = 0);
-    const owed = Math.min(4, this.due[source] + rate * SMOKE_TIERS[this.tier].rate * dt);
+    return this.claim(this.due, source, rate, dt);
+  }
+
+  /** Exhaust puffs, budgeted apart from the tyres and loose-ground dust. */
+  spendExhaust(slot: number, rate: number, dt: number): number {
+    const i = slot & 3;
+    if (rate <= 0) return 0;
+    const owed = Math.min(4, this.exhaustDue[i] + rate * SMOKE_TIERS[this.tier].rate * dt);
     const whole = Math.floor(owed);
-    this.due[source] = owed - whole;
+    this.exhaustDue[i] = owed - whole;
     return whole;
+  }
+
+  /** Suspended dust, powder or spray owed by a wheel, budgeted apart from tyre smoke. */
+  spendSurface(wheel: number, rate: number, dt: number): number {
+    return this.claim(this.surfaceDue, wheel, rate, dt);
+  }
+
+  private claim(due: Float32Array, slot: number, rate: number, dt: number): number {
+    const i = slot & 3;
+    if (rate <= 0) return (due[i] = 0);
+    const owed = Math.min(4, due[i] + rate * SMOKE_TIERS[this.tier].rate * dt);
+    const whole = Math.floor(owed);
+    due[i] = owed - whole;
+    return whole;
+  }
+
+  /** Drops every live puff and its owed budget, for a reset or restore. */
+  clear(): void {
+    this.life.fill(0);
+    this.age.fill(0);
+    this.due.fill(0);
+    this.exhaustDue.fill(0);
+    this.surfaceDue.fill(0);
+    this.next = 0;
+    this.mesh.geometry.instanceCount = 0;
   }
 
   /** `ground` is the height of the road under the puff, `gx` and `gz` its rise per metre. */

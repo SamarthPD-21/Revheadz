@@ -325,7 +325,12 @@ class RoadRun {
     const { surface: under, soundPlace: place, roadFeedback: feedback, weather } = scene;
     audio.setEnclosure(enclosureReverb(place.overhead, place.wall));
     tyreSound.slide = Math.max(under.slide, Math.max(0, (state.wheelspin ?? 0) - 0.2), state.locked ? 0.8 : 0);
-    tyreSound.surface = under.depth > 0.05 ? "water" : under.offRoad ? "loose" : "road";
+    const material = under.material;
+    tyreSound.surface = under.depth > 0.05 ? "water" : under.offRoad || material?.id === 5 ? "loose" : "road";
+    tyreSound.material = material?.id ?? 0;
+    tyreSound.surfaceGain = under.gain ?? 1;
+    tyreSound.surfaceHz = under.hz ?? (under.depth > 0.05 ? 1500 : 520);
+    tyreSound.surfaceAttack = under.attack ?? 0.12;
     tyreSound.roadSurface = feedback.surface;
     tyreSound.rumble = feedback.rumble;
     tyreSound.joint = feedback.joint;

@@ -2,11 +2,12 @@ import { available, axle, capacities, contactLoads } from "./axle";
 import type { CarPose } from "./carPose";
 import { gripUnder, groundUnder, type Ground, type GripConditions } from "./grip";
 import type { Footing } from "./ground";
-import { brakeLimit, looseResistance, stepHandling, tractionLimit, type Aids, type Chassis, type Controls as HandlingControls, type Motion } from "./handling";
+import { brakeLimit, stepHandling, tractionLimit, type Aids, type Chassis, type Controls as HandlingControls, type Motion } from "./handling";
 import { bendsAhead, laneAssist, type Bend, type LaneCar } from "./laneAssist";
 import { KEEP_BEHIND, Progress, WrongWay } from "./progress";
 import { railCheck, railResult, type RailCar, type RailResult, type RailSides } from "./railContact";
 import { LANE_OFFSET, ROAD_VERSION, rightOf, roadHalfAt, type RoadPoint } from "./road";
+import { contact, road as roadMaterial, type Contact, type SurfaceMaterial } from "./surfaceContact";
 import { RoadFeedback, RUMBLE_SPACING } from "./roadFeel";
 import { stepStance, wheelContacts, type Stance, type StanceCar, type WheelContacts, type WheelSpot } from "./stance";
 import { createSuspension, resetSuspension, stepSpring } from "./suspension";
@@ -95,7 +96,27 @@ export class CarBody implements Stance {
   x = 0;
   z = 0;
   yaw = 0;
-  private readonly surfaceState = { airborne: false, offRoad: false, depth: 0, blocked: false, slide: 0 };
+  private readonly surfaceState = {
+    airborne: false, offRoad: false, depth: 0, blocked: false, slide: 0,
+    drag: 0, slip: 1, loose: 0, name: "Tarmac", material: roadMaterial as SurfaceMaterial,
+    gain: 0, hz: 520, attack: 0.12,
+  };
+  private readonly centerContact: Contact = contact();
+  private readonly surfaceGround: Ground = { name: "", mu: 0, loose: false };
+  private surfaceReady = false;
+  private surfaceGripFactor = 1;
+  private surfaceDrag = 0;
+  private surfaceSlip = 1;
+  private surfaceLoose = 0;
+  private surfaceGain = 0;
+  private surfaceHz = 520;
+  private surfaceAttack = 0.12;
+  private surfaceMaterial: SurfaceMaterial = roadMaterial;
+  private surfaceName = "Tarmac";
+  private frontGripFactor = 1;
+  private rearGripFactor = 1;
+  private frontLoose = 0;
+  private rearLoose = 0;
   private readonly frontAxle = axle();
   private readonly rearAxle = axle();
   private readonly handling: HandlingControls = { vx: 0, steer: 0, accel: 0, mu: 1 };
@@ -216,6 +237,7 @@ export class CarBody implements Stance {
   /** Clears the springs, their pose and the contact loads when the car is teleported, changed or reset. */
   resetSuspension(): void {
     resetSuspension(this.suspension, this.wheelSpots.length);
+    this.surfaceReady = false;
     this.motion.slipF = this.motion.slipR = this.motion.forceF = this.motion.forceR = 0;
     this.contacts = wheelContacts(this.wheelSpots.length);
     for (const wheel of this.wheels) {
@@ -335,17 +357,91 @@ export class CarBody implements Stance {
 
   /** What's under the tyres. Reused: each call writes over the last one's. */
   private ground(): Readonly<Ground> {
-    return groundUnder(this.footing, this.chassis, this.x, this.z, this.conditions, this.underTyres);
+    this.centerContact.x = this.x;
+    this.centerContact.z = this.z;
+    const g = groundUnder(this.footing, this.chassis, this.x, this.z, this.conditions, this.underTyres, this.centerContact);
+    this.centerContact.name = g.name;
+    this.centerContact.mu = g.mu;
+    this.centerContact.loose = g.loose;
+    return g;
+  }
+
+  /** Classifies each wheel's ground and totals its grip, drag, slip and load for this step. */
+  private refreshSurfaces(): void {
+    const list = this.contacts.surfaces;
+    const spots = this.wheelSpots;
+    if (!list || !list.length || !spots.length || list.length < spots.length) {
+      this.surfaceReady = false;
+      return;
+    }
+    const loads = this.contacts.load;
+    const airborne = this.airborne;
+    let weight = 0, grip = 0, drag = 0, slip = 0, loose = 0, gain = 0, hz = 0, attack = 0;
+    let frontW = 0, frontGrip = 0, frontL = 0, rearW = 0, rearGrip = 0, rearL = 0;
+    let heaviest = -1, dominant = list[0].material;
+    const c = this.chassis;
+    for (let i = 0; i < spots.length; i++) {
+      const sample = list[i];
+      const f = sample.footing;
+      const g = groundUnder(f, c, sample.x, sample.z, this.conditions, this.surfaceGround, sample);
+      sample.name = g.name;
+      sample.mu = g.mu;
+      sample.loose = g.loose;
+      const gv = gripUnder(g, f, c, sample.x, sample.z, this.conditions, airborne, this.roughRide.velocity, this.prevV);
+      const w = Math.max(0, loads[i]);
+      weight += w;
+      grip += gv * w;
+      drag += sample.drag * w;
+      slip += sample.slip * w;
+      gain += sample.gain * w;
+      hz += sample.hz * w;
+      attack += sample.attack * w;
+      if (g.loose) loose += w;
+      if (spots[i].front) {
+        frontW += w;
+        frontGrip += gv * w;
+        if (g.loose) frontL += w;
+      } else {
+        rearW += w;
+        rearGrip += gv * w;
+        if (g.loose) rearL += w;
+      }
+      if (w > heaviest) {
+        heaviest = w;
+        dominant = sample.material;
+        this.surfaceName = g.name;
+      }
+    }
+    if (!weight) {
+      this.surfaceReady = false;
+      return;
+    }
+    this.surfaceReady = true;
+    this.surfaceGripFactor = grip / weight;
+    this.surfaceDrag = drag / weight;
+    this.surfaceSlip = slip / weight;
+    this.surfaceLoose = loose / weight;
+    this.surfaceGain = gain / weight;
+    this.surfaceHz = hz / weight;
+    this.surfaceAttack = attack / weight;
+    this.surfaceMaterial = dominant;
+    this.frontGripFactor = frontW > 0 ? frontGrip / frontW : this.surfaceGripFactor;
+    this.rearGripFactor = rearW > 0 ? rearGrip / rearW : this.surfaceGripFactor;
+    this.frontLoose = frontW > 0 ? frontL / frontW : 0;
+    this.rearLoose = rearW > 0 ? rearL / rearW : 0;
   }
 
   /** Grip under this car's tyres: the surface's, times what its tyres make of it. */
   private grip(): number {
+    this.refreshSurfaces();
+    if (this.surfaceReady) return this.surfaceGripFactor;
     return gripUnder(this.ground(), this.footing, this.chassis, this.x, this.z, this.conditions, this.airborne, this.roughRide.velocity, this.prevV);
   }
 
   /** The surface under the car and how its grip compares with a road car's on dry tarmac. */
   get gripInfo(): { name: string; factor: number } {
-    return { name: this.ground().name, factor: this.grip() };
+    const factor = this.grip();
+    return { name: this.surfaceReady ? this.surfaceName : this.ground().name, factor };
   }
 
   /** How hard it's being pushed sideways through a bend, m/s². */
@@ -362,8 +458,10 @@ export class CarBody implements Stance {
     if (!this.suspension.ready || !this.wheelSpots.length) return false;
     const c = this.chassis;
     contactLoads(this.frontAxle, this.rearAxle, c, this.wheelSpots, this.contacts.load, this.prevV);
-    capacities(this.frontAxle, c, mu, true);
-    capacities(this.rearAxle, c, mu, false, this.underTyres.loose);
+    const front = this.surfaceReady ? this.frontGripFactor : mu;
+    const rear = this.surfaceReady ? this.rearGripFactor : mu;
+    capacities(this.frontAxle, c, front, true);
+    capacities(this.rearAxle, c, rear, false, this.surfaceReady ? this.rearLoose > 0.5 : this.underTyres.loose);
     return true;
   }
 
@@ -388,9 +486,8 @@ export class CarBody implements Stance {
 
   /** The force the tyres are taking out of the car's speed through bends and slides, N. */
   get scrub(): number {
-    const f = this.footing;
     if (this.airborne) return 0;
-    return (this.motion.scrub ?? 0) + (f && !f.road ? looseResistance(this.chassis, f.dry, this.prevV) : 0);
+    return this.motion.scrub ?? 0;
   }
 
   /** Stability control is braking a wheel to keep the car in line. */
@@ -399,14 +496,40 @@ export class CarBody implements Stance {
   }
 
   /** Underfoot in free roam: what slows the car (grass, dirt, water) and whether it's run into deep water. */
-  get surface(): { airborne: boolean; offRoad: boolean; depth: number; blocked: boolean; slide: number } {
+  get surface(): {
+    airborne: boolean; offRoad: boolean; depth: number; blocked: boolean; slide: number;
+    drag: number; slip: number; loose: number; name: string; material: SurfaceMaterial;
+    gain: number; hz: number; attack: number;
+  } {
     const f = this.footing;
     const surface = this.surfaceState;
+    this.refreshSurfaces();
     surface.airborne = this.airborne;
     surface.offRoad = !!f && !f.road;
     surface.depth = f ? f.depth : 0;
     surface.blocked = this.blocked;
     surface.slide = this.slide;
+    if (this.surfaceReady) {
+      surface.drag = this.airborne ? 0 : this.surfaceDrag;
+      surface.slip = this.surfaceSlip;
+      surface.loose = this.surfaceLoose;
+      surface.name = this.surfaceName;
+      surface.material = this.surfaceMaterial;
+      surface.gain = this.surfaceGain;
+      surface.hz = this.surfaceHz;
+      surface.attack = this.surfaceAttack;
+    } else {
+      const g = this.ground();
+      surface.drag = this.airborne ? 0 : this.centerContact.drag;
+      surface.slip = this.centerContact.slip;
+      surface.loose = this.centerContact.loose ? 1 : 0;
+      surface.name = g.name;
+      surface.material = this.centerContact.material;
+      surface.gain = this.centerContact.gain;
+      surface.hz = this.centerContact.hz;
+      surface.attack = this.centerContact.attack;
+    }
+    if (this.airborne) surface.gain = 0;
     return surface;
   }
 
@@ -578,7 +701,8 @@ export class CarBody implements Stance {
     u.wheelspin = drive.wheelspin;
     u.assisted = assisted;
     u.bank = this.tiltR * travelDirection;
-    u.loose = this.underTyres.loose;
+    u.loose = this.surfaceReady ? this.surfaceLoose > 0.35 : this.underTyres.loose;
+    u.slip = this.surfaceReady ? this.surfaceSlip : 1;
     const measured = this.prepareAxles(u.mu);
     u.frontAxle = measured ? this.frontAxle : undefined;
     u.rearAxle = measured ? this.rearAxle : undefined;
