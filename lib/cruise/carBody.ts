@@ -7,7 +7,8 @@ import { KEEP_BEHIND, Progress, WrongWay } from "./progress";
 import { railCheck, railResult, type RailCar, type RailResult, type RailSides } from "./railContact";
 import { LANE_OFFSET, ROAD_VERSION, rightOf, roadHalfAt, type RoadPoint } from "./road";
 import { RoadFeedback, RUMBLE_SPACING } from "./roadFeel";
-import { stepPitch, stepStance, wheelContacts, type Stance, type StanceCar, type WheelContacts, type WheelSpot } from "./stance";
+import { stepStance, wheelContacts, type Stance, type StanceCar, type WheelContacts, type WheelSpot } from "./stance";
+import { createSuspension, resetSuspension, stepSpring } from "./suspension";
 import type { Landscape } from "./terrain";
 import { bridgeAt } from "./verge";
 
@@ -66,10 +67,6 @@ const laneCar: { -readonly [K in keyof LaneCar]: LaneCar[K] } = { x: 0, z: 0, ya
 /** The car as handed to the stance, filled in afresh each step. */
 const stanceCar: StanceCar = { x: 0, z: 0, yaw: 0, speed: 0, r: 0, spots: [], footing: looked, chassis: { bike: false, wheelbase: 1, track: 1 } };
 
-/** How far a wheel can drop from its rest, m: a road car's, and the stiffer formula cars' and bikes'. */
-const TRAVEL = 0.095;
-const STIFF_TRAVEL = 0.05;
-
 const damp = (current: number, target: number, rate: number, dt: number) => current + (target - current) * (1 - Math.exp(-rate * dt));
 /** The one of `spots` closest to where `spot` is, or -1 if there are none. */
 function nearestSpot(spots: readonly WheelSpot[], spot: WheelSpot): number {
@@ -114,13 +111,17 @@ export class CarBody implements Stance {
   pitch = 0;
   pitchVel = 0;
   roll = 0;
+  private poseScale = 1;
+  private readonly roughRide = { value: 0, velocity: 0 };
   readonly heave = { value: 0, velocity: 0 };
   readonly bumpPitch = { value: 0, velocity: 0 };
   readonly bumpRoll = { value: 0, velocity: 0 };
   /** Where its wheels stand, and the ground under each. */
   wheelSpots: readonly WheelSpot[] = [];
   contacts: WheelContacts = wheelContacts(0);
-  /** How far each wheel hangs below its rest, m (never above 0), and how far it has turned (see CarPose). */
+  /** The sprung body on its springs; reset whenever the car is put somewhere new. */
+  readonly suspension = createSuspension(0);
+  /** How far each wheel hangs below its rest, m, and how far it has turned (see CarPose). */
   private wheels: CarPose["wheels"] = [];
   private formula = false;
 
@@ -193,14 +194,42 @@ export class CarBody implements Stance {
    * formula car's. Each carries on from the wheel that was nearest there, so swapping the car's
    * model for another doesn't make them jump.
    */
-  fitWheels(spots: readonly WheelSpot[], formula = false): void {
+  fitWheels(spots: readonly WheelSpot[], formula = false, keepPose = false): void {
     this.wheels = spots.map((spot) => {
       const was = nearestSpot(this.wheelSpots, spot);
-      return was < 0 ? { drop: 0, turned: 0 } : { ...this.wheels[was] };
+      if (was < 0) return { drop: 0, turned: 0, compression: 0, load: 0 };
+      const { drop, turned } = this.wheels[was];
+      return { drop, turned, compression: 0, load: 0 };
     });
     this.formula = formula;
     this.wheelSpots = spots;
+    if (!keepPose) return this.resetSuspension();
     this.contacts = wheelContacts(spots.length);
+    resetSuspension(this.suspension, spots.length);
+  }
+
+  /** Clears the springs, their pose and the contact loads when the car is teleported, changed or reset. */
+  resetSuspension(): void {
+    resetSuspension(this.suspension, this.wheelSpots.length);
+    this.contacts = wheelContacts(this.wheelSpots.length);
+    for (const wheel of this.wheels) {
+      wheel.drop = 0;
+      wheel.compression = 0;
+      wheel.load = 0;
+    }
+    this.pitch = 0;
+    this.pitchVel = 0;
+    this.roll = 0;
+    this.airborne = false;
+    this.vy = 0;
+    this.poseScale = 1;
+    this.roughRide.value = this.roughRide.velocity = 0;
+    this.heave.value = 0;
+    this.heave.velocity = 0;
+    this.bumpPitch.value = 0;
+    this.bumpPitch.velocity = 0;
+    this.bumpRoll.value = 0;
+    this.bumpRoll.velocity = 0;
   }
 
   /** Where the car is now (to save, and come back to with `restore`). */
@@ -225,6 +254,7 @@ export class CarBody implements Stance {
     // the world stays closed as far as it had been (never ahead of where the car is)
     this.progress = new Progress(this.land.road, Math.max(p.s, Math.min(p.reached ?? p.s, p.s + KEEP_BEHIND)));
     Object.assign(this.motion, { vy: 0, r: 0, delta: 0 });
+    this.resetSuspension();
   }
 
   /** Puts the car on the road at arc length s, `lane` metres right of the centre, facing along it. */
@@ -238,6 +268,7 @@ export class CarBody implements Stance {
     this.yaw = p.heading;
     Object.assign(this.motion, { vy: 0, r: 0, delta: 0 });
     this.footing = null;
+    this.resetSuspension();
   }
 
   /** Back to the nearest bit of road, in the right-hand lane, pointing the way the road goes. */
@@ -303,7 +334,7 @@ export class CarBody implements Stance {
 
   /** Grip under this car's tyres: the surface's, times what its tyres make of it. */
   private grip(): number {
-    return gripUnder(this.ground(), this.footing, this.chassis, this.x, this.z, this.conditions, this.airborne, this.heave.velocity, this.prevV);
+    return gripUnder(this.ground(), this.footing, this.chassis, this.x, this.z, this.conditions, this.airborne, this.roughRide.velocity, this.prevV);
   }
 
   /** The surface under the car and how its grip compares with a road car's on dry tarmac. */
@@ -393,8 +424,8 @@ export class CarBody implements Stance {
     const accel = dt > 0 ? (v - this.prevV) / dt : 0;
     this.accelSm = damp(this.accelSm, accel, 3, dt);
     this.prevV = v;
-    stepPitch(this, accel, !!drive.reverse, drive.shiftImpulse ?? 0, dt);
-    this.stand(dt);
+    const longAccel = accel * (drive.reverse ? -1 : 1);
+    this.stand(dt, longAccel, drive.shiftImpulse ?? 0);
     this.turnWheels(drive, dt);
     this.feelRoad(dt, drive.speedKmh);
     return rail;
@@ -408,20 +439,22 @@ export class CarBody implements Stance {
     out.yaw = this.yaw;
     out.tiltP = this.tiltP;
     out.tiltR = this.tiltR;
-    out.roll = this.roll;
-    out.pitch = this.pitch;
-    out.heave = this.heave.value;
+    out.roll = this.chassis.bike ? this.roll : this.roll * this.poseScale;
+    out.pitch = this.pitch * this.poseScale;
+    out.heave = this.heave.value * this.poseScale;
     out.bumpPitch = this.bumpPitch.value;
     out.bumpRoll = this.bumpRoll.value;
     out.steer = this.motion.delta;
     for (let i = 0; i < out.wheels.length; i++) {
       out.wheels[i].drop = this.wheels[i].drop;
       out.wheels[i].turned = this.wheels[i].turned;
+      out.wheels[i].compression = this.wheels[i].compression;
+      out.wheels[i].load = this.wheels[i].load;
     }
   }
 
   /** Stands the car on whatever is under its wheels (see stance); a `dt` of 0 puts it straight down. */
-  stand(dt: number): void {
+  stand(dt: number, accel = 0, shiftImpulse = 0): void {
     stanceCar.footing = this.findFooting();
     stanceCar.x = this.x;
     stanceCar.z = this.z;
@@ -430,23 +463,55 @@ export class CarBody implements Stance {
     stanceCar.r = this.motion.r;
     stanceCar.chassis = this.chassis;
     stanceCar.spots = this.wheelSpots;
+    stanceCar.formula = this.formula;
+    stanceCar.accel = accel;
+    stanceCar.shiftImpulse = shiftImpulse;
     const landing = stepStance(this, this.contacts, stanceCar, this.probe, dt);
     this.jolt = Math.max(this.jolt, landing.jolt);
     if (landing.strength > 0) this.knock(landing.share, landing.strength);
-    this.dropWheels(dt);
+    // Grip responds to surface roughness alone. Dive and roll already affect axle loads.
+    let rough = 0;
+    for (let i = 0; i < this.contacts.rough.length; i++) rough += this.contacts.rough[i];
+    stepSpring(this.roughRide, rough / Math.max(1, this.contacts.rough.length), dt, 0.075);
+    this.dropWheels();
   }
 
-  /** Lets each wheel down to the ground under it, as far as it goes: a moment late, but it never lags as it's pushed up. */
-  private dropWheels(dt: number): void {
-    const travel = this.chassis.bike || this.formula ? STIFF_TRAVEL : TRAVEL;
-    const sP = Math.sin(this.tiltP);
-    const sR = Math.sin(this.tiltR) * Math.cos(this.tiltP);
+  /** Places each wheel from its contact compression and the body's heave, pitch and roll. */
+  private dropWheels(): void {
+    const susp = this.suspension;
+    const cfg = susp.config;
+    const cgX = cfg?.cgX ?? 0;
+    const cgZ = cfg?.cgZ ?? 0;
+    const tiltP = this.tiltP;
+    const tiltR = this.tiltR;
+    const travel = cfg?.corners[0]?.travel ?? 0.095;
+    // A sharp terrain seam can exceed the entire suspension stroke. Keep the
+    // rendered body and hubs together without feeding a pose limit into physics.
+    let excursion = Math.abs(susp.height);
+    for (let i = 0; i < this.wheelSpots.length; i++) {
+      const spot = this.wheelSpots[i];
+      excursion = Math.max(excursion, Math.abs(susp.height + spot.x * susp.pitch - spot.z * susp.roll));
+    }
+    this.poseScale = excursion > travel ? travel / excursion : 1;
+    const pitch = tiltP + susp.pitch * this.poseScale;
+    const roll = tiltR + susp.roll * this.poseScale;
+    const sinP = Math.sin(pitch);
+    const cosP = Math.cos(pitch);
+    const sinR = Math.sin(roll) * cosP;
+    const sinP0 = Math.sin(tiltP);
+    const sinR0 = Math.sin(tiltR) * Math.cos(tiltP);
     for (let i = 0; i < this.wheels.length; i++) {
       const spot = this.wheelSpots[i];
       const wheel = this.wheels[i];
-      const gap = this.y + spot.x * sP - spot.z * sR - this.contacts.height[i];
-      const drop = this.airborne ? -travel * 0.65 : Math.max(-travel, Math.min(0, -gap));
-      wheel.drop = dt ? Math.max(drop, damp(wheel.drop, drop, 24, dt)) : drop;
+      const compression = this.contacts.compression[i];
+      const armX = spot.x - cgX;
+      const armZ = spot.z - cgZ;
+      const bodyOffset = susp.height * this.poseScale + armX * (sinP - sinP0) - armZ * (sinR - sinR0);
+      const floor = this.contacts.height[i] - this.y - spot.x * sinP0 + spot.z * sinR0;
+      const target = Math.max(floor, bodyOffset + compression);
+      wheel.drop = Math.max(-travel, Math.min(travel, target));
+      wheel.compression = compression;
+      wheel.load = this.contacts.load[i];
     }
   }
 

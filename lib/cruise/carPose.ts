@@ -15,7 +15,7 @@ export interface CarPose {
   bumpRoll: number;
   steer: number;
   /** `turned` is all the rotation so far, never wrapped, so it blends without a jump. */
-  wheels: { drop: number; turned: number }[];
+  wheels: { drop: number; turned: number; compression: number; load: number }[];
 }
 
 const TURN = Math.PI * 2;
@@ -36,7 +36,7 @@ export function createPose(wheels: number): CarPose {
   return {
     x: 0, y: 0, z: 0, yaw: 0, tiltP: 0, tiltR: 0, roll: 0, pitch: 0,
     heave: 0, bumpPitch: 0, bumpRoll: 0, steer: 0,
-    wheels: Array.from({ length: wheels }, () => ({ drop: 0, turned: 0 })),
+    wheels: Array.from({ length: wheels }, () => ({ drop: 0, turned: 0, compression: 0, load: 0 })),
   };
 }
 
@@ -57,6 +57,8 @@ export function copyPose(out: CarPose, from: CarPose): void {
   for (let i = 0; i < out.wheels.length; i++) {
     out.wheels[i].drop = from.wheels[i].drop;
     out.wheels[i].turned = from.wheels[i].turned;
+    out.wheels[i].compression = from.wheels[i].compression;
+    out.wheels[i].load = from.wheels[i].load;
   }
 }
 
@@ -77,5 +79,7 @@ export function blendPose(out: CarPose, a: CarPose, b: CarPose, alpha: number): 
   for (let i = 0; i < out.wheels.length; i++) {
     out.wheels[i].drop = mix(a.wheels[i].drop, b.wheels[i].drop, alpha);
     out.wheels[i].turned = mix(a.wheels[i].turned, b.wheels[i].turned, alpha);
+    out.wheels[i].compression = mix(a.wheels[i].compression, b.wheels[i].compression, alpha);
+    out.wheels[i].load = mix(a.wheels[i].load, b.wheels[i].load, alpha);
   }
 }

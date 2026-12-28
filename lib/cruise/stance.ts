@@ -1,7 +1,10 @@
 import type { Footing } from "./ground";
 import type { Chassis } from "./handling";
 import { WATER_Y } from "./road";
-import { roughHeight, stepSpring, type Spring } from "./suspension";
+import {
+  createSuspension, resetSuspension, roughHeight, stepSpring, stepSuspension,
+  type Spring, type SuspensionState, type SuspensionStep, type WheelSamples,
+} from "./suspension";
 
 const G = 9.81;
 
@@ -14,8 +17,8 @@ export interface WheelSpot {
   r: number;
 }
 
-/** The ground under each wheel, in the wheels' own order. Reused: each step writes over the last one's. */
-export interface WheelContacts {
+/** The ground under each wheel and what its suspension is doing, in the wheels' own order. Reused each step. */
+export interface WheelContacts extends WheelSamples {
   /** m. */
   height: Float64Array;
   /** The small bumps on top of that, m; 0 on the road. */
@@ -36,10 +39,12 @@ export interface Stance {
   pitch: number;
   pitchVel: number;
   roll: number;
-  /** The body over rough ground. */
+  /** The body over its suspension. */
   readonly heave: Spring;
   readonly bumpPitch: Spring;
   readonly bumpRoll: Spring;
+  /** Per-wheel suspension state; made on first use when a caller keeps its own Stance. */
+  suspension?: SuspensionState;
 }
 
 /** The car as it's stood on the ground. */
@@ -53,8 +58,14 @@ export interface StanceCar {
   r: number;
   /** What's under the middle of the car. */
   footing: Readonly<Footing>;
-  chassis: Readonly<Pick<Chassis, "bike" | "wheelbase" | "track">>;
+  chassis: Readonly<Pick<Chassis, "bike" | "wheelbase" | "track"> & Partial<Pick<Chassis, "massKg" | "front" | "cgHeight" | "rollFront">>>;
   spots: readonly WheelSpot[];
+  /** Formula cars have shorter, stiffer travel than road cars. */
+  formula?: boolean;
+  /** Longitudinal acceleration, m/s² (+ speeding up forwards). */
+  accel?: number;
+  /** Gear-shift shunt, 0 when none. */
+  shiftImpulse?: number;
 }
 
 export interface StanceProbe {
@@ -84,6 +95,7 @@ const rear = group();
 const left = group();
 const right = group();
 const footing: Footing = { y: 0, road: false, s: 0, d: 0, dry: 0, depth: 0 };
+const suspensionInput: SuspensionStep = { baseY: 0, tiltP: 0, tiltR: 0, dt: 0 };
 const landing: Landing = { jolt: 0, share: 1, strength: 0 };
 
 const damp = (current: number, target: number, rate: number, dt: number) => current + (target - current) * (1 - Math.exp(-rate * dt));
@@ -110,7 +122,13 @@ export function wheelSpots(wheels: readonly { front: boolean; r: number; node: {
   return wheels.map(({ front, r, node: { position } }) => ({ x: position.x - length / 2, z: position.z, front, r }));
 }
 
-export const wheelContacts = (wheels: number): WheelContacts => ({ height: new Float64Array(wheels), rough: new Float64Array(wheels) });
+export const wheelContacts = (wheels: number): WheelContacts => ({
+  height: new Float64Array(wheels), rough: new Float64Array(wheels),
+  compression: new Float64Array(wheels), velocity: new Float64Array(wheels),
+  spring: new Float64Array(wheels), damping: new Float64Array(wheels),
+  load: new Float64Array(wheels), share: new Float64Array(wheels),
+  contact: new Uint8Array(wheels), supportedWeight: 0, bottomed: false,
+});
 
 /** From the rear axle to the front one, m, or `fallback` for a car without both. */
 export function axleSpan(spots: readonly WheelSpot[], fallback: number): number {
@@ -156,18 +174,17 @@ export function stepStance(state: Stance, contacts: WheelContacts, car: Readonly
   clear(rear);
   clear(left);
   clear(right);
-  let roughSum = 0;
+  const moving = Math.min(1, car.speed / 4);
   for (let i = 0; i < spots.length; i++) {
     const { x, z } = spots[i];
     const wx = car.x + c * x - sn * z;
     const wz = car.z + sn * x + c * z;
     const ground = probe.at(wx, wz, footing);
     const h = height[i] = ground.y;
-    const bumps = rough[i] = ground.road ? 0 : roughHeight(wx, wz, ground.dry);
+    const bumps = rough[i] = ground.road ? 0 : roughHeight(wx, wz, ground.dry) * moving;
     add(spots[i].front ? front : rear, h, bumps, z);
     if (z < -0.01) add(left, h, bumps, z);
     else if (z > 0.01) add(right, h, bumps, z);
-    roughSum += bumps;
   }
   average(front);
   average(rear);
@@ -196,6 +213,7 @@ export function stepStance(state: Stance, contacts: WheelContacts, car: Readonly
   for (let i = 0; i < spots.length; i++) y = Math.max(y, height[i] - (spots[i].x * sP - spots[i].z * sR));
   // in the shallows the wheels stay on the bed
   if (under.depth > 0) y = Math.max(y, WATER_Y - 0.5);
+  let landingHit = 0;
   if (!dt) {
     state.y = y;
     state.vy = 0;
@@ -213,7 +231,7 @@ export function stepStance(state: Stance, contacts: WheelContacts, car: Readonly
         // touchdown: the springs take it, the picture thumps with how hard it came down
         const hit = -state.vy;
         landing.jolt = clamp(hit / 9, 0, 1);
-        state.pitchVel -= Math.min(0.6, hit * 0.04);
+        landingHit = hit;
         if (hit > 6) {
           landing.share = Math.max(0.75, 1 - (hit - 6) * 0.03);
           landing.strength = hit - 4;
@@ -227,15 +245,34 @@ export function stepStance(state: Stance, contacts: WheelContacts, car: Readonly
     }
   }
   const latAccel = car.speed * car.r;
-  // cars roll out of a bend on their springs; bikes lean into it
-  // (a real car rolls 2-3 degrees at 1 g)
-  const rollTarget = bike ? Math.atan(latAccel / G) : clamp(-latAccel * 0.0045, -0.04, 0.04);
-  state.roll = dt ? damp(state.roll, rollTarget, 6, dt) : rollTarget;
-  const moving = Math.min(1, car.speed / 4);
-  const pitchBump = lengthwise ? (front.rough - rear.rough) / chassis.wheelbase : 0;
-  const rollBump = crosswise ? (left.rough - right.rough) / Math.max(1, chassis.track) : 0;
-  stepSpring(state.heave, roughSum / Math.max(1, spots.length) * moving, dt, 0.075);
-  stepSpring(state.bumpPitch, (pitchBump + (under.road ? 0 : (pitch - state.tiltP) * 0.4)) * moving, dt, 0.055);
-  stepSpring(state.bumpRoll, rollBump * moving, dt, 0.045);
+  if (!state.suspension || state.suspension.prevGround.length !== spots.length) {
+    if (state.suspension) resetSuspension(state.suspension, spots.length);
+    else state.suspension = createSuspension(spots.length);
+  }
+  const suspension = state.suspension;
+  suspensionInput.baseY = state.y;
+  suspensionInput.tiltP = state.tiltP;
+  suspensionInput.tiltR = state.tiltR;
+  suspensionInput.accel = car.accel ?? 0;
+  suspensionInput.latAccel = latAccel;
+  suspensionInput.shiftImpulse = car.shiftImpulse ?? 0;
+  suspensionInput.airborne = state.airborne;
+  suspensionInput.landingHit = landingHit;
+  suspensionInput.dt = dt;
+  stepSuspension(suspension, contacts, spots, car.chassis, car.formula ?? false, suspensionInput);
+  state.pitch = suspension.pitch;
+  state.pitchVel = suspension.pitchVel;
+  state.heave.value = suspension.height;
+  state.heave.velocity = suspension.vy;
+  // (the legacy bump springs stay for callers that write them; the main heave/pitch/roll covers them)
+  stepSpring(state.bumpPitch, 0, dt, 0.055);
+  stepSpring(state.bumpRoll, 0, dt, 0.045);
+  if (bike) {
+    // a bike leans into the bend
+    const rollTarget = Math.atan(latAccel / G);
+    state.roll = dt ? damp(state.roll, rollTarget, 6, dt) : rollTarget;
+  } else {
+    state.roll = suspension.roll;
+  }
   return landing;
 }

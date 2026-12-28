@@ -1,12 +1,10 @@
-import { Euler, Group, MathUtils, Quaternion, Vector3 } from "three";
+import { Euler, Quaternion, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
-import type { CarModel } from "../components/cruise/carModel";
-import type { Drive } from "../components/cruise/scene";
 import type { Controls as BodyControls } from "../lib/cruise/carBody";
 import { createPose } from "../lib/cruise/carPose";
 import { chassisOf } from "../lib/cruise/handling";
-import { axleSpan, wheelSpots, type WheelSpot } from "../lib/cruise/stance";
-import { HILLTOP, TICKS_PER_S, carOf, driveRig, type Controls, type DriveRig, type RigOptions } from "./driveRig";
+import { wheelSpots, type WheelSpot } from "../lib/cruise/stance";
+import { HILLTOP, TICKS_PER_S, carOf, driveRig, type Controls, type RigOptions } from "./driveRig";
 import { loadConfig } from "./helpers";
 import { sceneStub } from "./sceneStub";
 
@@ -17,92 +15,51 @@ const BIKE = "panigale_v4";
 /** Road car, formula car and bike: each has its own wheel travel or way of leaning. */
 const CARS = ["muscle_v8", FORMULA, BIKE] as const;
 
-const damp = (current: number, target: number, rate: number, dt: number) => current + (target - current) * (1 - Math.exp(-rate * dt));
-
-/** A second model of the car, posed straight from the physics values as the scene used to do it. */
-function formerly(id: string, rig: DriveRig) {
-  const car = carOf(loadConfig(id));
-  const root = new Group();
-  car.root.position.x = -car.length / 2;
-  root.add(car.root);
-  const formula = id === FORMULA;
-  function pose(dt: number, drive?: Drive) {
-    const body = rig.state.body;
-    const { wheelSpots: spots, contacts, y, tiltP, tiltR, roll, prevV: v } = body;
-    const bike = body.chassis.bike;
-    const sP = Math.sin(tiltP);
-    const sR = Math.sin(tiltR) * Math.cos(tiltP);
-    car.body.position.y = body.heave.value;
-    root.position.set(body.x, y, body.z);
-    root.rotation.set(tiltR + (bike ? roll : 0), -body.yaw, tiltP, "YZX");
-    const bodyRoll = bike ? 0 : roll;
-    car.body.rotation.set(bodyRoll + body.bumpRoll.value, 0, body.pitch + body.bumpPitch.value);
-    const pivot = new Vector3(car.length / 2, car.wheelbaseMid + 0.12, 0);
-    const turned = pivot.clone().applyEuler(car.body.rotation);
-    car.body.position.x = pivot.x - turned.x;
-    car.body.position.y += pivot.y - turned.y;
-    car.body.position.z = pivot.z - turned.z;
-    const steering = Math.tan(body.motion.delta);
-    const wheelbase = axleSpan(spots, body.chassis.wheelbase);
-    const travel = bike || formula ? 0.05 : 0.095;
-    for (let i = 0; i < car.wheels.length; i++) {
-      const { node, rotor, r, restY, front: steers } = car.wheels[i];
-      const spot = spots[i];
-      const groundGap = y + spot.x * sP - spot.z * sR - contacts.height[i];
-      const drop = body.airborne ? -travel * 0.65 : MathUtils.clamp(-groundGap, -travel, 0);
-      const targetY = restY + drop;
-      node.position.y = dt ? Math.max(targetY, damp(node.position.y, targetY, 24, dt)) : targetY;
-      const turn = steers ? Math.atan2(steering, 1 - spot.z * steering / wheelbase) : 0;
-      const driven = steers ? body.chassis.rearDrive < 1 : body.chassis.rearDrive > 0;
-      const slip = driven ? (drive?.wheelspin ?? 0) * 12 : 0;
-      const locked = drive?.locked && (!drive.handbrake || !steers || drive.brake > 0);
-      const travelM = locked ? 0 : (Math.abs(v) + slip) * dt * (drive?.reverse ? -1 : 1) * (drive && drive.speedKmh < 0 ? -1 : 1);
-      node.rotation.y = -turn;
-      rotor.rotation.z = (rotor.rotation.z - travelM / r) % (Math.PI * 2);
-    }
-    // (the frame added this once the car was posed)
-    if (drive) root.position.y += body.roadShake;
-  }
-  return { car, root, pose };
-}
-
-interface Shown { car: CarModel; root: Group }
-const partsOf = ({ car, root }: Shown) => [root, car.body, ...car.wheels.flatMap((w) => [w.node, w.rotor])];
-
-/** How far apart two models stand: the most any part is out, in m or in the parts of a quaternion. */
-function apart(a: Shown, b: Shown): number {
-  let most = 0;
-  const others = partsOf(b);
-  partsOf(a).forEach((part, i) => {
-    const p = part.quaternion, q = others[i].quaternion;
-    // (q and -q are the same way round)
-    const sign = Math.sign(p.dot(q)) || 1;
-    most = Math.max(most, part.position.distanceTo(others[i].position),
-      Math.abs(p.x - sign * q.x), Math.abs(p.y - sign * q.y), Math.abs(p.z - sign * q.z), Math.abs(p.w - sign * q.w));
-  });
-  return most;
-}
-
-/** What a drive went through, so a test can tell it covered what it is there for. */
 interface Seen { airborne: boolean; dropped: boolean; locked: boolean; spun: boolean; backwards: boolean; steered: boolean }
 
-/** Drives the scene and the old formulas side by side and holds every frame's transforms together. */
+/** Drives the scene and checks every frame's model against its pose and suspension contacts. */
 function sideBySide(id: string, from: Omit<RigOptions, "car" | "hz">, ticks: number, script: (tick: number) => Controls): Seen {
   const rig = driveRig({ car: id, hz: HZ, ...from });
   const { scene, state } = rig;
-  const now = { car: state.car, root: state.carRoot };
-  const old = formerly(id, rig);
-  old.pose(0);
-  expect(apart(now, old), "set down").toBeLessThan(1e-9);
   const seen: Seen = { airborne: false, dropped: false, locked: false, spun: false, backwards: false, steered: false };
   const draw = scene.draw.bind(scene);
   let frames = 0;
   scene.draw = (dt, drive, look) => {
     draw(dt, drive, look);
-    old.pose(dt, drive);
-    expect(apart(now, old), `${id} frame ${++frames}`).toBeLessThan(1e-9);
+    const frame = ++frames;
+    const body = state.body;
+    const pose = state.applied;
+    expect(state.carRoot.position.x, `${id} frame ${frame} x`).toBeCloseTo(pose.x, 9);
+    expect(state.carRoot.position.y, `${id} frame ${frame} y`).toBeCloseTo(pose.y, 9);
+    expect(state.carRoot.position.z, `${id} frame ${frame} z`).toBeCloseTo(pose.z, 9);
+    expect(pose.wheels).toHaveLength(state.car.wheels.length);
+    for (let i = 0; i < pose.wheels.length; i++) {
+      const wheel = pose.wheels[i];
+      const model = state.car.wheels[i];
+      expect(Number.isFinite(wheel.drop), `${id} frame ${frame} drop`).toBe(true);
+      expect(Math.abs(wheel.drop), `${id} frame ${frame} drop range`).toBeLessThan(0.25);
+      expect(wheel.compression, `${id} frame ${frame} compression`).toBeGreaterThanOrEqual(-0.096);
+      expect(wheel.compression, `${id} frame ${frame} compression`).toBeLessThanOrEqual(0.096);
+      expect(wheel.load, `${id} frame ${frame} load`).toBeGreaterThanOrEqual(0);
+      expect(model.node.position.y, `${id} frame ${frame} wheel ${i}`).toBeCloseTo(model.restY + wheel.drop, 9);
+      expect(model.rotor.rotation.z, `${id} frame ${frame} spin ${i}`).toBeCloseTo(-(wheel.turned % (Math.PI * 2)), 9);
+    }
+    const contacts = body.contacts;
+    let loads = 0;
+    let shares = 0;
+    for (let i = 0; i < contacts.load.length; i++) {
+      expect(contacts.load[i]).toBeGreaterThanOrEqual(0);
+      expect(contacts.contact[i] === 0 || contacts.contact[i] === 1).toBe(true);
+      expect(contacts.compression[i]).toBeGreaterThanOrEqual(-0.096);
+      expect(contacts.compression[i]).toBeLessThanOrEqual(0.096);
+      loads += contacts.load[i];
+      shares += contacts.share[i];
+    }
+    expect(contacts.supportedWeight).toBeCloseTo(loads, 6);
+    if (loads > 1e-3) expect(shares).toBeCloseTo(1, 6);
+    else expect(shares).toBeCloseTo(0, 9);
     seen.airborne ||= state.airborne;
-    seen.dropped ||= old.car.wheels.some((w) => w.node.position.y < w.restY - 0.005);
+    seen.dropped ||= pose.wheels.some((w) => w.drop < -0.005);
     seen.locked ||= drive.locked && Math.abs(drive.speedKmh) > 5;
     seen.spun ||= drive.wheelspin > 0.1;
     seen.backwards ||= Boolean(drive.reverse) && Math.abs(drive.speedKmh) > 5;
@@ -115,20 +72,20 @@ function sideBySide(id: string, from: Omit<RigOptions, "car" | "hz">, ticks: num
 const PARKED = { car: "muscle_v8", hz: HZ, seed: 3, startS: 2380 };
 
 describe("cruise car pose in the scene", () => {
-  it.each(CARS)("stands %s on the road as the old formulas did", (id) => {
+  it.each(CARS)("stands and drives %s on the road with its suspension under it", (id) => {
     const seen = sideBySide(id, { seed: 3, startS: 2380 }, 4 * TICKS_PER_S, (tick) =>
       tick < 12 ? { throttle: 1, steer: tick < 8 ? 0 : 0.4 } : { brake: 1, steer: -0.3 });
     expect(seen.steered).toBe(true);
     expect(seen.spun).toBe(true);
   }, 60_000);
 
-  it.each(CARS)("flies and lands %s off the road as the old formulas did", (id) => {
+  it.each(CARS)("flies and lands %s off the road on its suspension", (id) => {
     const seen = sideBySide(id, HILLTOP, 3 * TICKS_PER_S, () => ({ throttle: 1 }));
     expect(seen.airborne).toBe(true);
     expect(seen.dropped).toBe(true);
   }, 60_000);
 
-  it("holds the rear wheels on the handbrake, and rolls backwards, as the old formulas did", () => {
+  it("holds the rear wheels on the handbrake, and rolls backwards", () => {
     const slide = sideBySide("muscle_v8", { seed: 4, startS: 12820, kmh: 80 }, 2 * TICKS_PER_S, (tick) =>
       tick < 3 ? { throttle: 0.3, steer: 0.7 } : { steer: 0.7, handbrake: true });
     expect(slide.locked).toBe(true);
@@ -186,7 +143,9 @@ describe("cruise car pose in the scene", () => {
     const wheels = () => state.car.wheels.map((w) => ({ x: w.node.position.x, z: w.node.position.z, drop: w.node.position.y - w.restY, angle: w.rotor.rotation.z }));
     const stands = () => [state.carRoot, state.car.body].flatMap((o) => [...o.position.toArray(), ...o.quaternion.toArray()]);
     const before = wheels(), stood = stands();
-    expect(before.every((w) => w.drop < -0.005 && w.angle !== 0)).toBe(true);
+    expect(state.airborne).toBe(true);
+    expect(state.body.contacts.compression.every((c) => c < -0.005)).toBe(true);
+    expect(before.every((w) => w.angle !== 0)).toBe(true);
 
     // the authored model lists its wheels in its own order, its hubs a touch elsewhere
     const next = carOf(loadConfig(id));

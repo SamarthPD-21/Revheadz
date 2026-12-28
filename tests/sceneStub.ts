@@ -172,6 +172,7 @@ interface Travel extends Stance {
   prevV: number;
   roadFeedback: RoadFeedback;
   aids: Aids | null;
+  suspension: NonNullable<Stance["suspension"]>;
 }
 /** The body's own name for each of those. */
 const ON_BODY: Record<keyof Travel, string> = {
@@ -180,7 +181,7 @@ const ON_BODY: Record<keyof Travel, string> = {
   slide: "slide", spin: "spin", blocked: "blocked", progress: "progress", warning: "warning", distance: "distance",
   y: "y", vy: "vy", airborne: "airborne", tiltP: "tiltP", tiltR: "tiltR", pitch: "pitch", pitchVel: "pitchVel", roll: "roll",
   heave: "heave", bumpPitch: "bumpPitch", bumpRoll: "bumpRoll", wheelSpots: "wheelSpots", formula: "formula", contacts: "contacts",
-  accelSm: "accelSm", prevV: "prevV", roadFeedback: "roadFeedback", aids: "aids",
+  accelSm: "accelSm", prevV: "prevV", roadFeedback: "roadFeedback", aids: "aids", suspension: "suspension",
 };
 
 /** A level road along x, for tests that bring none of their own. */

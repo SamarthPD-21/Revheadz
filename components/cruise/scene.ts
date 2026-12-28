@@ -520,15 +520,15 @@ export class CruiseScene {
     this.car.dispose();
     this.car = next;
     this.body.size = next;
-    this.mountCar();
+    this.mountCar(true);
     this.pose();
   }
 
-  private mountCar() {
+  private mountCar(keepPose = false) {
     const inner = this.car.root;
     inner.position.x = -this.car.length / 2; // the car's middle sits on the road point
     this.carRoot.add(inner);
-    this.body.fitWheels(wheelSpots(this.car.wheels, this.car.length), this.formula);
+    this.body.fitWheels(wheelSpots(this.car.wheels, this.car.length), this.formula, keepPose);
     this.bodyPose = createPose(this.car.wheels.length);
     this.carRoot.updateWorldMatrix(true, true);
     const inverse = this.carRoot.matrixWorld.clone().invert();

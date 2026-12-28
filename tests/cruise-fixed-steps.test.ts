@@ -80,7 +80,7 @@ function filled(from: number, wheels = 4): CarPose {
   return {
     x: v(1), y: v(2), z: v(3), yaw: v(4), tiltP: v(5), tiltR: v(6), roll: v(7), pitch: v(8),
     heave: v(9), bumpPitch: v(10), bumpRoll: v(11), steer: v(12),
-    wheels: Array.from({ length: wheels }, (_, i) => ({ drop: v(13 + i * 2), turned: v(14 + i * 2) })),
+    wheels: Array.from({ length: wheels }, (_, i) => ({ drop: v(13 + i * 4), turned: v(14 + i * 4), compression: v(15 + i * 4), load: v(16 + i * 4) })),
   };
 }
 
@@ -90,7 +90,7 @@ describe("car pose", () => {
     expect(pose).toEqual({
       x: 0, y: 0, z: 0, yaw: 0, tiltP: 0, tiltR: 0, roll: 0, pitch: 0,
       heave: 0, bumpPitch: 0, bumpRoll: 0, steer: 0,
-      wheels: [{ drop: 0, turned: 0 }, { drop: 0, turned: 0 }],
+      wheels: [{ drop: 0, turned: 0, compression: 0, load: 0 }, { drop: 0, turned: 0, compression: 0, load: 0 }],
     });
     expect(pose.wheels[0]).not.toBe(pose.wheels[1]);
   });
@@ -114,6 +114,8 @@ describe("car pose", () => {
     wheels.forEach((wheel, i) => {
       expect(wheel.drop).toBeCloseTo(want.wheels[i].drop, 12);
       expect(wheel.turned).toBeCloseTo(want.wheels[i].turned, 12);
+      expect(wheel.compression).toBeCloseTo(want.wheels[i].compression, 12);
+      expect(wheel.load).toBeCloseTo(want.wheels[i].load, 12);
     });
   });
 

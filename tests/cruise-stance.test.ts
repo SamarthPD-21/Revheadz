@@ -157,14 +157,19 @@ describe("cruise stance", () => {
       return { ...result, dip: state.pitchVel };
     };
     // a soft one thumps but is no knock
-    expect(land(3)).toEqual({ jolt: 3 / 9, share: 1, strength: 0, dip: -0.12 });
+    const soft = land(3);
+    expect(soft).toMatchObject({ jolt: 3 / 9, share: 1, strength: 0 });
+    expect(soft.dip).toBeLessThan(0);
+    expect(soft.dip).toBeGreaterThan(-0.2);
     expect(land(6)).toMatchObject({ share: 1, strength: 0 });
     const hard = land(8);
     expect(hard.jolt).toBeCloseTo(8 / 9, 12);
     expect(hard.share).toBeCloseTo(0.94, 12);
     expect(hard.strength).toBe(4);
-    expect(hard.dip).toBeCloseTo(-0.32, 12);
-    expect(land(25)).toEqual({ jolt: 1, share: 0.75, strength: 21, dip: -0.6 });
+    expect(hard.dip).toBeLessThan(soft.dip);
+    const worst = land(25);
+    expect(worst).toMatchObject({ jolt: 1, share: 0.75, strength: 21 });
+    expect(worst.dip).toBeLessThan(hard.dip);
   });
 
   it("wades with its wheels on the bed, and rides no lower than half a metre under", () => {
@@ -184,8 +189,17 @@ describe("cruise stance", () => {
     for (let i = 0; i < 180; i++) bike.step();
     expect(bike.state.roll).toBeCloseTo(-Math.atan(10 / G), 6);
 
-    expect(standing({}, { speed: 10, r: 0.5 }).state.roll).toBeCloseTo(-0.0225, 12);
-    expect(standing({}, { speed: 40, r: 0.5 }).state.roll).toBe(-0.04);
+    const rollOut = (speed: number, r: number) => {
+      const car = standing({}, { speed, r });
+      for (let i = 0; i < 120; i++) car.step();
+      return car.state.roll;
+    };
+    const gentle = rollOut(10, 0.5);
+    const hard = rollOut(40, 0.5);
+    expect(gentle).toBeLessThan(-0.01);
+    expect(gentle).toBeGreaterThan(-0.08);
+    expect(hard).toBeLessThan(gentle);
+    expect(hard).toBeGreaterThanOrEqual(-0.12);
   });
 
   it("shakes the body over rough ground when it's moving", () => {

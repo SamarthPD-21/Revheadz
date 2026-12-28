@@ -75,6 +75,62 @@ describe("cruise car body", () => {
     expect(body.motion).toMatchObject({ vy: 0, r: 0, delta: 0 });
   });
 
+  it("clears the springs and contact loads on restore, reset or wheel fit", () => {
+    const pose = { x: 0, y: 0, z: 0, yaw: 0, tiltP: 0, tiltR: 0, roll: 0, pitch: 0, heave: 0, bumpPitch: 0, bumpRoll: 0, steer: 0, wheels: [{ drop: 0, turned: 0, compression: 0, load: 0 }] };
+    const wheels = () => Array.from({ length: 4 }, () => ({ drop: 0, turned: 0, compression: 0, load: 0 }));
+    const clear = (body: CarBody) => {
+      const { suspension } = body;
+      expect(suspension).toMatchObject({ height: 0, vy: 0, pitch: 0, pitchVel: 0, roll: 0, rollVel: 0, ready: false, config: null, bottomed: false });
+      expect(body).toMatchObject({ pitch: 0, pitchVel: 0, roll: 0, airborne: false, vy: 0 });
+      expect(body.heave).toMatchObject({ value: 0, velocity: 0 });
+      expect(body.contacts.supportedWeight).toBe(0);
+      expect([...body.contacts.load]).toEqual([0, 0, 0, 0]);
+      expect([...body.contacts.compression]).toEqual([0, 0, 0, 0]);
+    };
+    const loaded = (body: CarBody) => {
+      body.stand(0);
+      for (let i = 0; i < 30; i++) body.stand(DT, -5, 0);
+      body.writePose({ ...pose, wheels: wheels() });
+      expect(body.suspension.ready).toBe(true);
+      expect(Math.abs(body.pitch)).toBeGreaterThan(0.001);
+      expect(body.contacts.supportedWeight).toBeGreaterThan(0);
+    };
+
+    const withWheels = () => {
+      const body = bodyAt(START);
+      const model = carOf(loadConfig("supra_mk4"));
+      body.fitWheels(wheelSpots(model.wheels, model.length));
+      return body;
+    };
+
+    const restored = withWheels();
+    loaded(restored);
+    restored.restore({ roadVersion: ROAD_VERSION, x: 500, z: -100, yaw: 1.2, s: 4000, lane: -1.4, reached: 4200 });
+    clear(restored);
+
+    const putBack = withWheels();
+    loaded(putBack);
+    putBack.putOnRoad(START + 100, LANE_OFFSET);
+    clear(putBack);
+
+    const reset = withWheels();
+    loaded(reset);
+    reset.resetToRoad();
+    clear(reset);
+
+    const fitted = withWheels();
+    loaded(fitted);
+    const out = { ...pose, wheels: wheels() };
+    fitted.writePose(out);
+    expect(out.wheels.some((w) => w.compression !== 0 || w.load !== 0)).toBe(true);
+    const turned = out.wheels.map((w) => w.turned);
+    fitted.fitWheels(fitted.wheelSpots, false);
+    clear(fitted);
+    fitted.writePose(out);
+    expect(out.wheels.map((w) => w.turned)).toEqual(turned);
+    expect(out.wheels.every((w) => w.compression === 0 && w.load === 0)).toBe(true);
+  });
+
   it("restores a place saved on an older road by its distance and lane", () => {
     const body = bodyAt(1500);
     body.restore({ x: -900, z: -900, yaw: 2, s: 4000, lane: 1.5 });
