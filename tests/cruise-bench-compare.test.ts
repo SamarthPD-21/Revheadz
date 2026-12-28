@@ -33,5 +33,14 @@ describe("comparing matched benchmark runs", () => {
   it("calls GPU time unverified, not passed, where it cannot be timed", () => {
     expect(compareRuns(three({ gpuP95: null }), three())).toMatchObject({ gpu: "unverified", gpuP95Ms: null, failures: [] });
     expect(compareRuns(three(), [])).toMatchObject({ pass: false, failures: ["missing"] });
+    expect(compareRuns(three(), three({ gpuP95: null }))).toMatchObject({ gpu: "unverified", gpuP95Ms: null, failures: [] });
+  });
+
+  it("compares resident planting, so successful culling does not fail the density check", () => {
+    const before = three({ plants: 5000, residentPlants: 5200, submittedPlants: 5000 });
+    const culled = three({ plants: 4100, residentPlants: 5200, submittedPlants: 4100 });
+    expect(compareRuns(before, culled)).toMatchObject({ pass: true, failures: [] });
+    const thinner = three({ plants: 4100, residentPlants: 4100, submittedPlants: 4100 });
+    expect(compareRuns(before, thinner).failures).toEqual(["plants"]);
   });
 });

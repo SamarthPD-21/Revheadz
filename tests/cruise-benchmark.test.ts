@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { BENCH_ROUTES, benchReport, benchRoute, benchSettings } from "../lib/cruise/benchmark";
+import { BASELINE_ROUTES, BENCH_FEATURES, BENCH_ROUTES, benchReport, benchRoute, benchSettings } from "../lib/cruise/benchmark";
 import { FrameTimings } from "../components/cruise/frameTimings";
 import { DEFAULTS, PRESETS, graphicsOf, presetOf } from "../components/cruise/settings";
 import { sunElevation } from "../components/cruise/atmosphere";
@@ -108,6 +108,24 @@ it("gives every route a complete set of settings on every preset", () => {
     expect(presetOf(settings)).toBe(id);
     expect(Object.keys(settings).sort()).toEqual(Object.keys(DEFAULTS).sort());
   }
+});
+
+it("switches single effects back on for paired comparisons", () => {
+  expect(BENCH_FEATURES).toEqual(["bloom", "clouds", "shadows", "shake", "surfaceDetail", "planarReflections", "volumetrics", "colorGrade"]);
+  const route = benchRoute("?debug&bench=highway&preset=low&on=bloom,clouds,shadows,planarReflections,volumetrics,colorGrade,surfaceDetail,shake")!;
+  expect(route.on).toEqual(["bloom", "clouds", "shadows", "planarReflections", "volumetrics", "colorGrade", "surfaceDetail", "shake"]);
+  expect(benchSettings(route)).toMatchObject({
+    bloom: true, clouds: true, shadows: "on", shake: true,
+    surfaceDetail: "auto", planarReflections: "auto", volumetrics: "auto", colorGrade: "auto",
+  });
+  expect(benchSettings(benchRoute("?bench=highway&preset=ultra&on=shadows")!).shadows).toBe("high");
+  expect(benchSettings(benchRoute("?bench=highway&preset=medium&off=planarReflections")!)).toMatchObject({ planarReflections: "off" });
+  expect(benchRoute("?bench=night&on=toString,vegetation")).toEqual(BENCH_ROUTES.night);
+});
+
+it("lists the routes of the shared graphics baseline", () => {
+  expect([...BASELINE_ROUTES]).toEqual(["parked", "forest", "highway", "night", "dawn", "wetbend", "water", "fog", "winter"]);
+  for (const route of BASELINE_ROUTES) expect(BENCH_ROUTES[route]).toBeDefined();
 });
 
 it("keeps heavy effects away from Low and Medium on every route", () => {

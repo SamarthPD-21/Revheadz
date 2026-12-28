@@ -16,7 +16,8 @@ import { SURFACE_BLOCK, SURFACE_DECLARATIONS, SURFACE_NORMAL, SURFACE_ROUGHNESS 
 import { SURFACE_TIERS, surfaceTier } from "../../lib/cruise/surfaceNoise";
 import { IMPOSTOR_SIZE, impostorMaterial, sceneryLod, sceneryTexture, sceneryTransition } from "./impostors";
 import { PlantSectors, PlantSlab, type SlabCell } from "../../lib/cruise/plantSlab";
-import { selectPlantBatches, packPlantBatches, type PlantBatch, type PlantSelection } from "../../lib/cruise/plantBatches";
+import { selectPlantBatches, packPlantBatches, type BatchStats, type PlantBatch, type PlantSelection } from "../../lib/cruise/plantBatches";
+import type { GraphicsDiagnostics } from "../../lib/cruise/graphicsDiagnostics";
 import { mergeVerticesSteps, runSlice, SCENERY_LOOKAHEAD } from "../../lib/cruise/streaming";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { gradientNoise, hash2, mulberry32, smoothstep } from "../../lib/cruise/noise";
@@ -368,6 +369,11 @@ export class World {
   /** Every tile's triangles index the same way (each gets its own copy: buffers are freed per tile). */
   private readonly tileIndex: Uint16Array;
   private readonly slabs = new Map<THREE.InstancedMesh, PlantSlab>();
+  private readonly plantSlabs: PlantSlab[] = [];
+  private readonly batchStats: BatchStats = { poolMisses: 0, rejectedBatches: 0 };
+  private reportedUploads = 0;
+  /** Optional fixed-size counters, active only on the debug/profiling path. */
+  diagnostics: GraphicsDiagnostics | null = null;
   private readonly plants = {} as Record<TreeKind, THREE.InstancedMesh>;
   private readonly distantPlants: Partial<Record<TreeKind, { material: THREE.Material; write(bands: PlantBatch<SlabCell>[], takes: number[]): void }>> = {};
   private plantsDirty = false;
@@ -522,6 +528,7 @@ export class World {
       const slab = new PlantSlab(plantGeometry(kind), mat, CAP[kind], false);
       const m = slab.mesh;
       this.slabs.set(m, slab);
+      this.plantSlabs.push(slab);
       m.name = kind;
       m.castShadow = kind === "pine" || kind === "broad";
       if (m.castShadow) {
@@ -567,10 +574,12 @@ export class World {
         // only the far trees are numerous enough to repay the extra draw calls of culling in parts
         const sectors = kind === "pine" || kind === "broad" ? new PlantSectors(card, cardMat, CAP[kind]) : undefined;
         const slabs = sectors?.slabs ?? [new PlantSlab(card, cardMat, CAP[kind], true)];
-        for (const { mesh: far } of slabs) {
+        for (const slab of slabs) {
+          const far = slab.mesh;
           far.name = `${kind} distant`;
           far.userData.plant = "distant";
           far.frustumCulled = true;
+          this.plantSlabs.push(slab);
           // the cards are the forest on the hills, and cheap enough to mirror
           if (kind === "pine" || kind === "broad") far.layers.enable(REFLECTION_LAYER);
           this.group.add(far);
@@ -1429,6 +1438,12 @@ export class World {
     selection.end = end;
     selection.density = this.range.density;
     selection.reach = this.sceneryReach.value;
+    const diag = this.diagnostics?.enabled ? this.diagnostics : null;
+    if (diag) {
+      this.batchStats.poolMisses = 0;
+      this.batchStats.rejectedBatches = 0;
+    }
+    const stats = diag ? this.batchStats : undefined;
     for (const kind of KINDS) {
       const meadow = kind === "grass" || kind === "flower";
       selection.meadow = meadow;
@@ -1436,16 +1451,24 @@ export class World {
       const mesh = this.plants[kind];
       selection.distant = false;
       selection.tiles = this.tilePlants(kind);
-      const near = selectPlantBatches(selection, this.plantBands, this.plantPool);
-      mesh.userData.shadowCount = packPlantBatches(near, mesh.instanceMatrix.count, mesh.castShadow, this.plantTakes, this.plantPacked).shadowCount;
+      const near = selectPlantBatches(selection, this.plantBands, this.plantPool, stats);
+      mesh.userData.shadowCount = packPlantBatches(near, mesh.instanceMatrix.count, mesh.castShadow, this.plantTakes, this.plantPacked, stats).shadowCount;
       this.slabs.get(mesh)!.write(near, this.plantTakes);
       const distant = this.distantPlants[kind];
       if (!distant || !refreshDistant) continue;
       selection.distant = true;
       selection.tiles = this.tilePlants(kind);
-      const far = selectPlantBatches(selection, this.plantBands, this.plantPool);
-      packPlantBatches(far, CAP[kind], false, this.plantTakes, this.plantPacked);
+      const far = selectPlantBatches(selection, this.plantBands, this.plantPool, stats);
+      packPlantBatches(far, CAP[kind], false, this.plantTakes, this.plantPacked, stats);
       distant.write(far, this.plantTakes);
+    }
+    if (diag) {
+      diag.add("poolMisses", this.batchStats.poolMisses);
+      diag.add("rejectedBatches", this.batchStats.rejectedBatches);
+      let uploads = 0;
+      for (let i = 0; i < this.plantSlabs.length; i++) uploads += this.plantSlabs[i].uploadedBytes;
+      diag.add("uploadedBytes", Math.max(0, uploads - this.reportedUploads));
+      this.reportedUploads = uploads;
     }
   }
 

@@ -17,7 +17,7 @@ import { PostPipeline } from "./postPipeline";
 import { PlanarReflection, REFLECTION_LAYER, type PlanarView } from "./planarReflection";
 import { bridgeAt } from "../../lib/cruise/verge";
 import { emissiveSignal } from "./emissiveBloom";
-import type { QualityFeatures, Tier } from "../../lib/cruise/graphicsQuality";
+import { FeatureGovernor, FRAME_CEILING_MS, GPU_BUDGET_MS, type QualityFeatures, type Tier } from "../../lib/cruise/graphicsQuality";
 import { easeHour, hourArc, HOURS_PER_S } from "../../lib/cruise/hourTransition";
 import { FIXED_WEATHER, forecastCloud, forecastPace, weatherAt } from "../../lib/cruise/forecast";
 import { mulberry32 } from "../../lib/cruise/noise";
@@ -42,6 +42,7 @@ import { ExhaustFlames, ExhaustSmoke, SkidMarks } from "./effects";
 import { Smoke, tyreSmokeAmount, tyreSmokeLook, tyreSmokeRate, type SmokeLook, type TyreState } from "./smoke";
 
 import { graphicsReport } from "./graphicsReport";
+import { GraphicsDiagnostics } from "../../lib/cruise/graphicsDiagnostics";
 import { type CameraMode } from "./cameraMode";
 import { CAMERA_ANGULAR_SPEED, CameraObstruction, FollowRig, CameraSpring, cameraClearFraction, cameraFloor, cameraShake, cameraSpeedFov, dampCritical, filmDuration, filmShot, orbitRecentering, type FilmShot, clampFollowPitch } from "../../lib/cruise/camera";
 export { CAMERA_MODES, type CameraMode } from "./cameraMode";
@@ -131,11 +132,16 @@ export class CruiseScene {
   private readonly planar: PlanarReflection;
   private readonly planarView: PlanarView;
   private planarAllowed = false;
+  /** Set while the graphics card has no time to spare for the mirrored view. */
+  private planarHeld = false;
+  private planarGpuMs = 0;
+  private readonly featureGovernor = new FeatureGovernor();
   private mirrorWetRoad = false;
   private readonly land: Landscape;
   private readonly world: World;
   readonly journeyScenery: JourneyScenery;
   readonly timings = new FrameTimings();
+  readonly diagnostics = new GraphicsDiagnostics();
   private readonly shadowDirty = new ShadowDirty(24);
   private readonly shadowInputs = new Float64Array(24);
   /** Set only with ?debug: asynchronous GPU frame timing, and renderer counters that survive composer passes. */
@@ -151,13 +157,14 @@ export class CruiseScene {
   }
   /** Buffer size, samples, shadow map, what the last frame ran and a scenery fingerprint, for comparing runs. */
   graphics() {
+    this.diagnostics.enabled = this.timings.enabled;
     const targets = [this.post.composer.renderTarget1, this.post.composer.renderTarget2];
-    return { ...graphicsReport(this.renderer, this.scene, targets), ...this.post.lastFrame() };
+    return { ...graphicsReport(this.renderer, this.scene, targets, this.diagnostics, this.camera), ...this.post.lastFrame(), ...this.diagnostics.snapshot() };
   }
   /** Draw calls, triangles and live GPU resources for the last full frame. */
   counters() {
     const { render, memory, programs } = this.renderer.info;
-    return { calls: render.calls, triangles: render.triangles, points: render.points, lines: render.lines, geometries: memory.geometries, textures: memory.textures, programs: programs?.length ?? 0 };
+    return { calls: render.calls, triangles: render.triangles, points: render.points, lines: render.lines, geometries: memory.geometries, textures: memory.textures, programs: programs?.length ?? 0, diagnostics: this.diagnostics.snapshot() };
   }
   private readonly atmo: Atmosphere;
   private car: CarModel;
@@ -360,13 +367,21 @@ export class CruiseScene {
       wet: 0,
       signature: 0,
     };
+    this.world.diagnostics = this.diagnostics;
+    this.post.diagnostics = this.diagnostics;
     this.post.addCapture(() => this.atmo.renderClouds(this.camera));
     this.post.addCapture(() => this.reflect());
   }
 
   /** The mirrored view, drawn ahead of the frame that shows it. */
   private reflect(): void {
-    if (!this.planarAllowed) {
+    const gpu = this.gpuTimer?.latest;
+    if (gpu !== undefined && Number.isFinite(gpu)) {
+      this.planarGpuMs += (gpu - this.planarGpuMs) * 0.05;
+      if (this.planarGpuMs > FRAME_CEILING_MS) this.planarHeld = true;
+      else if (this.planarGpuMs < GPU_BUDGET_MS) this.planarHeld = false;
+    }
+    if (!this.planarAllowed || this.planarHeld || this.featureGovernor.isLowered("planarReflections")) {
       this.planar.off();
       return;
     }
@@ -389,6 +404,7 @@ export class CruiseScene {
    * Returns how much is left to build; at 0 the car and camera are in place for the first frame.
    */
   warmStep(look: Look, budgetMs: number, first: boolean): number {
+    this.diagnostics.enabled = this.timings.enabled;
     if (first) this.applyLook(look, true);
     const left = this.world.warmStep(this.body.x, this.body.z, this.body.s, budgetMs) + this.journeyScenery.update(this.body.s, budgetMs);
     if (left === 0) this.settle(look);
@@ -600,6 +616,7 @@ export class CruiseScene {
   pace(frameMs: number, targetMs: number): void {
     this.environmentFrameAt = performance.now();
     this.environmentFrameBudget = frameMs <= targetMs * 1.1 ? targetMs : 0;
+    this.featureGovernor.sample(this.gpuTimer?.latest ?? null, frameMs / 1000);
     const next = this.resolution.sample(frameMs, targetMs, this.gpuTimer?.latest ?? NaN);
     if (next === this.quality) return;
     this.quality = next;
@@ -742,9 +759,11 @@ export class CruiseScene {
     this.camera.updateProjectionMatrix();
     this.updateLights(drive);
     this.updateRain(this.weather.snow || this.weather.rain, Math.abs(drive.speedKmh) / 3.6, this.applied.yaw);
+    this.diagnostics.enabled = this.timings.enabled;
     const worldAt = this.timings.start();
     this.world.update(this.camera.position.x, this.camera.position.z, this.body.s);
     this.timings.end("world", worldAt);
+    if (this.timings.enabled) this.diagnostics.add("streamingMs", performance.now() - worldAt);
     this.atmo.follow(this.camera.position, car, this.time);
     if (this.shadowStale()) this.renderer.shadowMap.needsUpdate = true;
     this.post.render(0, 0);
@@ -778,9 +797,11 @@ export class CruiseScene {
   draw(dt: number, drive: Drive, look: Look): void {
     const v = Math.abs(drive.speedKmh / 3.6);
     const heading = this.applied.yaw;
+    this.diagnostics.enabled = this.timings.enabled;
     const worldAt = this.timings.start();
     this.world.update(this.camera.position.x, this.camera.position.z, this.body.s);
     this.timings.end("world", worldAt);
+    if (this.timings.enabled) this.diagnostics.add("streamingMs", performance.now() - worldAt);
     this.updateLights(drive);
     this.updateNightAtmosphere(dt);
     this.placeCamera(dt, look.camera, v, false);

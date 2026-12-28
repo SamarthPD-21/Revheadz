@@ -31,11 +31,18 @@ export interface PlantSelection {
   grassReach: number;
 }
 
+/** Optional counters filled in place while selecting and packing batches. */
+export interface BatchStats {
+  poolMisses: number;
+  rejectedBatches: number;
+}
+
 /** Chooses the cells (and how many instances of each) that fill one instanced mesh, in tile order. */
 export function selectPlantBatches<T extends PlantCell>(
   s: PlantSelection & { tiles: Iterable<{ ix: number; iz: number; ready: T[] }> },
   out: PlantBatch<T>[] = [],
   pool: PlantBatch<T>[] = [],
+  stats?: BatchStats,
 ): PlantBatch<T>[] {
   out.length = 0;
   const { camTile, centre, tileSize, meadow, distant } = s;
@@ -51,7 +58,9 @@ export function selectPlantBatches<T extends PlantCell>(
       const count = distant ? Math.ceil(total * density) : Math.floor(total * density + src.fraction);
       if (count) {
         // pool[i] is only ever the i-th pushed batch of a pass, so sorting `out` cannot alias two slots
-        const batch = (pool[out.length] ??= { src, distance, count });
+        const slot = out.length;
+        if (stats && slot >= pool.length) stats.poolMisses++;
+        const batch = (pool[slot] ??= { src, distance, count });
         batch.src = src;
         batch.distance = distance;
         batch.count = count;
@@ -65,16 +74,22 @@ export function selectPlantBatches<T extends PlantCell>(
 const byDistance = (a: PlantBatch, b: PlantBatch) => a.distance - b.distance;
 
 /** Sorts nearest first when asked (shadow casters), then fits the cells into `capacity` instances. `takes` is cleared and refilled. */
-export function packPlantBatches<T extends PlantCell>(batches: PlantBatch<T>[], capacity: number, nearestFirst: boolean, takes: number[] = [], out = { takes, used: 0, shadowCount: 0 }): { takes: number[]; used: number; shadowCount: number } {
+export function packPlantBatches<T extends PlantCell>(batches: PlantBatch<T>[], capacity: number, nearestFirst: boolean, takes: number[] = [], out = { takes, used: 0, shadowCount: 0 }, stats?: BatchStats): { takes: number[]; used: number; shadowCount: number } {
   if (nearestFirst) batches.sort(byDistance);
   takes.length = 0;
   let n = 0;
   let shadowCount = 0;
-  for (const { distance, count } of batches) {
+  let i = 0;
+  for (; i < batches.length; i++) {
+    const { distance, count } = batches[i];
     const take = Math.min(capacity - n, count);
-    if (!take) break;
+    if (take <= 0) {
+      if (stats) for (let j = i; j < batches.length; j++) stats.rejectedBatches++;
+      break;
+    }
     takes.push(take);
     n += take;
+    if (stats && take < count) stats.rejectedBatches++;
     if (distance <= 40 + SCENERY_CELL / Math.SQRT2 + SCENERY_LOOKAHEAD) shadowCount = n;
   }
   out.takes = takes;

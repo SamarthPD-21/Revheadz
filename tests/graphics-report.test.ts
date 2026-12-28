@@ -41,4 +41,29 @@ describe("graphicsReport", () => {
     plants("distant", 7).visible = false;
     expect(graphicsReport(renderer, root, []).plants).toEqual({ near: 35, distant: 400 });
   });
+
+  it("separates resident geometry and planting from what is actually submitted", () => {
+    const root = build(10);
+    const near = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial(), 25);
+    near.userData.plant = "near";
+    root.add(near);
+    const hidden = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial(), 60);
+    hidden.userData.plant = "distant";
+    hidden.visible = false;
+    root.add(hidden);
+    const farAway = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial(), 40);
+    farAway.userData.plant = "distant";
+    farAway.position.set(1e6, 0, 0);
+    root.add(farAway);
+    const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 100);
+    camera.updateMatrixWorld();
+    root.updateMatrixWorld();
+    const r = graphicsReport(renderer, root, [], undefined, camera);
+    expect(r.residentPlants).toEqual({ near: 25, distant: 100 });
+    expect(r.submittedPlants).toEqual({ near: 25, distant: 0 });
+    expect(r.geometry.resident.instances).toBe(135);
+    expect(r.geometry.submitted.instances).toBe(35);
+    expect(r.geometry.submitted.triangles).toBeLessThan(r.geometry.resident.triangles);
+    expect(r.shadowCasters).toBe(1);
+  });
 });

@@ -10,6 +10,7 @@ import { primeOutput, speedBlurOutputPass } from "./speedBlur";
 import { bloomLevels } from "../../lib/cruise/bloom";
 import { fusedStrength, type Grade } from "../../lib/cruise/colorGrade";
 import type { QualityFeatures } from "../../lib/cruise/graphicsQuality";
+import type { GraphicsDiagnostics } from "../../lib/cruise/graphicsDiagnostics";
 
 /** How strongly the glow is laid over the frame, for a strength of 1. */
 const GLOW_GAIN = 4;
@@ -79,6 +80,8 @@ export class PostPipeline {
   private composed = false;
   private linking = false;
   private disposed = false;
+  /** Optional fixed-size pass timing counters, active only on the debug/profiling path. */
+  diagnostics: GraphicsDiagnostics | null = null;
 
   constructor(
     private readonly renderer: THREE.WebGLRenderer,
@@ -183,7 +186,10 @@ export class PostPipeline {
   }
 
   render(dt: number, blur: number): void {
+    const diagnostics = this.diagnostics?.enabled ? this.diagnostics : null;
+    let captureAt = diagnostics ? performance.now() : 0;
     for (let i = 0; i < this.captures.length; i++) this.captures[i](this.renderer, dt);
+    if (diagnostics) diagnostics.pass("captures", performance.now() - captureAt);
     const amount = this.blurAllowed ? blur : 0;
     const glow = this.glowAllowed && this.bloom.strength > 0.02;
     this.output.uniforms.amount.value = amount;
@@ -206,6 +212,7 @@ export class PostPipeline {
     this.composed = !this.linking && selectPipeline(frame) === "composer";
     const flare = this.composed && owned && this.flareOverlay.aim(owned, this.camera) ? owned : null;
     this.prepareScattering(this.composed, flare !== null);
+    captureAt = diagnostics ? performance.now() : 0;
     if (this.composed) {
       pinSceneTarget(this.composer);
       BLOOM_SIGNAL.value = glow ? 1 : 0;
@@ -217,7 +224,11 @@ export class PostPipeline {
         const depth = this.composer.renderTarget2.depthTexture!;
         this.flareOverlay.draw(this.renderer, flare, depth, this.buffer.x, this.buffer.y);
       }
-    } else this.renderer.render(this.scene, this.camera);
+      if (diagnostics) diagnostics.pass("composer", performance.now() - captureAt);
+    } else {
+      this.renderer.render(this.scene, this.camera);
+      if (diagnostics) diagnostics.pass("scene", performance.now() - captureAt);
+    }
   }
 
   /** Copies the scene's depth out only for a frame that reads it, and lays any scattering over it. */

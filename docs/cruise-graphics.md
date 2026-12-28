@@ -20,7 +20,29 @@ What each preset sets (`components/cruise/settings.ts`):
 | High | auto | far | high | 1024 | on | yes |
 | Ultra | 100% fixed | extreme | high | 2048 | on | yes |
 
-Scene multisampling is 4x on every preset.
+Scene multisampling is 4x on every preset (`SCENE_MSAA = 4`). The automatic governor never
+touches multisampling; a device that cannot multisample the HDR target draws to the antialiased
+canvas instead.
+
+## Budgets and automatic feature policies
+
+`lib/cruise/graphicsQuality.ts` holds the typed policies:
+
+- Frame ceiling: 16.67 ms; GPU budget: 14.5 ms (`GPU_BUDGET_MS`).
+- `EFFECT_POLICIES` records, per optional effect, whether its policy is active, whether the
+  automatic governor may lower it, its measured-cost estimate and its floor value. Effects whose
+  automatic management is unfinished stay inactive (`active` or `adaptive` false).
+- `FeatureGovernor` lowers an active adaptive effect only after sustained GPU time at or above the
+  budget, and restores it only after sustained time below the budget with measured headroom for the
+  effect's estimated cost (`hasHeadroom`). With no GPU timer it changes nothing.
+- `ADAPTIVE_JOBS` is the set of effects the governor may lower right now: planar reflections.
+  Clouds, surface detail, volumetrics, colour grade and glow stay fixed until their jobs finish.
+
+Diagnostics live in `lib/cruise/graphicsDiagnostics.ts`: fixed-size counters for resident and
+submitted geometry, planting, rejected batches, shadow casters, uploaded bytes, pool misses,
+streaming time and optional pass costs. They are recorded only on the existing debug/profiling path
+(`?debug` or development), allocate nothing per frame, and are reported by `window.__bench.report()`
+and `graphics()`.
 
 ## Controls
 
@@ -78,11 +100,15 @@ Extra parameters:
 - `scale=auto|50|75|100|150` holds the resolution for matched comparisons
 - `off=bloom,clouds,shadows,shake,surfaceDetail,planarReflections,volumetrics,colorGrade` switches single
   effects off, for paired runs
+- `on=bloom,clouds,shadows,shake,surfaceDetail,planarReflections,volumetrics,colorGrade` switches single
+  effects back on (or to automatic) for the other half of a paired run
 
 With `?debug`, `window.__bench.reset()` and `window.__bench.report()` give frame p50/p95/p99, long-frame
 share, GPU p50/p95 (frames that redrew a reflection also apart from the rest), resolution shares, draw
-calls, triangles, programs, textures, shadow size, multisampling and plant counts. A capture holds 4096
-frames. Outside `?debug` and development none of this is recorded.
+calls, triangles, programs, textures, shadow size, multisampling, resident and submitted plant counts,
+resident and submitted geometry, rejected batches, shadow casters, uploaded bytes, pool misses,
+streaming time and optional pass costs. A capture holds 4096 frames. Outside `?debug` and development
+none of this is recorded.
 
 ## Running the benchmarks
 
@@ -100,6 +126,26 @@ repeated runs of one route and fails on more than 2% less median throughput, mor
 more long frames, fewer drawn pixels or fewer plants. Without GPU timing it reports GPU time as unverified.
 
 Compare resolutions before comparing times: with adaptive resolution two builds may draw different sizes.
+For fixed-resolution comparisons add `--query scale=100` (or another fixed scale) to both builds, and
+compare pairs with the same presets and routes. For allocation profiles run `cruise-soak.mjs` and
+compare its heap profile and stable resource counts; `cruise-bench.mjs` keeps a whole 60-second run.
+
+`compareRuns` compares resident planting (`residentPlants` when present, else `plants`), so fewer
+submitted plants from successful culling do not fail the density check. Missing GPU timing is reported
+as `gpu: "unverified"`, never as passing GPU time.
+
+### Shared baseline
+
+The baseline for following graphics jobs is commit `b7adcfc`, captured with three alternating
+60-second runs at matched resolution and planting (`--runs 3 --seconds 60`) on:
+
+| Routes | Presets | Fixed resolution runs | Also record |
+| --- | --- | --- | --- |
+| parked, forest, highway, night, dawn, wetbend, water, fog, winter | low, medium, high, ultra | same routes with `scale=75` and `scale=100` | allocation profiles (`cruise-soak.mjs`), resource counts over a four-minute soak, late shader programs after warm-up |
+
+Status of that baseline run: **not yet measured on this revision**; the GPU side is unverified until
+the commands above are run on both builds. Any missing GPU timer result must be recorded as
+unverified, not zero.
 
 ## Measurements
 

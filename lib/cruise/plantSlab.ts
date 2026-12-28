@@ -21,6 +21,9 @@ export class PlantSlab {
   private readonly ranks: THREE.InstancedBufferAttribute | null;
   private readonly slots: { src: SlabCell | null; take: number; offset: number; ext: Float64Array }[] = [];
   private used = 0;
+  /** Bytes flagged for upload on the last write, and in total. */
+  lastUploadBytes = 0;
+  uploadedBytes = 0;
 
   constructor(geometry: THREE.BufferGeometry, material: THREE.Material, capacity: number, ranked: boolean) {
     this.mesh = new THREE.InstancedMesh(geometry, material, capacity);
@@ -80,6 +83,9 @@ export class PlantSlab {
     uploadSpan(this.mesh.instanceMatrix, dirtyLo, dirtyHi);
     if (this.ranks) uploadSpan(this.ranks, dirtyLo, dirtyHi);
     uploadSpan(this.mesh.instanceColor!, dirtyLo, dirtyHi);
+    const changed = dirtyHi > dirtyLo ? dirtyHi - dirtyLo : 0;
+    this.lastUploadBytes = changed * (16 + 3 + (this.ranks ? 1 : 0)) * 4;
+    this.uploadedBytes += this.lastUploadBytes;
     return n;
   }
 

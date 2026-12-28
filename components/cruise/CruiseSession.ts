@@ -486,6 +486,7 @@ class RoadRun {
     const reset = () => {
       scene.timings.reset();
       scene.gpuTimer?.reset();
+      scene.diagnostics?.reset();
     };
     Object.assign(window, { __cruise: scene, __bench: { reset, report } });
   }

@@ -1,6 +1,8 @@
 import { Group, PerspectiveCamera, Quaternion, Scene, Vector3 } from "three";
 import type { CameraMode } from "../components/cruise/cameraMode";
 import { FrameTimings } from "../components/cruise/frameTimings";
+import { GraphicsDiagnostics } from "../lib/cruise/graphicsDiagnostics";
+import { FeatureGovernor } from "../lib/cruise/graphicsQuality";
 import { CruiseScene, type Drive, type Look, type RoadWarning } from "../components/cruise/scene";
 import { CameraObstruction, CameraSpring, FollowRig, type FilmShot } from "../lib/cruise/camera";
 import { CarBody, type Impact } from "../lib/cruise/carBody";
@@ -34,6 +36,8 @@ function neutral() {
     scene: new Scene(),
     camera: new PerspectiveCamera(60, 1, 0.1, 9000),
     timings: new FrameTimings(),
+    diagnostics: new GraphicsDiagnostics(),
+    featureGovernor: new FeatureGovernor(),
     shadowDirty: new ShadowDirty(24),
     shadowInputs: new Float64Array(24),
     gpuTimer: null,

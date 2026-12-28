@@ -101,6 +101,14 @@ export const PRESETS: { id: string; label: string; title: string; q: Quality }[]
 
 const FEATURES = ["surfaceDetail", "planarReflections", "volumetrics", "colorGrade"] as const;
 const AUTO_FEATURES: Pick<Settings, (typeof FEATURES)[number]> = { surfaceDetail: "auto", planarReflections: "auto", volumetrics: "auto", colorGrade: "auto" };
+const SCALE_VALUES: readonly Settings["scale"][] = ["auto", "50", "75", "100", "150"];
+const FPS_VALUES: readonly Settings["fps"][] = ["60", "90", "120", "max"];
+const WEATHER_VALUES: readonly Settings["weather"][] = ["changing", "clear", "haze", "fog", "rain"];
+const SEASON_VALUES: readonly Settings["season"][] = ["spring", "summer", "autumn", "winter"];
+const BOOLEAN_KEYS = [
+  "cycle", "seasonCycle", "autopilot", "aidsAsBuilt", "controllerRumble", "adaptiveResolution",
+  "bloom", "clouds", "shake", "showFps",
+] as const;
 
 /** What picking a preset changes: its quality choices, with every feature back on automatic. */
 export function presetPatch(id: string): Partial<Settings> {
@@ -116,6 +124,27 @@ export function restoreSettings(value: unknown): Settings {
   delete saved.autoGears;
   const s: Settings = { ...DEFAULTS, ...saved, camera: cameraModeOf(saved.camera) };
   for (const key of FEATURES) if (s[key] !== "off") s[key] = "auto";
+  for (const key of BOOLEAN_KEYS) if (typeof s[key] !== "boolean") (s as unknown as Record<string, unknown>)[key] = DEFAULTS[key];
+  if (!SCALE_VALUES.includes(s.scale)) s.scale = DEFAULTS.scale;
+  if (!FPS_VALUES.includes(s.fps)) s.fps = DEFAULTS.fps;
+  if (!WEATHER_VALUES.includes(s.weather)) s.weather = DEFAULTS.weather;
+  if (!SEASON_VALUES.includes(s.season)) s.season = DEFAULTS.season;
+  if (!Object.hasOwn(RANGES, s.distance)) s.distance = DEFAULTS.distance;
+  if (!["low", "medium", "high"].includes(s.vegetation)) s.vegetation = DEFAULTS.vegetation;
+  if (!["off", "on", "high"].includes(s.shadows)) s.shadows = DEFAULTS.shadows;
+  if (!["manual", "auto"].includes(s.gears)) s.gears = DEFAULTS.gears;
+  if (s.headlights !== "auto" && s.headlights !== "on" && s.headlights !== "off") s.headlights = DEFAULTS.headlights;
+  if (s.beam !== "low" && s.beam !== "high") s.beam = DEFAULTS.beam;
+  if (s.steering !== "buttons" && s.steering !== "tilt") s.steering = DEFAULTS.steering;
+  for (const key of ["hour", "fov", "engineVolume", "worldVolume"] as const) {
+    if (typeof s[key] !== "number" || !Number.isFinite(s[key])) (s as unknown as Record<string, unknown>)[key] = DEFAULTS[key];
+  }
+  const aids = typeof s.aids === "object" && s.aids !== null && !Array.isArray(s.aids) ? s.aids : DEFAULTS.aids;
+  s.aids = {
+    abs: typeof aids.abs === "boolean" ? aids.abs : DEFAULTS.aids.abs,
+    tc: typeof aids.tc === "boolean" ? aids.tc : DEFAULTS.aids.tc,
+    esc: typeof aids.esc === "boolean" ? aids.esc : DEFAULTS.aids.esc,
+  };
   return s;
 }
 

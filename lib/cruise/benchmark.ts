@@ -20,6 +20,8 @@ export interface BenchRoute {
   scale?: Settings["scale"];
   /** Effects switched off, to measure what each one costs (?off=a,b). */
   off?: readonly BenchFeature[];
+  /** Effects switched back on for a paired comparison (?on=a,b). */
+  on?: readonly BenchFeature[];
 }
 
 const OFF = {
@@ -33,6 +35,17 @@ const OFF = {
   colorGrade: { colorGrade: "off" },
 } satisfies Record<string, Partial<Settings>>;
 export type BenchFeature = keyof typeof OFF;
+export const BENCH_FEATURES = Object.keys(OFF) as BenchFeature[];
+const ON = {
+  bloom: { bloom: true },
+  clouds: { clouds: true },
+  shadows: { shadows: "on" },
+  shake: { shake: true },
+  surfaceDetail: { surfaceDetail: "auto" },
+  planarReflections: { planarReflections: "auto" },
+  volumetrics: { volumetrics: "auto" },
+  colorGrade: { colorGrade: "auto" },
+} satisfies Record<string, Partial<Settings>>;
 const SCALES: readonly Settings["scale"][] = ["auto", "50", "75", "100", "150"];
 
 const base = { seed: 4242, hour: 12, weather: "clear", season: "summer", camera: "chase", preset: "ultra" } as const;
@@ -50,6 +63,8 @@ export const BENCH_ROUTES: Record<string, BenchRoute> = {
   wetbend: { ...base, hour: 17, weather: "rain", kmh: 80, startS: 4960 },
   sunset: { ...base, hour: 19, kmh: 100, startS: 2000 },
 };
+/** The routes every graphics comparison captures. */
+export const BASELINE_ROUTES = ["parked", "forest", "highway", "night", "dawn", "wetbend", "water", "fog", "winter"] as const;
 
 export function benchRoute(search: string): BenchRoute | null {
   const params = new URLSearchParams(search);
@@ -62,6 +77,8 @@ export function benchRoute(search: string): BenchRoute | null {
   if (scale) route.scale = scale;
   const off = (params.get("off") ?? "").split(",").filter((f): f is BenchFeature => Object.hasOwn(OFF, f));
   if (off.length) route.off = off;
+  const on = (params.get("on") ?? "").split(",").filter((f): f is BenchFeature => Object.hasOwn(ON, f));
+  if (on.length) route.on = on;
   return route;
 }
 
@@ -80,6 +97,11 @@ export function benchSettings(route: BenchRoute): Settings {
   };
   if (route.scale) settings.scale = route.scale;
   for (const feature of route.off ?? []) Object.assign(settings, OFF[feature]);
+  const preset = PRESETS.find((p) => p.id === route.preset)?.q;
+  for (const feature of route.on ?? []) {
+    if (feature === "shadows") settings.shadows = preset?.shadows !== "off" ? preset?.shadows ?? "on" : "on";
+    else Object.assign(settings, ON[feature]);
+  }
   return settings;
 }
 
