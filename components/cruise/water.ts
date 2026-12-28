@@ -3,7 +3,7 @@ import type { Tier } from "../../lib/cruise/graphicsQuality";
 import { GRID_M } from "../../lib/cruise/ground";
 import { mulberry32 } from "../../lib/cruise/noise";
 import { WATER_Y } from "../../lib/cruise/road";
-import { FULL_DEPTH, STILL_DEPTH, WATER_QUALITY, WAVES, waterOrigin, waterStrength } from "../../lib/cruise/waterWaves";
+import { FULL_DEPTH, SLOPE_FILTER, STILL_DEPTH, WATER_QUALITY, WAVES, waterOrigin, waterStrength } from "../../lib/cruise/waterWaves";
 import { applyPlanar, type PlanarUniforms } from "./planarReflection";
 
 /** A single indexed surface. Split the coarse triangles along each inner rim
@@ -186,11 +186,17 @@ const normals = `
   chop *= uStrength * mix(0.18, 1.0, smoothstep(0.0, 0.65, depth));
   float crest = clamp(0.5 + 0.3 * longSwell.z + 0.35 * swell.z + 0.2 * broad.z, 0.0, 1.0);
   vec3 lakeUp = viewMatrix[1].xyz;
-  vec3 surface = normalize(normal - mat3(viewMatrix) * vec3(chop.x, 0.0, chop.y));
-  // At very grazing angles a steep normal can point away from the viewer and
-  // abruptly reflect the dark underside of the environment.
   vec3 eyeDir = normalize(vViewPosition);
-  normal = normalize(mix(lakeUp, surface, smoothstep(-0.04, 0.02, dot(surface, eyeDir))));
+  float elevation = abs(dot(lakeUp, eyeDir));
+  float slopeWeight = mix(0.035, 1.0, smoothstep(${SLOPE_FILTER.elevation.join(", ")}, elevation))
+                    * (1.0 - smoothstep(${SLOPE_FILTER.distance.map(v => v.toFixed(1)).join(", ")}, dist))
+                    * (1.0 - smoothstep(${SLOPE_FILTER.footprint.join(", ")}, footprint));
+  // Reuse the drifting crest fields to break up coherent swell fronts.
+  float gust = clamp(0.8 + 0.55 * swell.z - 0.45 * longSwell.z, 0.35, 1.0);
+  slopeWeight *= mix(gust, 1.0, slopeWeight);
+  vec3 surface = normal - mat3(viewMatrix) * vec3(chop.x, 0.0, chop.y);
+  normal = normalize(mix(lakeUp, surface, slopeWeight));
+  crest = mix(0.5, crest, 0.25 + 0.75 * slopeWeight);
   float facing = saturate(dot(normal, eyeDir));
   float fresnel = 0.02 + 0.98 * pow(1.0 - facing, 5.0);
   // Broaden the sun's specular lobe as the small glints fall below a pixel.
@@ -224,10 +230,10 @@ const environment = `
   #if defined(USE_ENVMAP) && defined(ENVMAP_TYPE_CUBE_UV)
     iblIrradiance += getIBLIrradiance(geometryNormal);
     vec3 ray = inverseTransformDirection(reflect(-geometryViewDir, geometryNormal), viewMatrix);
-    float hill = smoothstep(0.02, 0.17, ray.y);
+    float hill = smoothstep(-0.06, 0.31, mix(elevation, ray.y, 0.45));
     ray.y = max(0.075, ray.y);
     radiance = textureCubeUV(envMap, envMapRotation * normalize(ray), material.roughness).rgb
-             * (1.85 * envMapIntensity) * mix(vec3(0.09, 0.17, 0.15), vec3(1.0), hill);
+             * (1.15 * envMapIntensity) * mix(vec3(0.09, 0.17, 0.15), vec3(1.0), hill);
   #endif
 `;
 
@@ -235,7 +241,7 @@ const environment = `
 // angle. Partition it between underwater scattering and the reflected view.
 const lakeLight = `
   #if defined(RE_IndirectSpecular)
-    float reflection = liquid * (1.0 - foam) * (0.12 + 0.78 * fresnel);
+    float reflection = liquid * (1.0 - foam) * (0.12 + 0.61 * fresnel);
     reflectedLight.directDiffuse *= 1.0 - reflection;
     reflectedLight.indirectDiffuse *= 1.0 - reflection;
     reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular,

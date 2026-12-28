@@ -273,6 +273,7 @@ describe("receiver shaders", () => {
     const { fragmentShader } = compile(material);
     expect(fragmentShader).toContain("uPlanarStrength.x");
     expect(fragmentShader).toContain("uPlanarMatrix * vec4(basePoint, 1.0)");
+    expect(fragmentShader).toContain("vec2(0.06, verticalLimit)");
     expect(fragmentShader).toContain("dFdx(pixels)");
     expect(fragmentShader).toContain("textureLod(uPlanarMap");
     expect(fragmentShader).not.toContain("planarSpread");

@@ -22,6 +22,20 @@ export const WATER_QUALITY = {
   ultra: full,
 } satisfies Record<Tier, typeof full>;
 
+// Shared with the fragment shader. Measure elevation against the mean plane
+// so a passing crest cannot switch its own filtering on and off.
+export const SLOPE_FILTER = {
+  elevation: [0.015, 0.28],
+  distance: [20, 220],
+  footprint: [0.06, 1.5],
+} as const;
+
+export function waterSlopeWeight(elevation: number, distance: number, footprint: number) {
+  return (0.035 + 0.965 * smoothstep(...SLOPE_FILTER.elevation, elevation))
+    * (1 - smoothstep(...SLOPE_FILTER.distance, distance))
+    * (1 - smoothstep(...SLOPE_FILTER.footprint, footprint));
+}
+
 export const STILL_DEPTH = 0.35;
 export const FULL_DEPTH = 2.2;
 

@@ -3,7 +3,16 @@ import { describe, expect, it } from "vitest";
 import { PlanarUniforms } from "../components/cruise/planarReflection";
 import { LakeWater, waterGrid } from "../components/cruise/water";
 import { WATER_Y } from "../lib/cruise/road";
-import { FULL_DEPTH, STILL_DEPTH, WATER_QUALITY, WAVES, waterOrigin, waterSample, waterStrength } from "../lib/cruise/waterWaves";
+import { FULL_DEPTH, STILL_DEPTH, WATER_QUALITY, WAVES, waterOrigin, waterSample, waterSlopeWeight, waterStrength } from "../lib/cruise/waterWaves";
+
+it("preserves close slopes and settles grazing or poorly resolved waves", () => {
+  expect(waterSlopeWeight(0.4, 10, 0.02)).toBe(1);
+  expect(waterSlopeWeight(0.01, 10, 0.02)).toBeLessThan(0.05);
+  expect(waterSlopeWeight(0.4, 150, 0.02)).toBeLessThan(waterSlopeWeight(0.4, 80, 0.02));
+  expect(waterSlopeWeight(0.4, 250, 0.02)).toBe(0);
+  expect(waterSlopeWeight(0.4, 10, 1)).toBeLessThan(waterSlopeWeight(0.4, 10, 0.3));
+  expect(waterSlopeWeight(0.4, 10, 2)).toBe(0);
+});
 
 const tiers = ["low", "medium", "high", "ultra"] as const;
 
@@ -170,6 +179,9 @@ describe("water grid", () => {
       }
       expect(!!uniforms.uPlanarMap).toBe(i > 1);
       expect(fragmentShader).toContain("dFdx(vLake.xy)");
+      expect(fragmentShader).toContain("smoothstep(20.0, 220.0, dist)");
+      expect(fragmentShader).toContain("mix(lakeUp, surface, slopeWeight)");
+      expect(fragmentShader).toContain("mix(elevation, ray.y");
       expect(fragmentShader).toContain("ray.y = max(");
       water.freeze(true);
       water.animate(9, 1);
