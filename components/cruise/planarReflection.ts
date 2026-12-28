@@ -6,7 +6,7 @@ import { WATER_Y, type RoadPoint } from "../../lib/cruise/road";
 /** Only what is on this layer (and the lights) is seen in the mirror. */
 export const REFLECTION_LAYER = 3;
 /** How far out ground and roadside things are mirrored, m. */
-const REACH_M: Record<Receiver, number> = { road: 260, water: 420 };
+const REACH_M: Record<Receiver, number> = { road: 260, water: 850 };
 /** The stretch of road the plane is fitted to, m ahead of the car (the second is its middle). */
 const FOOTPRINT = [4, 14, 24, 34];
 const WATER_DISTANCES = [15, 40, 80, 150];
@@ -23,6 +23,31 @@ export class PlanarUniforms {
   readonly strength = { value: new THREE.Vector2() };
 }
 
+// Reproject onto the mean surface, then bend the ray by a fraction of
+// the normal's deflection. Filter over the distorted pixel's footprint.
+const waterMirror = `
+  #if defined(RE_IndirectSpecular)
+    if (uPlanarStrength.x > 0.0) {
+      vec3 basePoint = vec3(vPlanarWorld.x, -uPlanarPlane.w, vPlanarWorld.z);
+      vec4 clip = uPlanarMatrix * vec4(basePoint, 1.0);
+      vec3 incident = normalize(basePoint - cameraPosition);
+      vec3 n = inverseTransformDirection(normal, viewMatrix);
+      vec3 bend = reflect(incident, n) - reflect(incident, uPlanarPlane.xyz);
+      vec4 offset = uPlanarMatrix * vec4(bend, 0.0);
+      vec2 uvBase = clip.xy / max(clip.w, 0.01);
+      vec2 mirrorUV = uvBase + 0.06 * tanh(5.0 * (offset.xy - uvBase * offset.w));
+      vec2 edge = smoothstep(vec2(0.0), vec2(0.08), min(mirrorUV, 1.0 - mirrorUV));
+      vec2 pixels = mirrorUV * vec2(textureSize(uPlanarMap, 0));
+      float span = max(length(dFdx(pixels)), length(dFdy(pixels)));
+      float blur = 1.25 + 16.0 * material.roughness * material.roughness;
+      vec4 picture = textureLod(uPlanarMap, mirrorUV, log2(max(span, blur)));
+      float weight = uPlanarStrength.x * smoothstep(0.01, 0.25, clip.w) * edge.x * edge.y * picture.a
+                   * (1.0 - smoothstep(0.23, 0.54, material.roughness));
+      radiance = mix(radiance, min(picture.rgb / max(picture.a, 0.001), vec3(8.0)), weight);
+    }
+  #endif
+  #include <lights_fragment_end>`;
+
 /** Lets a material mix the mirrored picture into the light it reflects. */
 export function applyPlanar(material: THREE.MeshStandardMaterial, uniforms: PlanarUniforms, kind: Receiver): void {
   const compile = material.onBeforeCompile;
@@ -31,7 +56,6 @@ export function applyPlanar(material: THREE.MeshStandardMaterial, uniforms: Plan
   const source = key === THREE.Material.prototype.customProgramCacheKey ? compile.toString() : null;
   material.customProgramCacheKey = () => `${source ?? key.call(material)}:planar:${kind}`;
   const road = kind === "road";
-  const strength = `uPlanarStrength.${road ? "y" : "x"}`;
   material.onBeforeCompile = (shader, renderer) => {
     compile.call(material, shader, renderer);
     shader.uniforms.uPlanarMap = uniforms.map;
@@ -48,12 +72,12 @@ export function applyPlanar(material: THREE.MeshStandardMaterial, uniforms: Plan
         uniform mat4 uPlanarMatrix;
         uniform vec4 uPlanarPlane;
         uniform vec2 uPlanarStrength;`)
-      .replace("#include <lights_fragment_end>", `
+      .replace("#include <lights_fragment_end>", !road ? waterMirror : `
         #if defined( RE_IndirectSpecular )
-        if (${strength} > 0.0) {
+        if (uPlanarStrength.y > 0.0) {
           vec4 planarClip = uPlanarMatrix * vec4(vPlanarWorld, 1.0);
           if (planarClip.w > 0.0) {
-            vec2 planarUv = planarClip.xy / planarClip.w + (normal.xy - nonPerturbedNormal.xy) * ${road ? "0.03" : "0.05"};
+            vec2 planarUv = planarClip.xy / planarClip.w + (normal.xy - nonPerturbedNormal.xy) * 0.03;
             vec2 planarEdge = smoothstep(vec2(0.0), vec2(0.08), planarUv) * smoothstep(vec2(0.0), vec2(0.08), 1.0 - planarUv);
             float planarSpread = 0.001 + material.roughness * material.roughness * 0.05;
             vec4 planarSample = 0.25 * (
@@ -61,10 +85,10 @@ export function applyPlanar(material: THREE.MeshStandardMaterial, uniforms: Plan
               + texture2D(uPlanarMap, planarUv + vec2(-planarSpread, planarSpread * 0.7))
               + texture2D(uPlanarMap, planarUv + vec2(planarSpread * 0.6, -planarSpread * 0.8))
               + texture2D(uPlanarMap, planarUv + vec2(-planarSpread * 0.8, -planarSpread * 2.0)));
-            float planarWeight = ${strength} * planarEdge.x * planarEdge.y * planarSample.a
+            float planarWeight = uPlanarStrength.y * planarEdge.x * planarEdge.y * planarSample.a
               * (1.0 - smoothstep(0.2, 0.6, material.roughness))
               * (1.0 - smoothstep(0.12, 0.5, abs(dot(vPlanarWorld, uPlanarPlane.xyz) + uPlanarPlane.w)))
-              ${road ? "* (1.0 - smoothstep(45.0, 90.0, length(vViewPosition)))" : ""};
+              * (1.0 - smoothstep(45.0, 90.0, length(vViewPosition)));
             radiance = mix(radiance, min(planarSample.rgb / max(planarSample.a, 0.001), vec3(8.0)), planarWeight);
           }
         }
@@ -122,6 +146,8 @@ export class PlanarReflection {
     this.target = samples > 0 ? new THREE.WebGLRenderTarget(1, 1, {
       type: THREE.HalfFloatType,
       colorSpace: THREE.LinearSRGBColorSpace,
+      generateMipmaps: true,
+      minFilter: THREE.LinearMipmapLinearFilter,
       depthBuffer: true,
       stencilBuffer: false,
       resolveDepthBuffer: false,

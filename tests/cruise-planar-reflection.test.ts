@@ -211,6 +211,8 @@ describe("planar capture", () => {
     view.underwater = () => true;
     reflection.update(scene, camera, view);
     expect(uniforms.strength.value.toArray()).toEqual([1, 0]);
+    expect(uniforms.map.value?.generateMipmaps).toBe(true);
+    expect(uniforms.map.value?.minFilter).toBe(THREE.LinearMipmapLinearFilter);
     expect(uniforms.plane.value.y).toBe(1);
     expect(uniforms.plane.value.w).toBeCloseTo(0);
     reflection.off();
@@ -265,18 +267,24 @@ describe("receiver shaders", () => {
     expect(material.customProgramCacheKey()).toBe("surface:false:planar:road");
   });
 
-  it("gives the water its own strength", () => {
+  it("filters the distorted footprint on the mean water plane with its own strength", () => {
     const material = new THREE.MeshStandardMaterial();
     applyPlanar(material, new PlanarUniforms(), "water");
-    expect(compile(material).fragmentShader).toContain("uPlanarStrength.x");
+    const { fragmentShader } = compile(material);
+    expect(fragmentShader).toContain("uPlanarStrength.x");
+    expect(fragmentShader).toContain("uPlanarMatrix * vec4(basePoint, 1.0)");
+    expect(fragmentShader).toContain("dFdx(pixels)");
+    expect(fragmentShader).toContain("textureLod(uPlanarMap");
+    expect(fragmentShader).not.toContain("planarSpread");
   });
 });
 
 describe("planar setting", () => {
   const preset = (id: string) => ({ ...DEFAULTS, ...presetPatch(id) });
 
-  it("asks for the mirror on Ultra Auto only, and old saves default to Auto", () => {
-    expect(["low", "medium", "high", "ultra"].map((id) => graphicsOf(preset(id)).planarReflections)).toEqual([false, false, false, true]);
+  it("asks for the mirror on High and Ultra Auto, and old saves default to Auto", () => {
+    expect(["low", "medium", "high", "ultra"].map((id) => graphicsOf(preset(id)).planarReflections)).toEqual([false, false, true, true]);
+    expect(graphicsOf({ ...preset("high"), planarReflections: "off" }).planarReflections).toBe(false);
     expect(graphicsOf({ ...preset("ultra"), planarReflections: "off" }).planarReflections).toBe(false);
     expect(restoreSettings({ distance: "extreme" }).planarReflections).toBe("auto");
   });

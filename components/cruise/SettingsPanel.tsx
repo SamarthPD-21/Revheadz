@@ -74,7 +74,7 @@ const SURFACE_DETAIL: { id: Settings["surfaceDetail"]; label: string; title: str
 ];
 
 const PLANAR_REFLECTIONS: { id: Settings["planarReflections"]; label: string; title: string }[] = [
-  { id: "auto", label: "Auto", title: "Mirrored scenery in water and on wet roads, at the highest graphics quality" },
+  { id: "auto", label: "Auto", title: "Mirrored scenery in water on High and Ultra, and on wet roads on Ultra" },
   { id: "off", label: "Off", title: "Sky reflections only" },
 ];
 

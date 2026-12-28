@@ -20,7 +20,7 @@ export interface QualityFeatures {
 export const TIERS: Record<Tier, QualityFeatures> = {
   low: { clouds: "dome", surfaceDetail: "basic", planarReflections: "off", volumetrics: "off", colorGrade: "lighting", bloom: "off" },
   medium: { clouds: "layered", surfaceDetail: "standard", planarReflections: "off", volumetrics: "off", colorGrade: "lighting", bloom: "compact" },
-  high: { clouds: "quarter", surfaceDetail: "high", planarReflections: "off", volumetrics: "quarter", colorGrade: "fused", bloom: "standard" },
+  high: { clouds: "quarter", surfaceDetail: "high", planarReflections: "half", volumetrics: "quarter", colorGrade: "fused", bloom: "standard" },
   ultra: { clouds: "half", surfaceDetail: "high", planarReflections: "half", volumetrics: "quarter-enhanced", colorGrade: "fused", bloom: "enhanced" },
 };
 

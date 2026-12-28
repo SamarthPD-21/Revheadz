@@ -1,6 +1,8 @@
 import { CameraFade } from "./cameraFade";
 import { RoadDetails, RoadsideDecor, decorBatch, propWriter, showDecor, type DecorBatch } from "./roadDetails";
 import { DECOR_RADIUS, decorTier, familyCapacity, roadsideSteps, weathering, type RoadsideSite } from "../../lib/cruise/roadsideProps";
+import type { Tier } from "../../lib/cruise/graphicsQuality";
+import { LakeWater } from "./water";
 import { RoadReflection } from "./roadReflection";
 import { applyPlanar, PlanarUniforms, REFLECTION_LAYER } from "./planarReflection";
 import { roadSurfaceAt } from "../../lib/cruise/roadFeel";
@@ -190,37 +192,6 @@ function chevronMaterial(dir: 1 | -1): THREE.MeshStandardMaterial {
   t.colorSpace = THREE.SRGBColorSpace;
   // a little retroreflective: the headlights pick it out at night
   return new THREE.MeshStandardMaterial({ map: t, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.14, roughness: 0.5, side: THREE.DoubleSide });
-}
-
-/**
- * A tiling ripple normal map for the water: a handful of sine swells whose wavelengths fit
- * the tile exactly, so it repeats without a seam.
- */
-function rippleNormals(): THREE.DataTexture {
-  const N = 256;
-  const rand = mulberry32(5);
-  const waves = Array.from({ length: 18 }, () => ({ kx: Math.round(1 + rand() * 13) * (rand() < 0.5 ? -1 : 1), kz: Math.round(1 + rand() * 13) * (rand() < 0.3 ? -1 : 1), a: 0.3 + rand(), ph: rand() * Math.PI * 2 }));
-  const h = (x: number, z: number) => waves.reduce((sum, w) => sum + w.a * Math.sin(((w.kx * x + w.kz * z) / N) * Math.PI * 2 + w.ph) / Math.hypot(w.kx, w.kz), 0);
-  const data = new Uint8Array(N * N * 4);
-  for (let z = 0; z < N; z++) {
-    for (let x = 0; x < N; x++) {
-      const dx = h(x + 1, z) - h(x - 1, z);
-      const dz = h(x, z + 1) - h(x, z - 1);
-      const l = Math.hypot(dx * 6, 1, dz * 6);
-      const k = (z * N + x) * 4;
-      data[k] = (((-dx * 6) / l) * 0.5 + 0.5) * 255;
-      data[k + 1] = (((-dz * 6) / l) * 0.5 + 0.5) * 255;
-      data[k + 2] = ((1 / l) * 0.5 + 0.5) * 255;
-      data[k + 3] = 255;
-    }
-  }
-  const t = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.generateMipmaps = true;
-  t.minFilter = THREE.LinearMipmapLinearFilter;
-  t.magFilter = THREE.LinearFilter;
-  t.needsUpdate = true;
-  return t;
 }
 
 /**
@@ -438,11 +409,7 @@ export class World {
   private readonly surface = { value: new THREE.Vector3() };
   /** Wind for every swaying plant: time, and how hard it's blowing. */
   private readonly wind = { uTime: { value: 0 }, uWind: { value: 1 } };
-  private readonly ripples: THREE.DataTexture;
   private readonly detail = groundDetail();
-  private readonly waterTime = { value: 0 };
-  /** How much the land round the water dims what it reflects just above the horizon, per channel. */
-  private readonly waterHills = { value: new THREE.Color(0.22, 0.28, 0.2) };
   private far: THREE.Mesh;
   private range: Range = RANGES.medium;
   /**
@@ -455,7 +422,7 @@ export class World {
   private readonly roadMarkings: THREE.CanvasTexture[];
   private farNext = 0;
   private farCentre = "";
-  private readonly water: THREE.Mesh;
+  private readonly water = new LakeWater(this.planar, TILE);
   private camTile = { x: 0, z: 0 };
   private readonly pt: RoadPoint = { x: 0, y: 0, z: 0, heading: 0, curvature: 0, grade: 0 };
 
@@ -616,47 +583,7 @@ export class World {
     this.updateSurface();
     this.far = this.makeFar();
 
-    this.ripples = rippleNormals();
-    this.ripples.repeat.set(400, 400); // one tile every 35 m
-    const waterMat = new THREE.MeshStandardMaterial({ color: 0x0e3a44, roughness: 0.06, metalness: 0, transparent: true, opacity: 0.9, envMapIntensity: 0.9, normalMap: this.ripples, normalScale: new THREE.Vector2(0.25, 0.25) });
-    // two sets of ripples crossing at different sizes and speeds, so the pattern never repeats
-    // visibly; clear looking down into it, a mirror of the sky towards the horizon
-    waterMat.onBeforeCompile = (shader) => {
-      shader.uniforms.uTime = this.waterTime;
-      shader.uniforms.uHills = this.waterHills;
-      const ripples = THREE.ShaderChunk.normal_fragment_maps.replace(
-        "vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;",
-        `vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;
-        vec3 mapN2 = texture2D( normalMap, vNormalMapUv * 0.31 + vec2( -uTime * 0.0021, uTime * 0.0013 ) ).xyz * 2.0 - 1.0;
-        mapN = normalize( vec3( mapN.xy + mapN2.xy * 1.4, mapN.z * mapN2.z ) );
-        // calm it with distance: far off, ripples finer than a pixel would only alias into stripes
-        mapN.xy *= mix( 1.0, 0.08, smoothstep( 8.0, 160.0, length( vViewPosition ) ) );`,
-      );
-      shader.fragmentShader = shader.fragmentShader
-        .replace("#include <common>", "#include <common>\nuniform float uTime;\nuniform vec3 uHills;")
-        .replace(
-          "#include <normal_fragment_maps>",
-          `${ripples}
-          float facing = clamp( dot( normal, normalize( vViewPosition ) ), 0.0, 1.0 );
-          float fres = pow( 1.0 - facing, 4.0 );
-          diffuseColor.a = mix( 0.58, 0.97, fres );
-          diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * vec3( 0.5, 0.7, 0.75 ), fres );`,
-        )
-        .replace(
-          "#include <lights_fragment_maps>",
-          `#include <lights_fragment_maps>
-          {
-            // what's reflected just above the horizon is the hills and trees round the water, not
-            // the pale sky behind them: darken those reflections towards the land's colour
-            vec3 up = inverseTransformDirection( reflect( - geometryViewDir, geometryNormal ), viewMatrix );
-            radiance *= mix( uHills, vec3( 1.0 ), smoothstep( 0.03, 0.42, up.y ) );
-          }`,
-        );
-    };
-    applyPlanar(waterMat, this.planar, "water");
-    this.water = new THREE.Mesh(new THREE.PlaneGeometry(14000, 14000).rotateX(-Math.PI / 2), waterMat);
-    this.water.position.y = WATER_Y;
-    this.group.add(this.water);
+    this.group.add(this.water.mesh);
   }
 
   /**
@@ -812,7 +739,8 @@ export class World {
    * How far out to build and how thickly to plant. Changing it takes effect over the next
    * frames: tiles beyond the new reach go, missing ones are built nearest first.
    */
-  setRange(range: Range): void {
+  setRange(range: Range, tier: Tier = "medium"): void {
+    this.water.setTier(tier);
     if (typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches) {
       range = { ...range, ring: Math.min(range.ring, 3), trees: Math.min(range.trees, 2), grass: Math.min(range.grass, 1), far: Math.min(range.far, 44), density: Math.min(range.density, 0.55) };
     }
@@ -870,18 +798,13 @@ export class World {
   animate(time: number, windy: number): void {
     this.wind.uTime.value = time;
     this.wind.uWind.value = 1 + windy * 1.6;
-    this.ripples.offset.set(time * 0.006, time * 0.0035);
-    this.waterTime.value = time;
+    this.water.animate(time, windy);
   }
 
   setSeason(season: Season): void {
     this.season.value = SEASONS.indexOf(season);
     this.shadowEpoch++;
-    const water = this.water.material as THREE.MeshStandardMaterial;
-    const winter = season === "winter";
-    water.color.set(winter ? 0x20333e : 0x0e3a44);
-    water.roughness = winter ? 0.32 : 0.06;
-    water.normalScale.setScalar(winter ? 0.035 : 0.25);
+    this.water.freeze(season === "winter");
   }
 
   setSnow(cover: number): void {
@@ -929,7 +852,7 @@ export class World {
 
   async prepareTextures(renderer: THREE.WebGLRenderer): Promise<void> {
     this.surfaceDetail.step(Infinity);
-    const textures: THREE.Texture[] = [...this.surfaces, this.detail, this.ripples, ...this.surfaceDetail.textures()];
+    const textures: THREE.Texture[] = [...this.surfaces, this.detail, this.water.ripples, this.water.bed, ...this.surfaceDetail.textures()];
     for (const mesh of Object.values(this.plants)) {
       const map = (mesh.material as THREE.MeshStandardMaterial).map;
       if (map) textures.push(map);
@@ -1011,6 +934,7 @@ export class World {
       if (warming) budgetMs = Math.max(1, budgetMs - (performance.now() - start));
     }
     this.sceneryCentre.value.set(camX, camZ);
+    this.water.move(camX, camZ);
     const road = this.land.road;
     const before = road.samples;
     // Small extensions stay well ahead without a kilometre's work landing in one frame.
@@ -1035,11 +959,13 @@ export class World {
     }
     if (tx === this.camTile.x && tz === this.camTile.z && !this.plantsDirty && !this.tilesPending) return 0;
     this.shadowEpoch++;
-    if (tx !== this.camTile.x || tz !== this.camTile.z) this.distantDirty = true;
+    const moved = tx !== this.camTile.x || tz !== this.camTile.z;
+    if (moved) {
+      this.distantDirty = true;
+      this.water.resetBed(tx, tz);
+    }
     this.camTile.x = tx;
     this.camTile.z = tz;
-    this.water.position.x = Math.round(camX / 100) * 100;
-    this.water.position.z = Math.round(camZ / 100) * 100;
 
     // drop tiles that have fallen behind
     for (const [key, tile] of this.tiles) {
@@ -1053,7 +979,7 @@ export class World {
         this.farCentre = "";
         this.plantsDirty = true;
         this.distantDirty = true;
-      }
+      } else if (moved) this.water.addTile(ix, iz, tile.mesh.geometry.getAttribute("position").array);
     }
     // build the missing ones, nearest first
     const want: [number, number, number][] = [];
@@ -1434,6 +1360,7 @@ export class World {
     this.staleTiles.delete(key);
     this.group.add(mesh);
     this.tiles.set(key, { ix, iz, mesh, plants, ready });
+    this.water.addTile(ix, iz, pos);
     if (!saved) {
       this.fresh.push({
         key,
@@ -2176,6 +2103,7 @@ export class World {
     this.tileWork = null;
     this.farWork = null;
     this.chunkWork = null;
+    this.group.remove(this.water.mesh);
     this.group.traverse((o) => {
       if (o instanceof THREE.InstancedMesh) o.dispose();
       if (o instanceof THREE.Mesh) o.geometry.dispose();
@@ -2205,8 +2133,7 @@ export class World {
       mat.normalMap?.dispose();
       mat.dispose();
     }
-    (this.water.material as THREE.Material).dispose();
-    this.ripples.dispose();
+    this.water.dispose();
     this.detail.dispose();
     this.surfaces.forEach((t) => t.dispose());
   }

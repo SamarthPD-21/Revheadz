@@ -17,7 +17,7 @@ import { PostPipeline } from "./postPipeline";
 import { PlanarReflection, REFLECTION_LAYER, type PlanarView } from "./planarReflection";
 import { bridgeAt } from "../../lib/cruise/verge";
 import { emissiveSignal } from "./emissiveBloom";
-import { FRAME_CEILING_MS, GPU_BUDGET_MS, type QualityFeatures, type Tier } from "../../lib/cruise/graphicsQuality";
+import type { QualityFeatures, Tier } from "../../lib/cruise/graphicsQuality";
 import { easeHour, hourArc, HOURS_PER_S } from "../../lib/cruise/hourTransition";
 import { FIXED_WEATHER, forecastCloud, forecastPace, weatherAt } from "../../lib/cruise/forecast";
 import { mulberry32 } from "../../lib/cruise/noise";
@@ -131,9 +131,7 @@ export class CruiseScene {
   private readonly planar: PlanarReflection;
   private readonly planarView: PlanarView;
   private planarAllowed = false;
-  /** Set while the graphics card has no time to spare for the mirrored view. */
-  private planarHeld = false;
-  private planarGpuMs = 0;
+  private mirrorWetRoad = false;
   private readonly land: Landscape;
   private readonly world: World;
   readonly journeyScenery: JourneyScenery;
@@ -368,19 +366,13 @@ export class CruiseScene {
 
   /** The mirrored view, drawn ahead of the frame that shows it. */
   private reflect(): void {
-    const gpu = this.gpuTimer?.latest;
-    if (gpu !== undefined && Number.isFinite(gpu)) {
-      this.planarGpuMs += (gpu - this.planarGpuMs) * 0.05;
-      if (this.planarGpuMs > FRAME_CEILING_MS) this.planarHeld = true;
-      else if (this.planarGpuMs < GPU_BUDGET_MS) this.planarHeld = false;
-    }
-    if (!this.planarAllowed || this.planarHeld) {
+    if (!this.planarAllowed) {
       this.planar.off();
       return;
     }
     const view = this.planarView;
     view.s = this.body.s;
-    view.wet = this.atmo.light.wet;
+    view.wet = this.mirrorWetRoad ? this.atmo.light.wet : 0;
     view.signature = this.world.shadowEpoch * 100 + this.shownHour;
     this.planar.update(this.scene, this.camera, view);
   }
@@ -590,13 +582,14 @@ export class CruiseScene {
       this.quality = this.resolution.scale;
       this.applySize();
     }
-    this.world.setRange(g.range);
+    this.world.setRange(g.range, g.tier);
     this.world.setSurfaceDetail(g.surfaceDetail ?? true);
     this.atmo.setQuality(g.shadows, g.clouds, g.cloudTier);
     this.atmo.grading = g.colorGrade !== "off";
     this.fovBase = g.fov;
     this.shakeAllowed = g.shake ?? true;
     this.planarAllowed = g.planarReflections ?? false;
+    this.mirrorWetRoad = g.tier === "ultra";
     this.post.configure(g);
     this.smoke.setTier(g.tier ?? "medium");
     // the light is worked out again next frame (shadows and glow go with it)

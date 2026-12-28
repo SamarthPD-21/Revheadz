@@ -34,7 +34,7 @@ describe("quality tiers", () => {
     expect(["low", "medium", "high", "ultra"].map((id) => resolveQuality(preset(id)))).toEqual([
       { tier: "low", clouds: "dome", surfaceDetail: "basic", planarReflections: "off", volumetrics: "off", colorGrade: "lighting", bloom: "off" },
       { tier: "medium", clouds: "layered", surfaceDetail: "standard", planarReflections: "off", volumetrics: "off", colorGrade: "lighting", bloom: "compact" },
-      { tier: "high", clouds: "quarter", surfaceDetail: "high", planarReflections: "off", volumetrics: "quarter", colorGrade: "fused", bloom: "standard" },
+      { tier: "high", clouds: "quarter", surfaceDetail: "high", planarReflections: "half", volumetrics: "quarter", colorGrade: "fused", bloom: "standard" },
       { tier: "ultra", clouds: "half", surfaceDetail: "high", planarReflections: "half", volumetrics: "quarter-enhanced", colorGrade: "fused", bloom: "enhanced" },
     ]);
     expect(Object.keys(TIERS)).toEqual(["low", "medium", "high", "ultra"]);
