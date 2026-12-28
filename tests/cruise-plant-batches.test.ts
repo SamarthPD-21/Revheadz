@@ -32,6 +32,18 @@ describe("plant batch selection", () => {
     expect(far.length).toBe(3);
   });
 
+  it.each([1, 1.2])("keeps nearby diagonal meadow across a tile boundary at ring %s", (ringLimit) => {
+    const near = cell(210, 210, 10);
+    const corner = [{ ix: 1, iz: 1, ready: [near, cell(350, 350, 10)] }];
+    for (const x of [199, 201]) {
+      const out = selectPlantBatches({
+        ...base, meadow: true, ringLimit, tiles: corner,
+        camTile: { x: Math.floor(x / base.tileSize), z: 0 }, centre: { x, y: 199 },
+      });
+      expect(out.map((batch) => batch.src)).toEqual([near]);
+    }
+  });
+
   it("limits meadow to the grass reach", () => {
     const out = selectPlantBatches({ ...base, meadow: true, tiles });
     expect(out.map((b) => b.src.x)).toEqual([10, 50]);

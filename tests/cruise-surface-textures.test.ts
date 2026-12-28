@@ -84,6 +84,9 @@ describe("periodic surface noise", () => {
     expect(mean(albedo, 0.23, 0, same)).toBeLessThan(mean(albedo, 0.5, 0, same) - 3);
     expect(mean(detail, 0.23, 2, same)).toBeLessThan(mean(detail, 0.5, 2, same) - 10);
     expect(mean(albedo, 0.03, 0, same)).toBeGreaterThan(mean(albedo, 0.5, 0, same) + 15);
+    let contrast = 0;
+    for (let y = 1; y < h; y++) contrast += Math.abs(albedo[y * w * 4 + 16] - albedo[(y - 1) * w * 4 + 16]);
+    expect(contrast / (h - 1)).toBeGreaterThan(20);
   });
 });
 
@@ -211,6 +214,12 @@ describe("surface detail textures", () => {
     surface.setTier(0);
     const low = compile(road);
     expect(low.fragmentShader).toContain("float kerb = vKerb *");
+    for (const variant of [low, shader]) {
+      expect(variant.vertexShader).toContain("vBank = bankBlend;");
+      expect(variant.fragmentShader).toContain("float bank = vBank *");
+      expect(variant.fragmentShader).toContain("fwidth(bankAlong)");
+      expect(variant.uniforms.uBankSeason.value).toBe(1);
+    }
     expect(low.fragmentShader).not.toContain("texture");
     expect(low.uniforms.uSurfaceKerb).toBeUndefined();
     surface.dispose();

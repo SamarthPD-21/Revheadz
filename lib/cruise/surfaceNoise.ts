@@ -63,11 +63,26 @@ const roadField: Field = (u, v, out) => {
   let height = 0, rough = 0, r = 0, g = 0, b = 0;
   if (paved < 1) {
     const stone = coarse(u * 110, v * 130, 110, 130) * 0.7 + fine(u * 260, v * 300, 260, 300) * 0.3 - 0.5;
-    height = stone * 0.018;
+    // Jittered aggregate with dark gaps and a sunlit lip, periodic along the road.
+    const x = u * 156, y = v * 184;
+    let nearest = 2, chip = 0;
+    for (let j = Math.floor(y) - 1; j <= Math.floor(y) + 1; j++) {
+      for (let i = Math.floor(x) - 1; i <= Math.floor(x) + 1; i++) {
+        const dx = x - i - 0.2 - 0.6 * cellJitter(i, j, 156, 184);
+        const dy = y - j - 0.2 - 0.6 * streaks(i, j, 156, 184);
+        const d = dx * dx + dy * dy;
+        if (d >= nearest) continue;
+        nearest = d;
+        chip = fine(i, j, 156, 184) - 0.5 + (dx - dy) * 0.48;
+      }
+    }
+    const crown = 1 - smoothstep(0.09, 0.29, nearest);
+    const aggregate = crown * (0.48 + chip) - 0.22;
+    height = stone * 0.018 + aggregate * 0.012;
     rough = 0.95 + stone * 0.06;
-    r = 91 + stone * 62;
-    g = 84 + stone * 58;
-    b = 71 + stone * 52;
+    r = 91 + stone * 62 + aggregate * 92;
+    g = 84 + stone * 58 + aggregate * 88;
+    b = 71 + stone * 52 + aggregate * 80;
   }
   if (paved > 0) {
     const grain = coarse(u * 170, v * 200, 170, 200) * 0.65 + fine(u * 340, v * 400, 340, 400) * 0.35 - 0.5;

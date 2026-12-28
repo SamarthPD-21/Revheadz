@@ -58,7 +58,10 @@ describe("terrain shader grain", () => {
     expect(branch).toBeGreaterThan(0);
     const grained = src.slice(branch, src.indexOf("if (uSurface.x > 0.5) {"));
     expect(src.slice(0, branch).replace(/uniform[^\n]*/g, "")).not.toMatch(/uGrass|uDirt|uRock/);
-    expect(grained.match(/textureGrad\(/g)?.length).toBe(6);
+    expect(grained.match(/textureGrad\(/g)?.length).toBe(8);
+    expect(grained).toContain("gravel = textureGrad(uRock, turn");
+    expect(grained).toContain("meadow.g - soil.g");
+    expect(grained).toContain("rock.g - soil.g");
     expect(src).not.toMatch(/texture2D\(\s*u(Grass|Dirt|Rock|SurfaceTile)/);
   });
 

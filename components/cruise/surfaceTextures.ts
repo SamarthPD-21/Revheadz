@@ -144,7 +144,7 @@ export class SurfaceDetail {
     material.customProgramCacheKey = () => `${key}:surface:${kind}:${scale}:${!!options.markings}:${this.tier > 0}`;
     material.onBeforeCompile = (shader, renderer) => {
       compile.call(material, shader, renderer);
-      if (kind === "road") this.hookKerb(shader);
+      if (kind === "road") this.hookKerb(shader, options);
       if (this.tier === 0) return;
       shader.uniforms.uSurfaceDetail = this.uniforms[kind];
       if (kind === "road") this.hookRoad(shader, options);
@@ -165,16 +165,26 @@ export class SurfaceDetail {
    * The kerb's colour, on every tier. `kerbBlend` is a road vertex attribute easing from 0 to 1
    * onto the highway, so the band never starts at a mesh boundary (absent, it reads 0).
    */
-  private hookKerb(shader: THREE.WebGLProgramParametersWithUniforms): void {
+  private hookKerb(shader: THREE.WebGLProgramParametersWithUniforms, options: DetailOptions): void {
+    shader.uniforms.uBankSeason = options.season ?? { value: 1 };
     const [from, to] = KERB_U;
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nattribute float kerbBlend;\nvarying float vKerb;")
-      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvKerb = kerbBlend;");
+      .replace("#include <common>", "#include <common>\nattribute float kerbBlend; attribute float bankBlend; varying float vBank;\nvarying float vKerb;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvKerb = kerbBlend; vBank = bankBlend;");
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", "#include <common>\nvarying float vKerb;")
+      .replace("#include <common>", "#include <common>\nvarying float vKerb; varying float vBank; uniform float uBankSeason;")
       .replace("#include <map_fragment>", `#include <map_fragment>
         float shoulderSide = min(vMapUv.x, 1.0 - vMapUv.x);
         float bandEdge = max(fwidth(shoulderSide), 1e-5);
+        // Break up the outer gravel with filtered patches along the shoulder.
+        float bankAlong = vMapUv.y * 12.0 + vMapUv.x * 17.0;
+        float bankResolved = 1.0 - smoothstep(0.18, 0.72, fwidth(bankAlong));
+        float bankWidth = 0.031 + bankResolved * (0.012 * sin(bankAlong * 1.7) + 0.009 * sin(bankAlong * 4.3));
+        float bankNoise = 0.11 * sin(bankAlong * 13.7 + sin(bankAlong * 7.1)) * (1.0 - smoothstep(0.05, 0.16, fwidth(bankAlong)));
+        float bank = vBank * (1.0 - smoothstep(0.06, 0.09, shoulderSide)) * (1.0 - smoothstep(bankWidth - 0.019 - bandEdge, bankWidth + 0.019 + bandEdge, shoulderSide + bankNoise * 0.14));
+        vec3 bankTint = uBankSeason > 2.5 ? vec3(0.56, 0.62, 0.66) :
+          (uBankSeason > 1.5 ? vec3(0.21, 0.115, 0.036) : vec3(0.123, 0.148, 0.048));
+        diffuseColor.rgb = mix(diffuseColor.rgb, bankTint * (0.9 + bankNoise * 2.0), bank * 0.88);
         float kerb = vKerb * clamp((shoulderSide - ${from}) / bandEdge + 0.5, 0.0, 1.0) * clamp((${to} - shoulderSide) / bandEdge + 0.5, 0.0, 1.0);
         // a 24 mm joint every 2 m, fading out as it falls below a pixel
         float kerbAlong = vMapUv.y * 12.0;
@@ -312,7 +322,8 @@ if (uSurface.x > 0.5) {
       vec4 ground = textureGrad(uSurfaceTile, vGround.xz / 3.1, gx.xz / 3.1, gy.xz / 3.1);
       vec2 slopeXZ = ground.rg * 2.0 - 1.0;
       tilt = vec3(slopeXZ.x, 0.0, slopeXZ.y) * (soilW * ${f(RELIEF.soil)} + grassW * ${f(RELIEF.grass)});
-      grit = (ground.b - 0.5) * (1.0 - rockW);
+      tilt *= 1.0 + 0.55 * verge;
+      grit = (ground.b - 0.5) * (1.0 - rockW) * (1.0 + 0.45 * verge);
     }
     if (rockW > 0.01) {
       vec3 planes = pow(abs(n), vec3(4.0));

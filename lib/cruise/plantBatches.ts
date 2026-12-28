@@ -46,8 +46,10 @@ export function selectPlantBatches<T extends PlantCell>(
 ): PlantBatch<T>[] {
   out.length = 0;
   const { camTile, centre, tileSize, meadow, distant } = s;
+  // At a tile corner even the diagonal meadow can be right beside the camera.
+  const ringLimit = meadow ? Math.max(Math.SQRT2, s.ringLimit) : s.ringLimit;
   for (const tile of s.tiles) {
-    if (Math.hypot(tile.ix - camTile.x, tile.iz - camTile.z) > s.ringLimit) continue;
+    if (Math.hypot(tile.ix - camTile.x, tile.iz - camTile.z) > ringLimit) continue;
     for (const src of tile.ready) {
       const distance = Math.hypot(src.x - centre.x, src.z - centre.y);
       if (meadow && distance > s.grassReach + SCENERY_LOOKAHEAD + SCENERY_CELL / Math.SQRT2) continue;

@@ -1,3 +1,4 @@
+import { grassTuft, meadowDetail } from "./grass";
 import { CameraFade } from "./cameraFade";
 import { RoadDetails, RoadsideDecor, decorBatch, propWriter, showDecor, type DecorBatch } from "./roadDetails";
 import { DECOR_RADIUS, decorTier, familyCapacity, roadsideSteps, weathering, type RoadsideSite } from "../../lib/cruise/roadsideProps";
@@ -242,6 +243,19 @@ function groundDetail(): THREE.DataTexture {
       data[k] = octaves(x, y, [32, 64, 128]) * 255;
       data[k + 1] = octaves(x, y, [6, 12, 24]) * 255;
       data[k + 2] = octaves(x, y, [2, 4, 8]) * 255;
+      data[k + 3] = 128;
+    }
+  }
+  // Mip-filtered blade strokes carry the tufts beyond the instance fade.
+  for (let i = 0; i < 2900; i++) {
+    const x = rand() * N, y = rand() * N, angle = rand() * Math.PI * 2;
+    for (let blade = -1; blade <= 1; blade++) {
+      const dx = Math.cos(angle + blade * 0.65), dy = Math.sin(angle + blade * 0.65);
+      const length = 4 + Math.floor(rand() * 6);
+      for (let j = 0; j < length; j++) {
+        const u = Math.floor(x + dx * j + N) % N, v = Math.floor(y + dy * j + N) % N;
+        data[(v * N + u) * 4 + 3] = 24 + 220 * j / length;
+      }
     }
   }
   const t = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
@@ -275,32 +289,10 @@ function plantGeometry(kind: TreeKind): THREE.BufferGeometry {
     parts = [part(new THREE.CylinderGeometry(0.008, 0.013, 0.38, 3), [0.38, 0.48, 0.19], 0.19)];
     for (let k = 0; k < 5; k++) {
       const a = k * Math.PI * 0.4;
-      parts.push(part(new THREE.SphereGeometry(0.055, 4, 2), [0.95, 0.85, 0.52], 0.38, 1, 0.3, 1, Math.cos(a) * 0.055, Math.sin(a) * 0.055));
+      parts.push(part(new THREE.PlaneGeometry(0.078, 0.078).rotateZ(Math.PI / 4).rotateX(-Math.PI / 2).rotateZ(0.32).rotateY(-a), [0.95, 0.85, 0.52], 0.38, 1, 1, 1, Math.cos(a) * 0.055, Math.sin(a) * 0.055));
     }
   } else if (kind === "grass") {
-    // Curved blades, dark at the root and catching the light at the tips.
-    parts = [0, 1, 2].map((k) => {
-      const a = (k / 3) * Math.PI + 0.3;
-      const g = new THREE.BufferGeometry();
-      const w = 0.035;
-      const c = Math.cos(a) * w;
-      const sz = Math.sin(a) * w;
-      const lean = Math.sin(k * 3.7) * 0.12;
-      const h = 0.24 + (k % 3) * 0.085;
-      const left = [-c, 0, -sz], right = [c, 0, sz];
-      const mid = [lean * 0.35 + c * 0.6, h * 0.6, sz * 0.6];
-      const tip = [lean, h, lean * 0.5];
-      g.setAttribute("position", new THREE.Float32BufferAttribute([...left, ...right, ...mid, ...left, ...mid, ...tip], 3));
-      g.setAttribute("color", new THREE.Float32BufferAttribute([0.72, 0.72, 0.72, 0.72, 0.72, 0.72, 0.94, 0.94, 0.94, 0.72, 0.72, 0.72, 0.94, 0.94, 0.94, 1.08, 1.08, 1.08].map(lin), 3));
-      return g;
-    });
-    const merged = mergeGeometries(parts)!;
-    merged.computeVertexNormals();
-    // blades are lit as if they faced up, so they read as part of the ground, not dark slivers
-    const nrm = merged.getAttribute("normal");
-    for (let i = 0; i < nrm.count; i++) nrm.setXYZ(i, 0, 1, 0);
-    parts.forEach((p) => p.dispose());
-    return merged;
+    return grassTuft();
   } else {
     parts = [part(new THREE.DodecahedronGeometry(1, 0), [0.45, 0.43, 0.41], 0.15, 1.4, 0.75, 1.1)];
   }
@@ -402,7 +394,7 @@ export class World {
   private readonly plantPacked = { takes: this.plantTakes, used: 0, shadowCount: 0 };
   /** One set of selection arguments, rewritten for every refill. */
   private readonly plantSelection: PlantSelection & { tiles: Iterable<{ ix: number; iz: number; ready: SlabCell[] }> } = {
-    tiles: [], camTile: { x: 0, z: 0 }, centre: this.plantCentre, tileSize: TILE, ringLimit: 0, meadow: false, distant: false, start: 0, end: 0, density: 1, reach: 0, grassReach: 60,
+    tiles: [], camTile: { x: 0, z: 0 }, centre: this.plantCentre, tileSize: TILE, ringLimit: 0, meadow: false, distant: false, start: 0, end: 0, density: 1, reach: 0, grassReach: 66,
   };
   private readonly sceneryCentre = { value: new THREE.Vector2() };
   private readonly sceneryReach = { value: (RANGES.medium.ring - 0.5) * TILE };
@@ -414,6 +406,7 @@ export class World {
   /** On, reach of the packed relief (m), ledges on cliffs. */
   private readonly surface = { value: new THREE.Vector3() };
   /** Wind for every swaying plant: time, and how hard it's blowing. */
+  private readonly meadowReach = { value: 66 };
   private readonly wind = { uTime: { value: 0 }, uWind: { value: 1 } };
   private readonly detail = groundDetail();
   private far: THREE.Mesh;
@@ -515,12 +508,27 @@ export class World {
       if (kind !== "rock") this.sway(mat, kind === "grass" || kind === "flower" ? 0 : 0.8, kind === "grass" || kind === "flower" ? 0.16 : 0.035, kind === "grass" || kind === "flower");
       if (tree) treeShape(mat, this.season, kind === "pine");
       else if (kind === "grass" || kind === "flower") {
+        mat.customProgramCacheKey = () => kind;
         const compile = mat.onBeforeCompile;
         mat.onBeforeCompile = (shader, renderer) => {
           compile.call(mat, shader, renderer);
           shader.uniforms.uSeason = this.season;
+          if (kind === "grass") {
+            shader.vertexShader = shader.vertexShader.replace("transformed *= fadeTuft;", `
+              float habit = floor(fract(instanceMatrix[1].y * 13.0) * 3.0) - 1.0;
+              transformed.xz *= 1.0 + habit * 0.18;
+              transformed.y *= 1.0 - habit * 0.14;
+              transformed *= fadeTuft;`);
+            shader.fragmentShader = shader.fragmentShader
+              .replace("#include <normal_fragment_begin>", "#include <normal_fragment_begin>\nnormal *= faceDirection;")
+              .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
+                #if NUM_DIR_LIGHTS > 0
+                  float throughBlade = max(0.0, -dot(normalize(vViewPosition), directionalLights[0].direction));
+                  totalEmissiveRadiance += diffuseColor.rgb * directionalLights[0].color * (0.08 * throughBlade * throughBlade);
+                #endif`);
+          }
           shader.fragmentShader = shader.fragmentShader.replace("#include <common>", "#include <common>\nuniform float uSeason;")
-            .replace("#include <color_fragment>", "#include <color_fragment>\nif (uSeason > 2.5) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.7,0.79,0.83),0.85);");
+            .replace("#include <color_fragment>", "#include <color_fragment>\nif (uSeason < 0.5) diffuseColor.rgb *= vec3(1.12,1.42,0.88); else if (uSeason > 1.5 && uSeason < 2.5) diffuseColor.rgb *= vec3(1.48,0.93,0.64); else if (uSeason > 2.5) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.7,0.79,0.83),0.85);");
         };
       }
       if (tree) this.cameraFade.apply(mat, true);
@@ -530,6 +538,7 @@ export class World {
       this.slabs.set(m, slab);
       this.plantSlabs.push(slab);
       m.name = kind;
+      if (kind === "grass") meadowDetail(m.geometry, this.range.ring);
       m.castShadow = kind === "pine" || kind === "broad";
       if (m.castShadow) {
         const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: mat.map, alphaTest: 0.4, side: THREE.DoubleSide });
@@ -634,7 +643,8 @@ export class World {
           vec3 surfaceTilt = vec3(0.0);
           {
             float dist = length( vGround - cameraPosition );
-            float fine = texture2D( uDetail, vGround.xz / 7.0 ).r;
+            vec4 pasture = texture2D( uDetail, vGround.xz / 7.0 );
+            float fine = pasture.r;
             float clump = texture2D( uDetail, vGround.xz / 41.0 ).g;
             float broad = texture2D( uDetail, vGround.xz / 480.0 ).b;
             float mottled = texture2D( uDetail, vGround.xz / 95.0 + vec2(0.37, 0.71) ).g;
@@ -643,9 +653,11 @@ export class World {
             dry *= 1.0 - lush * 0.6;
             float near = 1.0 - smoothstep( 80.0, 480.0, dist );
             vec3 c = diffuseColor.rgb;
-            float green = clamp((c.g / max(c.r, 0.001) - 1.0) * 3.0, 0.0, 1.0);
+            float green = smoothstep(0.2, 0.55, 1.0 - c.b / max(c.g, 0.001)) * smoothstep(0.62, 0.99, c.g / max(c.r, 0.001));
             c *= mix( 1.0, 0.6 + 0.8 * fine, near );
             c *= 0.74 + 0.52 * clump;
+            float tussock = texture2D(uDetail, vGround.xz / 21.0 + vec2(0.2, 0.6)).r;
+            c *= 1.0 + near * (0.95 * (tussock - 0.5) + 0.65 * (fine - 0.5));
             // broad patches: greener and darker in some, sunnier in others
             c = mix(c, vec3(0.26, 0.205, 0.075), dry * green * 0.72);
             c = mix(c, c * vec3(0.61, 0.81, 0.72), lush * green * 0.8);
@@ -655,13 +667,15 @@ export class World {
             // Soil thins first, then loose stone gives way to exposed faces.
             float alpine = smoothstep(125.0, 295.0, vGround.y + 65.0 * (broad - 0.5));
             float exposure = slope + 0.055 * alpine + dot(vec2(mottled, clump) - 0.5, vec2(0.095, 0.065));
-            float bare = smoothstep(0.025, 0.115, exposure + 0.025 * dry);
+            float bare = smoothstep(0.055, 0.145, exposure + 0.014 * dry);
             float bedrock = smoothstep(0.135, 0.245, exposure);
             float scree = smoothstep(0.075, 0.155, exposure) * (1.0 - bedrock);
             float stone = bedrock + 0.55 * scree;
-            float verge = (1.0 - smoothstep(1.0, 6.5, vVerge)) * smoothstep(-1.0, 1.0, vVerge);
+            float verge = (1.0 - smoothstep(1.0, 6.5, vVerge + (fine - 0.5) * 2.2 + (clump - 0.5) * 3.0)) * smoothstep(-1.0, 1.0, vVerge);
             c = mix(c, vec3(0.17, 0.116, 0.063), green * bare * 0.58);
             green *= 1.0 - bare;
+            float turf = green * (1.0 - stone) * smoothstep(1.2, 3.8, vVerge + 4.0 * (tussock - 0.5));
+            c *= mix(vec3(1.0), vec3(0.82, 1.22, 0.74), turf);
             c = mix(c, vec3(0.215, 0.188, 0.148) * (0.8 + 0.4 * clump), scree * 0.78);
             c = mix(c, mix(vec3(0.125, 0.119, 0.112), vec3(0.19, 0.156, 0.119), broad), bedrock * 0.82);
             c = mix(c, vec3(0.15, 0.125, 0.067), verge * 0.55);
@@ -671,9 +685,10 @@ export class World {
             if (near > 0.0) {
               vec2 uv = vGround.xz / 9.0;
               vec2 uvx = gx.xz / 9.0, uvy = gy.xz / 9.0;
-              mat2 rot = mat2(0.8, -0.6, 0.6, 0.8) * 0.57;
+              mat2 rot = mat2(0.8, -0.6, 0.6, 0.8) * 4.3;
               vec2 turn = rot * uv + vec2(7.3, 2.1);
-              vec3 meadow = mix(textureGrad(uGrass, uv, uvx, uvy).rgb, textureGrad(uGrass, turn, rot * uvx, rot * uvy).rgb, smoothstep(0.25, 0.75, mottled));
+              vec3 blades = textureGrad(uGrass, turn * 1.85, rot * uvx * 1.85, rot * uvy * 1.85).rgb;
+              vec3 meadow = mix(textureGrad(uGrass, uv, uvx, uvy).rgb, blades, 0.35 + 0.45 * smoothstep(0.25, 0.75, mottled));
               vec3 soil = textureGrad( uDirt, uv * 0.73, uvx * 0.73, uvy * 0.73 ).rgb;
               vec3 rock = textureGrad( uRock, vGround.xz / 18.0, gx.xz / 18.0, gy.xz / 18.0 ).rgb;
               vec3 weights = pow( abs( normalize(vSlope) ), vec3(4.0) );
@@ -684,10 +699,27 @@ export class World {
                   + textureGrad( uRock, vGround.xy / 18.0, gx.xy / 18.0, gy.xy / 18.0 ).rgb * weights.z;
               }
               rock *= 1.0 + 0.055 * sin(bedding) * layerFade * bedrock * smoothstep(0.28, 0.7, mottled);
+              float closeGrain = 1.0 - smoothstep(22.0, 85.0, dist);
+              if (closeGrain > 0.0) {
+                vec3 grit = textureGrad(uDirt, turn * 1.7, rot * uvx * 1.7, rot * uvy * 1.7).rgb;
+                soil = mix(soil, grit, closeGrain * 0.55);
+                c *= 1.0 + turf * closeGrain * clamp(3.2 * (blades.g - meadow.g), -0.38, 0.42);
+                if (verge > 0.0) {
+                  vec3 gravel = textureGrad(uRock, turn * 2.6, rot * uvx * 2.6, rot * uvy * 2.6).rgb;
+                  float pebble = smoothstep(0.08, 0.36, gravel.g + 0.3 * (fine - 0.5));
+                  verge += verge * (1.0 - verge) * clamp(pebble - meadow.g - 0.25, -1.0, 1.0) * closeGrain;
+                  soil = mix(soil, gravel * vec3(1.05, 0.9, 0.72), verge * closeGrain * (0.35 + 0.6 * pebble));
+                }
+                green += green * (1.0 - green) * clamp((meadow.g - soil.g) * 3.0, -1.0, 1.0) * closeGrain;
+                stone += stone * (1.0 - stone) * clamp((rock.g - soil.g) * 3.0, -1.0, 1.0) * closeGrain;
+              }
               vec3 grain = mix(soil / vec3(0.24, 0.20, 0.14), meadow / vec3(0.16, 0.20, 0.10), green * (1.0 - verge * 0.8));
               grain = mix(grain, rock / vec3(0.25), stone);
               c *= mix(vec3(1.0), clamp(grain, vec3(0.25), vec3(2.4)), near * 0.92);
             }
+            float fringe = smoothstep(1.6, 4.8, vVerge + 3.5 * (tussock - 0.5) + 1.8 * (fine - 0.5));
+            c *= 1.0 + near * (pasture.a - 0.5) * (0.45 + green * fringe);
+            c = mix(c, c * vec3(0.75, 1.21, 0.59), fringe * verge * (1.0 - stone));
             if (uSeason > 1.5 && uSeason < 2.5) c = mix(c, vec3(0.27, 0.105, 0.025) * (0.7 + fine * 0.6), green * (0.24 + verge * 0.3));
             if (uSeason < 0.5) {
               c = mix(c, c * vec3(1.12, 1.42, 0.88), green * (1.0 - stone) * (1.0 - verge));
@@ -753,6 +785,7 @@ export class World {
     if (typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches) {
       range = { ...range, ring: Math.min(range.ring, 3), trees: Math.min(range.trees, 2), grass: Math.min(range.grass, 1), far: Math.min(range.far, 44), density: Math.min(range.density, 0.55) };
     }
+    this.plantSelection.grassReach = this.meadowReach.value = meadowDetail(this.plants.grass.geometry, range.ring);
     this.groundQuality.value = range.ring > 3 ? 1 : 0;
     this.sceneryReach.value = (range.ring - 0.5) * TILE;
     this.sceneryShare.value = range.density;
@@ -783,10 +816,11 @@ export class World {
     mat.onBeforeCompile = (shader, renderer) => {
       compile.call(mat, shader, renderer);
       shader.uniforms.uTime = this.wind.uTime;
+      shader.uniforms.uMeadowReach = this.meadowReach;
       shader.uniforms.uWind = this.wind.uWind;
       shader.vertexShader = shader.vertexShader
         .replace("#include <beginnormal_vertex>", `#include <beginnormal_vertex>\n${billboard ? "vec2 normalEye = cameraPosition.xz - instanceMatrix[3].xz; objectNormal = vec3(normalize(mat2(instanceMatrix[0].x, instanceMatrix[2].x, instanceMatrix[0].z, instanceMatrix[2].z) * normalEye).x, 0.0, normalize(mat2(instanceMatrix[0].x, instanceMatrix[2].x, instanceMatrix[0].z, instanceMatrix[2].z) * normalEye).y);" : ""}`)
-        .replace("#include <common>", "#include <common>\nuniform float uTime;\nuniform float uWind;")
+        .replace("#include <common>", "#include <common>\nuniform float uTime;\nuniform float uWind; uniform float uMeadowReach;")
         .replace(
           "#include <begin_vertex>",
           `#include <begin_vertex>
@@ -794,9 +828,11 @@ export class World {
           vec2 right = normalize(vec2(toEye.z, -toEye.x));
           transformed.xz = mat2(instanceMatrix[0].x, instanceMatrix[2].x, instanceMatrix[0].z, instanceMatrix[2].z) * right * position.x / max(0.001, length(instanceMatrix[0].xz));` : ""}
           ${meadow ? `float distanceToEye = length(cameraPosition.xz - instanceMatrix[3].xz);
-          transformed *= 1.0 - smoothstep(42.0, 60.0, distanceToEye);` : ""}
-          float bend = max(0.0, position.y - ${from.toFixed(2)}) * ${amount.toFixed(3)} * uWind${meadow ? " * (1.0 - smoothstep(42.0, 60.0, distanceToEye))" : ""};
+          float fadeTuft = 1.0 - smoothstep(uMeadowReach * 0.48, uMeadowReach, distanceToEye);
+          transformed *= fadeTuft;` : ""}
+          float bend = max(0.0, position.y - ${from.toFixed(2)}) * ${amount.toFixed(3)} * uWind${meadow ? " * fadeTuft" : ""};
           float phase = instanceMatrix[3].x * 0.13 + instanceMatrix[3].z * 0.09;
+          ${meadow ? "bend *= 0.72 + 0.34 * sin(phase * 0.45 - uTime * 0.86);" : ""}
           transformed.x += sin(uTime * 1.6 + phase) * bend + sin(uTime * 3.7 + phase * 2.0) * bend * 0.3;
           transformed.z += cos(uTime * 1.3 + phase * 1.4) * bend * 0.7;`,
         );
@@ -1324,6 +1360,7 @@ export class World {
     }
     // grass: a tuft every couple of metres where the ground is green, its height from the
     // tile's own lattice (the same triangles as the mesh), its colour from the ground's
+    const toSrgb = (c: number) => Math.pow(c, 1 / 2.2);
     const gstep = 2.2;
     const gcells = Math.floor(TILE / gstep);
     const rand = mulberry32(hash2(ix, iz, this.land.seed + 99));
@@ -1341,17 +1378,24 @@ export class World {
         const y = tileHeight(hs, (cj + 1) * B + ci + 1, B, u, v);
         const k = (cj * N + ci) * 3;
         const r = cols[k], g = cols[k + 1], b = cols[k + 2];
-        // green enough (linear colour): grass; sand, rock, snow and the verge stay bare
+        // Straw and verge grass also have little blue, even when red exceeds green.
         const green = g / Math.max(1e-4, r) - 1;
-        if (green < 0.15 || keep > Math.min(0.75, green * 1.6) || y < WATER_Y + 0.8) continue;
+        const dryCover = verge[cj * N + ci] < 12 ? 0.68 : 0.42;
+        const cover = b < g * 0.68 && y > WATER_Y + 1.9 ? dryCover : 0;
+        if (keep > Math.max(cover, green >= 0.15 ? Math.min(0.75, green * 1.6) : 0) || y < WATER_Y + 0.8) continue;
         const x = x0 + lx;
         const z = z0 + lz;
-        dist.terrainQuery(x, z, q);
-        if (q[0] < HIGHWAY_HALF + 2) continue;
-        const toSrgb = (c: number) => Math.pow(c, 1 / 2.2);
-        const sc = 0.6 + rand() * 0.8;
+        dist.query(x, z, q);
+        const sc = 0.95 + rand() * 0.85;
         if (q[0] < roadsideClearance(dist.halfWidth, PLANT_RADIUS.grass * sc + 0.6)) continue;
-        plants.grass.push(x, y - 0.02, z, rand() * Math.PI * 2, sc, toSrgb(r) * 1.15, toSrgb(g) * 1.2, toSrgb(b) * 1.05);
+        // Match the rendered triangle.
+        const lower = u + v <= 1;
+        const base = lower ? k : k + (N + 1) * 3;
+        const a = Math.abs(1 - u - v), right = lower ? u : 1 - v, down = lower ? v : 1 - u;
+        const red = cols[base] * a + cols[k + 3] * right + cols[k + N * 3] * down;
+        const greenAtRoot = cols[base + 1] * a + cols[k + 4] * right + cols[k + N * 3 + 1] * down;
+        const blue = cols[base + 2] * a + cols[k + 5] * right + cols[k + N * 3 + 2] * down;
+        plants.grass.push(x, y - 0.02, z, rand() * Math.PI * 2, sc, toSrgb(red) * 1.05, toSrgb(greenAtRoot) * 1.09, toSrgb(blue));
         if (keep < 0.035) plants.flower.push(x + 0.2, y, z, rand() * Math.PI * 2, 0.7 + rand() * 0.6, 1, 0.95, 0.82 + rand() * 0.18);
       }
       yield;
@@ -1677,6 +1721,7 @@ export class World {
     const uv: number[] = [];
     const roadColors: number[] = [];
     const kerbs: number[] = [];
+    const banks: number[] = [];
     for (let i = 0; i <= CHUNK; i++) {
       const s = (i0 + i) * STEP;
       const p = road.at(s, this.pt);
@@ -1688,6 +1733,7 @@ export class World {
         pos.push(p.x + rx * d - ox, surfaceY(p, d) + dy - oy, p.z + rz * d - oz);
         uv.push(u, s / DASH_PERIOD);
         kerbs.push(highwayAt(s));
+        banks.push(surface === "bridge" ? 0 : 1);
         const phase = s / 37;
         const patch = 1 - 0.09 * Math.pow(Math.max(0, Math.sin(phase) * Math.sin(phase * 0.71 + u * 9)), 4);
         const tint = surface === "fresh" ? 0.82 : surface === "concrete" ? 1.4 : surface === "bridge" ? 1.18 : 1;
@@ -1706,6 +1752,7 @@ export class World {
     geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
     geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
     geo.setAttribute("color", new THREE.Float32BufferAttribute(roadColors, 3));
+    geo.setAttribute("bankBlend", new THREE.Float32BufferAttribute(banks, 1));
     geo.setAttribute("kerbBlend", new THREE.Float32BufferAttribute(kerbs, 1));
     geo.setIndex(idx);
     geo.computeVertexNormals();

@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { InstancedMesh, Matrix4, MeshStandardMaterial, ShaderLib, Texture, TextureLoader, Vector3, type WebGLRenderer } from "three";
 import { RANGES, World } from "../components/cruise/world";
-import { Landscape } from "../lib/cruise/terrain";
+import { WATER_Y } from "../lib/cruise/road";
+import { Landscape, RoadDistance } from "../lib/cruise/terrain";
 import { SCENERY_CELL, SCENERY_LOOKAHEAD } from "../lib/cruise/streaming";
 import { sceneryLod } from "../components/cruise/impostors";
 import { packPlantBatches, selectPlantBatches } from "../lib/cruise/plantBatches";
@@ -9,6 +10,7 @@ import type { SlabCell } from "../lib/cruise/plantSlab";
 
 describe("Cruise vegetation", () => {
   let world: World;
+  let land: Landscape;
   let x: number;
   let z: number;
   const mesh = (name: string) => world.group.children.find((m) => m.name === name) as InstancedMesh;
@@ -21,7 +23,7 @@ describe("Cruise vegetation", () => {
     });
     vi.stubGlobal("document", { createElement: () => ({ width: 0, height: 0, getContext: () => context }) });
     vi.spyOn(TextureLoader.prototype, "load").mockImplementation(() => new Texture());
-    const land = new Landscape(21);
+    land = new Landscape(21);
     const p = land.road.at(1500);
     x = p.x;
     z = p.z;
@@ -35,12 +37,52 @@ describe("Cruise vegetation", () => {
     vi.unstubAllGlobals();
   });
 
+  it("keeps tapered blades within the tuft budget and clear of water and road decks", () => {
+    const { geometry, count } = mesh("grass");
+    const position = geometry.getAttribute("position");
+    expect(position.count).toBe(55);
+    expect(geometry.index?.count).toBe(99);
+    expect(geometry.drawRange.count).toBe(63);
+    for (let i = 0; i < position.count; i++) {
+      expect(Math.hypot(position.getX(i), position.getZ(i))).toBeLessThan(0.4);
+      expect(position.getY(i)).toBeLessThan(0.5);
+    }
+    const road = new RoadDistance(land.road);
+    road.prepare(x - 120, z - 120, x + 120, z + 120, 30);
+    const matrix = new Matrix4();
+    expect(count).toBeGreaterThan(0);
+    let roadside = 0;
+    for (let i = 0; i < count; i++) {
+      mesh("grass").getMatrixAt(i, matrix);
+      const [px, py, pz] = matrix.elements.slice(12);
+      expect(py).toBeGreaterThan(WATER_Y);
+      const offset = road.terrainQuery(px, pz)[0] - road.halfWidth;
+      expect(offset).toBeGreaterThan(0.6);
+      if (offset < 8) roadside++;
+    }
+    expect(roadside).toBeGreaterThan(20);
+  }, 60_000);
+
+  it("shares live seasons and fades the wind with the blades", () => {
+    const material = mesh("grass").material as MeshStandardMaterial;
+    const shader = { ...ShaderLib.standard, uniforms: {} as Record<string, { value: unknown }> };
+    material.onBeforeCompile(shader as Parameters<typeof material.onBeforeCompile>[0], {} as WebGLRenderer);
+    expect(shader.vertexShader).toContain("transformed *= fadeTuft");
+    expect(shader.vertexShader).toContain("uWind * fadeTuft");
+    expect(shader.fragmentShader).toContain("normal *= faceDirection");
+    expect(shader.uniforms.uMeadowReach.value).toBe(66);
+    for (const season of ["spring", "autumn", "winter", "summer"] as const) {
+      world.setSeason(season);
+      expect(shader.uniforms.uSeason.value).toBe(["spring", "summer", "autumn", "winter"].indexOf(season));
+    }
+  });
+
   it("fills forest patches with thousands of trees within a modest triangle budget", () => {
     expect(["pine", "broad", "pine distant", "broad distant"].reduce((n, name) => n + planted(name), 0)).toBeGreaterThan(2500);
     const plants = world.group.children.filter((m): m is InstancedMesh => m instanceof InstancedMesh);
-    const triangles = plants.reduce((n, m) => n + m.count * (m.geometry.index?.count ?? m.geometry.getAttribute("position").count) / 3, 0);
+    const triangles = plants.reduce((n, m) => n + m.count * Math.min(m.geometry.drawRange.count, m.geometry.index?.count ?? m.geometry.getAttribute("position").count) / 3, 0);
     // The new country bend crosses a denser part of this seeded forest.
-    expect(triangles).toBeLessThan(210000);
+    expect(triangles).toBeLessThan(280000);
     for (const name of ["pine distant", "broad distant", "bush distant", "rock distant"]) {
       const m = mesh(name);
       expect(m.geometry.index!.count).toBe(6);
@@ -59,7 +101,7 @@ describe("Cruise vegetation", () => {
         m.getMatrixAt(i, matrix);
         const distance = Math.hypot(matrix.elements[12] - x, matrix.elements[14] - z);
         const padding = SCENERY_LOOKAHEAD + SCENERY_CELL * Math.SQRT2;
-        if (name === "grass" || name === "flower") expect(distance).toBeLessThan(60 + padding);
+        if (name === "grass" || name === "flower") expect(distance).toBeLessThan(66 + padding);
         else if (!name.endsWith(" distant")) expect(distance).toBeLessThan(sceneryLod(true)[1] + padding);
       }
     }
