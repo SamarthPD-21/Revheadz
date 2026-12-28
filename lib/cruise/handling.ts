@@ -1,4 +1,5 @@
 import type { VehicleConfig } from "../vehicles/types";
+import { ALONG_BRAKE, ALONG_DRIVE, LOAD_SENSITIVITY, axle, capacities, lateralPeak, relaxSlip, type Axle } from "./axle";
 import { roadModel, specOf } from "./specs";
 
 const G = 9.81;
@@ -58,9 +59,6 @@ const REAR_ENGINED = new Set(["porsche_gt3rs", "flat6_sports"]);
 const PUSHY = new Set(["subaru_sti", "jdm_i6_turbo", "amg_c63", "bmw_m3_e46", "twin_turbo_i6", "hot_hatch", "hellcat", "mustang_gt", "muscle_v8", "v12_gt"]);
 /** Built with an open differential. */
 const OPEN_DIFF = new Set(["flat6_sports", "muscle_v8", "jdm_i6_turbo"]);
-/** How much a tyre's grip falls as it's loaded harder: an axle with its weight thrown onto one side grips less. */
-const LOAD_SENSITIVITY = 0.2;
-
 /** Tyres by body: [off-road, downforce]. */
 const BODY: Record<string, [number, number]> = {
   formula: [0.45, 3.4],
@@ -145,14 +143,6 @@ function lateralLoss(c: Chassis, ay: number, axleLoad: number, share: number): n
  * all-wheel-drive car has all four. Downforce adds to it at speed. A bike can't pull harder
  * than the point where its front wheel lifts.
  */
-/**
- * Tyres grip harder along the way they roll than a car can corner on them (a skidpad never has
- * all four at their best at once): a car that corners at 1 g stops at about 1.15 g, and pulls
- * away harder still on its wider driven tyres.
- */
-const ALONG_DRIVE = 1.3;
-const ALONG_BRAKE = 1.15;
-
 export function tractionLimit(c: Chassis, mu: number, accel: number, grade: number, v: number, ay = 0): number {
   const transfer = ((accel / G + grade) * c.cgHeight) / c.wheelbase; // share of the weight that moves back
   const share = c.rearDrive < 1 ? 1 : Math.min(c.bike ? 1 : 0.9, Math.max(0.25, 1 - c.front + transfer));
@@ -196,6 +186,10 @@ export interface Motion {
    * stability control braking wheels to straighten the car.
    */
   scrub?: number;
+  slipF?: number;
+  slipR?: number;
+  forceF?: number;
+  forceR?: number;
   /** Out: stability control stepped in this step. */
   esc?: boolean;
 }
@@ -221,6 +215,8 @@ export interface Controls {
   bank?: number;
   /** Loose ground has a wider, gentler slip curve. */
   loose?: boolean;
+  frontAxle?: Axle;
+  rearAxle?: Axle;
 }
 
 /** How far the wheel can be turned at a speed: lots when parking, a little at speed (like a real rack's feel). */
@@ -258,6 +254,10 @@ export function tyreForce(alpha: number, load: number, peak: number, t: Tyre = F
   return -peak * Math.sin(t.shape * Math.atan(B * alpha));
 }
 
+// Standalone handling callers have no suspension. Reuse scratch for that synchronous solve.
+const estimatedFront = axle();
+const estimatedRear = axle();
+
 /**
  * One step of a dynamic bicycle model, on the real car's tyres and weight.
  *
@@ -289,6 +289,12 @@ export function stepHandling(m: Motion, c: Chassis, u: Controls, dt: number): nu
   // the way the front wheels are travelling, which countersteers a slide by itself
   const lock = steerLock(vx);
   let target = u.steer * lock;
+  // A rider steers for lean. Above walking pace, limit bar angle to the
+  // curvature the tyres can support plus the slip needed to hold that lean.
+  if (c.bike && !u.assisted && vx > 4) {
+    const bars = u.mu * (0.026 + G * L / (vx * vx));
+    target = Math.max(-bars, Math.min(bars, target));
+  }
   const released = Math.abs(u.steer) < 0.015 && vx > 4;
   // (back to the middle in an ordinary bend; it only winds on opposite lock in a real slide, and
   // then most of the way, since one that follows the slide exactly overshoots as the tail comes back)
@@ -296,40 +302,41 @@ export function stepHandling(m: Motion, c: Chassis, u: Controls, dt: number): nu
     const sliding = Math.min(1, Math.max(0, (Math.abs(Math.atan2(m.vy, v0)) - 0.05) / 0.1));
     target = Math.max(-0.4, Math.min(0.4, Math.atan2(m.vy + a * m.r, v0) * 0.7 * sliding));
   }
-  // a smooth hand: about 0.4 s to full lock, a little quicker back
-  const out = u.assisted ? Math.max(0.5, lock * 5) : Math.max(0.32, lock * 3.5);
+  // Follow filtered input without imposing a second, slower ramp.
+  const out = u.assisted ? Math.max(0.5, lock * 5) : Math.max(0.36, lock * 5);
   // (a free wheel spins round on its own, quicker than any hand)
-  const rate = released ? 1.6 : Math.abs(target) < Math.abs(m.delta) || Math.sign(target) !== Math.sign(m.delta) ? out * 1.6 : out;
+  const rate = released ? 1.6 : Math.abs(target) < Math.abs(m.delta) || Math.sign(target) !== Math.sign(m.delta) ? out * 1.9 : out;
   m.delta += Math.max(-rate * dt, Math.min(rate * dt, target - m.delta));
 
-  // weight on each axle: shifted by braking and power, pressed down by any wings
-  const aero = c.downforce * vx * vx;
-  // (forward weight on the brakes is capped short of a real car's: a stop shouldn't throw the tail out)
-  const shift = (mass * Math.max(-1.0 * G, Math.min(1.2 * G, u.accel)) * c.cgHeight) / L;
-  const fzF = Math.max(0.15 * mass * G * c.front, (mass * G * b) / L - shift + aero * c.front);
-  const fzR = Math.max(0.15 * mass * G * (1 - c.front), (mass * G * a) / L + shift + aero * (1 - c.front));
-  // two-wheelers lean on a wider contact and a rider's balance
+  const measured = u.frontAxle && u.rearAxle;
+  const front = measured ? u.frontAxle! : estimatedFront;
+  const rear = measured ? u.rearAxle! : estimatedRear;
+  if (!measured) {
+    const weight = mass * G + c.downforce * vx * vx;
+    const shift = mass * Math.max(-G, Math.min(1.2 * G, u.accel)) * c.cgHeight / L;
+    front.load = Math.max(0.15 * mass * G * c.front, weight * c.front - shift);
+    rear.load = Math.max(0.15 * mass * G * (1 - c.front), weight * (1 - c.front) + shift);
+    front.driven = front.effective = front.load * lateralLoss(c, vx * m.r, front.load, c.rollFront);
+    rear.driven = rear.effective = rear.load * lateralLoss(c, vx * m.r, rear.load, 1 - c.rollFront);
+    capacities(front, c, u.mu, true);
+    capacities(rear, c, u.mu, false, u.loose);
+  }
+  const fzF = front.load;
+  const fzR = rear.load;
   const grip = u.mu * (c.bike ? 1.1 : 1);
-  // what each axle spends pushing the car along leaves it less for cornering (the friction circle);
-  // a spinning wheel has spent nearly all of it
   const drive = Math.max(0, u.accel) * mass;
   const brake = Math.max(0, -u.accel) * mass;
   const spin = u.wheelspin ?? 0;
-  const pushCap = aids.tc ? 0.8 : 0.93;
-  // the brakes share out by the weight on each axle, biased to the front so the rears keep
-  // their grip and the car stops straight
-  const brakeF = Math.min(1, fzF / (fzF + fzR) + 0.15);
-  const pushR0 = Math.min(pushCap, (drive * c.rearDrive + brake * (1 - brakeF)) / Math.max(1, grip * fzR) + spin * (c.rearDrive === 1 ? 0.6 : 0.4));
-  const pushF = Math.min(pushCap, (drive * (1 - c.rearDrive) + brake * brakeF) / Math.max(1, grip * fzF) + spin * (1 - c.rearDrive) * 0.6);
-  // a locked wheel slides, and a sliding tyre hardly steers; road cars are set up to run wide
-  // at the limit rather than spin, so the front gives up a little first
-  const lockLoss = u.locked ? 0.3 : 1;
-  const maxF0 = grip * 0.97 * fzF * Math.sqrt(1 - pushF * pushF) * lockLoss;
-  // locked rears still drag the tail in behind the car, the way a skid stays straight
-  const lockLossR = u.locked ? 0.6 : 1;
-  // how hard it's braking, 0-1: the steadier hand below scales with it
   const braking = Math.min(1, brake / (mass * G * 0.6));
-  const balanceR = c.bike ? 1.1 : u.loose ? 1.12 : 1.06;
+  // Bias the centre differential towards the rear, redistributing excess to the other axle.
+  const rearShare = rear.drive / Math.max(1, front.drive + rear.drive);
+  const driveR = c.rearDrive === 1 ? drive : Math.min(rear.drive,
+    Math.max(drive - front.drive, drive * (rearShare + c.rearDrive) / 2));
+  const brakeF = Math.min(1, front.brake / Math.max(1, front.brake + rear.brake) + 0.1);
+  const pushF = (drive - driveR) / Math.max(1, front.drive) + brake * brakeF / Math.max(1, front.brake) + spin * (1 - c.rearDrive) * 0.6;
+  const pushR = driveR / Math.max(1, rear.drive) + spin * c.rearDrive * 0.6;
+  const stopR = brake * (1 - brakeF) / Math.max(1, rear.brake);
+  const maxF = lateralPeak(front, pushF, 0.96) * (u.locked ? 0.3 : 1);
   const bankPull = G * Math.sin(Math.max(-0.6, Math.min(0.6, u.bank ?? 0)));
 
   let sliding = 0;
@@ -342,15 +349,12 @@ export function stepHandling(m: Motion, c: Chassis, u: Controls, dt: number): nu
     // how hard it's cornering now: weight thrown onto the outer tyres, and the suspension's
     // roll steer taking a little lock off the front
     const ay = vx * m.r;
-    const maxF = maxF0 * lateralLoss(c, ay, fzF, c.rollFront);
-    const aF = Math.atan2(m.vy + a * m.r, v) - (m.delta - c.compliance * ay);
-    const aR = Math.atan2(m.vy - b * m.r, v);
-    // traction control: as the driven rear starts to slide, the drive is eased off it
+    const aF = m.slipF = relaxSlip(m.slipF ?? 0, Math.atan2(m.vy + a * m.r, v) - (m.delta - c.compliance * ay), vx, h);
+    const aR = m.slipR = relaxSlip(m.slipR ?? 0, Math.atan2(m.vy - b * m.r, v), vx, h);
     const tcEase = aids.tc ? 1 - Math.min(1, Math.max(0, (Math.abs(aR) - 0.05) / 0.08)) : 1;
-    const pr = pushR0 * tcEase;
-    const maxR = grip * balanceR * fzR * Math.sqrt(1 - pr * pr) * lockLossR * lateralLoss(c, ay, fzR, 1 - c.rollFront);
-    const fF = tyreForce(aF, fzF, maxF, frontTyre);
-    const fR = tyreForce(aR, fzR, maxR, rearTyre);
+    const maxR = lateralPeak(rear, pushR * tcEase + stopR, aids.tc ? 0.8 : 0.94) * (u.locked ? 0.6 : 1);
+    const fF = m.forceF = tyreForce(aF, fzF, maxF, frontTyre);
+    const fR = m.forceR = tyreForce(aR, fzR, maxR, rearTyre);
     const cosD = Math.cos(m.delta);
     m.vy += ((fF * cosD + fR) / mass - vx * m.r + bankPull) * h;
     m.r += ((a * fF * cosD - b * fR) / Iz) * h;
@@ -383,11 +387,12 @@ export function stepHandling(m: Motion, c: Chassis, u: Controls, dt: number): nu
     const maxVy = (u.loose ? vx * 0.55 : vx) + 0.3;
     if (Math.abs(m.vy) > maxVy) m.vy = Math.sign(m.vy) * maxVy;
     const rLimit = u.loose ? (grip * G * 1.15) / Math.max(v, 3) + 0.03 : (grip * G * 2.2) / Math.max(v, 3) + 0.6;
-    if (Math.abs(m.r) > rLimit) m.r = Math.sign(m.r) * rLimit;
+    const yawLimit = c.bike ? Math.min(rLimit, grip * G / Math.max(v, 3)) : rLimit;
+    if (Math.abs(m.r) > yawLimit) m.r = Math.sign(m.r) * yawLimit;
     scrub += lost / steps;
     // how far the tyres are towards (or past) the slip angle where they grip best
-    const peakF = (peakBA(frontTyre) * frontTyre.shape * Math.max(1, maxF)) / (frontTyre.stiffness * fzF);
-    const peakR = (peakBA(rearTyre) * rearTyre.shape * Math.max(1, maxR)) / (rearTyre.stiffness * fzR);
+    const peakF = (peakBA(frontTyre) * frontTyre.shape * Math.max(1, maxF)) / (frontTyre.stiffness * Math.max(1, fzF));
+    const peakR = (peakBA(rearTyre) * rearTyre.shape * Math.max(1, maxR)) / (rearTyre.stiffness * Math.max(1, fzR));
     // (a front tyre pushed wide squeals more than it smokes; the rear sliding is what smokes)
     sliding = Math.max((Math.abs(aF) / (u.loose ? 0.14 : peakF)) * 0.6, Math.abs(aR) / (u.loose ? 0.16 : peakR));
   }

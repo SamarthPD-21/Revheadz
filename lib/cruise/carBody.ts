@@ -1,7 +1,8 @@
+import { available, axle, capacities, contactLoads } from "./axle";
 import type { CarPose } from "./carPose";
 import { gripUnder, groundUnder, type Ground, type GripConditions } from "./grip";
 import type { Footing } from "./ground";
-import { brakeLimit, looseResistance, stepHandling, tractionLimit, type Aids, type Chassis, type Motion } from "./handling";
+import { brakeLimit, looseResistance, stepHandling, tractionLimit, type Aids, type Chassis, type Controls as HandlingControls, type Motion } from "./handling";
 import { bendsAhead, laneAssist, type Bend, type LaneCar } from "./laneAssist";
 import { KEEP_BEHIND, Progress, WrongWay } from "./progress";
 import { railCheck, railResult, type RailCar, type RailResult, type RailSides } from "./railContact";
@@ -94,6 +95,10 @@ export class CarBody implements Stance {
   x = 0;
   z = 0;
   yaw = 0;
+  private readonly surfaceState = { airborne: false, offRoad: false, depth: 0, blocked: false, slide: 0 };
+  private readonly frontAxle = axle();
+  private readonly rearAxle = axle();
+  private readonly handling: HandlingControls = { vx: 0, steer: 0, accel: 0, mu: 1 };
   /** How it's moving in its own frame. */
   readonly motion: Motion = { vy: 0, r: 0, delta: 0 };
   /** Distance along the road of the nearest road point (where the world is laid out from), m. */
@@ -211,6 +216,7 @@ export class CarBody implements Stance {
   /** Clears the springs, their pose and the contact loads when the car is teleported, changed or reset. */
   resetSuspension(): void {
     resetSuspension(this.suspension, this.wheelSpots.length);
+    this.motion.slipF = this.motion.slipR = this.motion.forceF = this.motion.forceR = 0;
     this.contacts = wheelContacts(this.wheelSpots.length);
     for (const wheel of this.wheels) {
       wheel.drop = 0;
@@ -352,24 +358,38 @@ export class CarBody implements Stance {
     return this.airborne ? 0 : Math.tan(this.tiltP);
   }
 
-  /**
-   * The most force the driven wheels can put down before they spin, N: grip times the weight on
-   * them. Weight moves onto the rear under power and up a hill (good for a rear-drive car); an
-   * all-wheel-drive car has all four. Downforce adds to it at speed.
-   */
-  get traction(): number {
-    // (cornering lifts the inside wheel: an open diff loses drive to it)
-    return tractionLimit(this.chassis, this.grip(), this.accelSm, Math.tan(this.tiltP), this.prevV, this.lateralAccel);
+  private prepareAxles(mu: number): boolean {
+    if (!this.suspension.ready || !this.wheelSpots.length) return false;
+    const c = this.chassis;
+    contactLoads(this.frontAxle, this.rearAxle, c, this.wheelSpots, this.contacts.load, this.prevV);
+    capacities(this.frontAxle, c, mu, true);
+    capacities(this.rearAxle, c, mu, false, this.underTyres.loose);
+    return true;
   }
 
-  /** The most braking force the tyres can take here before the wheels lock, N. */
+  get traction(): number {
+    const c = this.chassis;
+    const mu = this.grip();
+    if (!this.prepareAxles(mu)) return tractionLimit(c, mu, this.accelSm, this.grade, this.prevV, this.lateralAccel);
+    const priority = (this.aids ?? c.aids).tc ? 0.96 : 0.75;
+    const rear = this.rearAxle.drive * available(this.rearAxle, this.motion.forceR ?? 0, priority);
+    if (c.bike) return Math.min(rear, c.massKg * 9.81 * c.wheelbase * c.front / c.cgHeight);
+    return c.rearDrive === 1 ? rear : rear + this.frontAxle.drive * available(this.frontAxle, this.motion.forceF ?? 0, priority);
+  }
+
   get brakeGrip(): number {
-    return brakeLimit(this.chassis, this.grip(), this.prevV);
+    const c = this.chassis;
+    const mu = this.grip();
+    if (!this.prepareAxles(mu)) return brakeLimit(c, mu, this.prevV);
+    const force = this.frontAxle.brake * available(this.frontAxle, this.motion.forceF ?? 0, 0.8)
+      + this.rearAxle.brake * available(this.rearAxle, this.motion.forceR ?? 0, 0.8);
+    return c.bike ? Math.min(force, c.massKg * 9.81 * c.wheelbase * (1 - c.front) / c.cgHeight) : force;
   }
 
   /** The force the tyres are taking out of the car's speed through bends and slides, N. */
   get scrub(): number {
     const f = this.footing;
+    if (this.airborne) return 0;
     return (this.motion.scrub ?? 0) + (f && !f.road ? looseResistance(this.chassis, f.dry, this.prevV) : 0);
   }
 
@@ -379,9 +399,15 @@ export class CarBody implements Stance {
   }
 
   /** Underfoot in free roam: what slows the car (grass, dirt, water) and whether it's run into deep water. */
-  get surface(): { offRoad: boolean; depth: number; blocked: boolean; slide: number } {
+  get surface(): { airborne: boolean; offRoad: boolean; depth: number; blocked: boolean; slide: number } {
     const f = this.footing;
-    return { offRoad: !!f && !f.road, depth: f ? f.depth : 0, blocked: this.blocked, slide: this.slide };
+    const surface = this.surfaceState;
+    surface.airborne = this.airborne;
+    surface.offRoad = !!f && !f.road;
+    surface.depth = f ? f.depth : 0;
+    surface.blocked = this.blocked;
+    surface.slide = this.slide;
+    return surface;
   }
 
   /** The ground or the road's edge is shaking the car enough to feel through a controller. */
@@ -542,7 +568,21 @@ export class CarBody implements Stance {
     const travelDirection = direction * (v < 0 ? -1 : 1);
     const assisted = this.autoSteer && !drive.reverse;
     const steer = assisted ? this.laneAssist(drive.steer, v, dt) : drive.steer;
-    this.slide = stepHandling(this.motion, this.chassis, { vx: Math.abs(v), steer, accel: this.accelSm, mu: this.grip(), aids: this.aids ?? undefined, locked: drive.locked, wheelspin: drive.wheelspin, assisted, bank: this.tiltR * travelDirection, loose: this.underTyres.loose }, dt);
+    const u = this.handling;
+    u.vx = Math.abs(v);
+    u.steer = steer;
+    u.accel = this.accelSm;
+    u.mu = this.grip();
+    u.aids = this.aids ?? undefined;
+    u.locked = drive.locked;
+    u.wheelspin = drive.wheelspin;
+    u.assisted = assisted;
+    u.bank = this.tiltR * travelDirection;
+    u.loose = this.underTyres.loose;
+    const measured = this.prepareAxles(u.mu);
+    u.frontAxle = measured ? this.frontAxle : undefined;
+    u.rearAxle = measured ? this.rearAxle : undefined;
+    this.slide = stepHandling(this.motion, this.chassis, u, dt);
     this.yaw += this.motion.r * travelDirection * dt;
     // off a rail, the nose eases round to run along it rather than snapping
     if (this.glance) {

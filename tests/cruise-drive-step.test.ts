@@ -113,6 +113,7 @@ describe("what the ground does to the car", () => {
 
   it("drags harder on soft ground, in shallow water and in deep water", () => {
     expect(drag({}, 60)).toBe(0);
+    expect(drag({ airborne: true, offRoad: true }, 60)).toBe(0);
     expect(drag({ offRoad: true }, 60)).toBeCloseTo(0.07, 9);
     expect(drag({ offRoad: true, depth: 0.2 }, 60)).toBeCloseTo(0.35, 9);
     expect(drag({ offRoad: true, depth: 2, blocked: true }, 60)).toBeCloseTo(1.2, 9);

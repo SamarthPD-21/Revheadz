@@ -34,7 +34,7 @@ export interface DriveSettings {
 
 /** The car on the road, as far as its engine is concerned. */
 export interface DrivenCar {
-  readonly surface: { offRoad: boolean; depth: number; blocked: boolean };
+  readonly surface: { airborne?: boolean; offRoad: boolean; depth: number; blocked: boolean };
   /** Slope along the car, rise per metre. */
   readonly grade: number;
   /** The most the driven tyres can put down, and all of them can take on the brakes, N. */
@@ -128,7 +128,7 @@ export class DriveStep {
     sim.canStall = settings.gears === "manual" && !settings.autopilot;
     // soft ground drags at the wheels (water much more, and deep water stops you dead), and the
     // tyres take speed off through bends and slides
-    const soft = under.blocked ? 1.2 : under.depth > 0 ? 0.35 : under.offRoad ? 0.07 : 0;
+    const soft = under.airborne ? 0 : under.blocked ? 1.2 : under.depth > 0 ? 0.35 : under.offRoad ? 0.07 : 0;
     const mass = sim.model?.massKg ?? this.vehicle.dynamics.massKg;
     input.resist = soft * 9.81 * mass * Math.min(1, state.speedKmh / 15 + (under.blocked ? 1 : 0)) + car.scrub;
     // stability control cuts the power while it's catching the car
