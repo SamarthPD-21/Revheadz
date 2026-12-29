@@ -228,6 +228,43 @@ const contents = (built: Built, c: number) => batchesOf(built.chunks.get(c)!)
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("streamed decoration", () => {
+  it("bounds every packed road surface and every marker post where they are drawn", () => {
+    const { world, built } = worldFor(21);
+    world.setRange(RANGES.extreme);
+    const point = new THREE.Vector3(), matrix = new THREE.Matrix4();
+    let packed = 0, markers = 0;
+    for (let c = 1; c < 24; c++) {
+      const chunk = built.buildChunk(c);
+      for (const mesh of chunk.children) {
+        if (!(mesh instanceof THREE.Mesh) || mesh instanceof THREE.InstancedMesh || !mesh.frustumCulled) continue;
+        const geo = mesh.geometry as THREE.BufferGeometry;
+        const position = geo.getAttribute("position");
+        if (!geo.drawRange.count || position.array instanceof Float32Array) continue;
+        const { scale, offset } = geo.userData.meshDecode as { scale: number[]; offset: number[] };
+        let worst = -Infinity;
+        for (let i = 0; i < position.count; i++) {
+          point.set(offset[0] + position.getX(i) * scale[0], offset[1] + position.getY(i) * scale[1], offset[2] + position.getZ(i) * scale[2]);
+          worst = Math.max(worst, point.distanceTo(geo.boundingSphere!.center) - geo.boundingSphere!.radius);
+        }
+        expect(worst, `${mesh.name} in chunk ${c}`).toBeLessThanOrEqual(1e-6);
+        packed++;
+      }
+      const posts = chunk.getObjectByName("delineators") as THREE.InstancedMesh;
+      const batch = batchesOf(chunk).find((b) => b.family === "markers");
+      // lets the chunks left behind go back to the pool
+      built.updateRoad(c * 100, false);
+      if (!batch) continue;
+      for (let i = 0; i < batch.stations.length; i++) {
+        matrix.fromArray(batch.matrices, i * 16);
+        expect(posts.boundingSphere!.containsPoint(point.setFromMatrixPosition(matrix)), `marker ${i} in chunk ${c}`).toBe(true);
+        markers++;
+      }
+    }
+    expect(packed).toBeGreaterThan(0);
+    expect(markers).toBeGreaterThan(0);
+    world.dispose();
+  }, 60_000);
+
   it("keeps reflectors where they were and the added posts silent and tinted", () => {
     const { land, world, built } = worldFor(21);
     world.setRange(RANGES.extreme);

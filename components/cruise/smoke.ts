@@ -3,6 +3,7 @@ import * as THREE from "three";
 import type { Tier } from "../../lib/cruise/graphicsQuality";
 import { mulberry32 } from "../../lib/cruise/noise";
 import type { SurfaceMaterial } from "../../lib/cruise/surfaceContact";
+import { classifyBounds, expandBounds, type Bounds3, type Plane } from "../../lib/cruise/visibility";
 
 export const SMOKE_CAPACITY = 480;
 
@@ -194,6 +195,11 @@ export class Smoke {
   private readonly surfaceDue = new Float32Array(4);
   private tier: Tier = "medium";
   private next = 0;
+  private readonly bounds: Bounds3 = { minX: Infinity, minY: Infinity, minZ: Infinity, maxX: -Infinity, maxY: -Infinity, maxZ: -Infinity };
+  private readonly sphere = new THREE.Sphere();
+  private warmed = false;
+  /** Packed puffs not yet sent to the GPU. */
+  private stale = false;
 
   constructor() {
     const geometry = new THREE.InstancedBufferGeometry();
@@ -293,7 +299,7 @@ export class Smoke {
   }
 
   /** Moves every puff on, easing it into the wind, and packs the live ones for drawing. */
-  update(dt: number, windX: number, windZ: number): void {
+  update(dt: number, windX: number, windZ: number, cullPlanes?: readonly Plane[], reflectionPlanes?: readonly Plane[]): void {
     const ease = 1 - Math.exp(-1.8 * dt);
     const centres = this.centres.array as Float32Array;
     const data = this.data.array as Float32Array;
@@ -301,6 +307,7 @@ export class Smoke {
     const { pos, vel } = this;
     const capacity = SMOKE_TIERS[this.tier].capacity;
     let n = 0;
+    let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
     // newest first: from behind the car that is roughly far to near
     for (let k = 1; k <= capacity; k++) {
       const i = (this.next - k + capacity) % capacity;
@@ -316,20 +323,53 @@ export class Smoke {
       pos[p + 2] += vel[p + 2] * dt;
       this.ground[i] += (this.slope[i * 2] * vel[p] + this.slope[i * 2 + 1] * vel[p + 2]) * dt;
       const left = 1 - this.age[i] / this.life[i];
-      centres[n * 3] = pos[p];
-      centres[n * 3 + 1] = pos[p + 1];
-      centres[n * 3 + 2] = pos[p + 2];
-      data[n * 4] = this.size[i] * (1 + 2.8 * (1 - left * left));
+      const x = pos[p], y = pos[p + 1], z = pos[p + 2];
+      const size = this.size[i] * (1 + 2.8 * (1 - left * left));
+      centres[n * 3] = x;
+      centres[n * 3 + 1] = y;
+      centres[n * 3 + 2] = z;
+      data[n * 4] = size;
       data[n * 4 + 1] = this.opacity[i] * smokeAlpha(this.age[i], this.life[i]);
       data[n * 4 + 2] = i * 2.4 + this.age[i] * (i % 2 ? 0.5 : -0.5);
       data[n * 4 + 3] = this.ground[i];
       tints[n * 3] = this.color[p];
       tints[n * 3 + 1] = this.color[p + 1];
       tints[n * 3 + 2] = this.color[p + 2];
+      if (x - size < minX) minX = x - size; if (x + size > maxX) maxX = x + size;
+      if (y - size < minY) minY = y - size; if (y + size > maxY) maxY = y + size;
+      if (z - size < minZ) minZ = z - size; if (z + size > maxZ) maxZ = z + size;
       n++;
     }
     this.mesh.geometry.instanceCount = n;
+    if (!n) {
+      if (this.warmed) { this.mesh.visible = false; return; }
+      this.warmed = true;
+      this.mesh.visible = true;
+      return;
+    }
+    this.warmed = true;
+    const b = this.bounds;
+    b.minX = minX; b.minY = minY; b.minZ = minZ; b.maxX = maxX; b.maxY = maxY; b.maxZ = maxZ;
+    expandBounds(b, 0.5);
+    this.sphere.center.set((b.minX + b.maxX) * 0.5, (b.minY + b.maxY) * 0.5, (b.minZ + b.maxZ) * 0.5);
+    this.sphere.radius = Math.hypot(b.maxX - this.sphere.center.x, b.maxY - this.sphere.center.y, b.maxZ - this.sphere.center.z);
+    this.mesh.geometry.boundingSphere = this.sphere;
+    this.mesh.frustumCulled = true;
+    this.stale = true;
+    this.cull(cullPlanes, reflectionPlanes);
+  }
+
+  /** Shows the puffs if a view can see them and sends up what changed, without ageing anything. */
+  cull(cullPlanes?: readonly Plane[], reflectionPlanes?: readonly Plane[]): void {
+    const n = this.mesh.geometry.instanceCount;
     if (!n) return;
+    const b = this.bounds;
+    const mainOut = cullPlanes ? classifyBounds(cullPlanes, b) === "outside" : false;
+    const reflOut = reflectionPlanes ? classifyBounds(reflectionPlanes, b) === "outside" : false;
+    const hidden = mainOut && (reflectionPlanes ? reflOut : true);
+    this.mesh.visible = !hidden;
+    if (hidden || !this.stale) return;
+    this.stale = false;
     uploadUsed(this.centres, n);
     uploadUsed(this.data, n);
     uploadUsed(this.tints, n);

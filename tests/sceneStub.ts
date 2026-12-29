@@ -1,4 +1,4 @@
-import { Color, Group, PerspectiveCamera, Quaternion, Scene, Vector3 } from "three";
+import { Color, Group, Matrix4, PerspectiveCamera, Quaternion, Scene, Vector3 } from "three";
 import { SURFACE_TIERS } from "../lib/cruise/surfaceContact";
 import type { CameraMode } from "../components/cruise/cameraMode";
 import { FrameTimings } from "../components/cruise/frameTimings";
@@ -19,6 +19,7 @@ import type { RoadFeedback } from "../lib/cruise/roadFeel";
 import type { Season } from "../lib/cruise/seasons";
 import { ShadowDirty } from "../lib/cruise/shadowDirty";
 import type { Stance, WheelContacts, WheelSpot } from "../lib/cruise/stance";
+import { makeViewMasks } from "../lib/cruise/visibility";
 
 const spring = () => ({ value: 0, velocity: 0 });
 const roadPoint = (): RoadPoint => ({ x: 0, y: 0, z: 0, heading: 0, curvature: 0, grade: 0 });
@@ -42,10 +43,12 @@ function neutral() {
     shadowDirty: new ShadowDirty(24),
     shadowInputs: new Float64Array(24),
     gpuTimer: null,
-    planar: { captures: 0 },
+    planar: { captures: 0, reflectionFrustum: makeViewMasks().reflection, off() {}, prepare() { return false; }, update() {} },
     programWatch: null,
     envWatch: null,
     watchFrame: 0,
+    viewMasks: makeViewMasks(),
+    projView: new Matrix4(),
     carRoot: new Group(),
     car: { length: 4.5, width: 1.9, wheelbaseMid: 0.33, body: new Group(), wheels: [], exhausts: [] },
     bodyPose: createPose(0),
@@ -73,13 +76,13 @@ function neutral() {
     puffFwd: new Vector3(),
     puffAt: new Vector3(),
     turned: new Vector3(),
-    puffs: { emit() {}, update() {}, clear() {} },
+    puffs: { emit() {}, update() {}, cull() {}, clear() {} },
     surfaceTier: SURFACE_TIERS.medium,
     gritDue: 0,
     surfaceLook: { color: new Color(), opacity: 0, size: 0, life: 0 },
     smoke: {
       spend: () => 0, spendSurface: () => 0, spendExhaust: () => 0,
-      emit() {}, update() {}, light() {}, lamps() {}, setTier() {}, clear() {}, dispose() {},
+      emit() {}, update() {}, cull() {}, light() {}, lamps() {}, setTier() {}, clear() {}, dispose() {},
     },
     exhaustSmoke: { update: () => 0, pop() {} },
     smokeAt: new Vector3(),

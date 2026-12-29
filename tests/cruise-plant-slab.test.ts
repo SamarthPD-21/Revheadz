@@ -177,3 +177,108 @@ describe("plant sectors", () => {
     expect(disposed).toBe(sectors.slabs.length);
   });
 });
+
+describe("plant slab culling", () => {
+  const at = (x: number, y: number, z: number, s = 1) => Float32Array.from([s, 0, 0, 0, 0, s, 0, 0, 0, 0, s, 0, x, y, z, 1]);
+  const cell = (x: number, y: number, z: number, n = 1) => ({
+    x, z, fraction: 0,
+    mats: Float32Array.from({ length: n * 16 }, (_, i) => { const m = at(x + i * 0.1, y, z); return m[i % 16]; }),
+    cols: Float32Array.from({ length: n * 3 }, () => 0.5),
+  });
+
+  it("drops empty batches and culls whole cells outside main frustum", () => {
+    const slab = new PlantSlab(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial(), 8, false);
+    const a = cell(0, -10, 0, 2);
+    const b = cell(500, -10, 0, 2);
+    const main = [{ nx: 0, ny: 0, nz: -1, d: -1 }, { nx: 0, ny: 0, nz: 1, d: 100 }, { nx: 1, ny: 0, nz: 0, d: 50 }, { nx: -1, ny: 0, nz: 0, d: 50 }, { nx: 0, ny: 1, nz: 0, d: 50 }, { nx: 0, ny: -1, nz: 0, d: 50 }];
+    const n = slab.write([{ src: a, distance: 0, count: 2 }, { src: b, distance: 1, count: 2 }], [2, 2], { main, shadowPrefix: 0, perInstance: false });
+    expect(n).toBe(2);
+    expect(slab.mesh.count).toBe(2);
+  });
+
+  it("keeps shadow-prefix instances when outside main but inside shadow mask", () => {
+    const slab = new PlantSlab(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial(), 8, false);
+    const a = cell(0, -10, 0, 1);
+    const b = cell(20, -10, 0, 1);
+    const main = [{ nx: 0, ny: 0, nz: -1, d: -1 }, { nx: 0, ny: 0, nz: 1, d: 100 }, { nx: 1, ny: 0, nz: 0, d: 5 }, { nx: -1, ny: 0, nz: 0, d: 5 }, { nx: 0, ny: 1, nz: 0, d: 50 }, { nx: 0, ny: -1, nz: 0, d: 50 }];
+    const shadow = [{ nx: 0, ny: 0, nz: -1, d: -1 }, { nx: 0, ny: 0, nz: 1, d: 100 }, { nx: 1, ny: 0, nz: 0, d: 50 }, { nx: -1, ny: 0, nz: 0, d: 50 }, { nx: 0, ny: 1, nz: 0, d: 50 }, { nx: 0, ny: -1, nz: 0, d: 50 }];
+    // both in shadow prefix; b is outside main but inside shadow
+    slab.write([{ src: a, distance: 0, count: 1 }, { src: b, distance: 1, count: 1 }], [1, 1], { main, shadow, shadowPrefix: 2, perInstance: false });
+    expect(slab.shadowCount).toBe(2);
+    expect(slab.mesh.count).toBe(2);
+  });
+
+  it("compacts partially visible expensive batches and keeps stable source ranks", () => {
+    const slab = new PlantSlab(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial(), 8, true);
+    const src = {
+      x: 0, z: 0, fraction: 0,
+      mats: Float32Array.from([
+        ...at(0, 0, -10), // visible
+        ...at(100, 0, -10), // outside
+        ...at(1, 0, -10), // visible
+      ]),
+      cols: Float32Array.from([1, 0, 0, 0, 1, 0, 0, 0, 1]),
+    };
+    const main = [{ nx: 0, ny: 0, nz: -1, d: -1 }, { nx: 0, ny: 0, nz: 1, d: 100 }, { nx: 1, ny: 0, nz: 0, d: 10 }, { nx: -1, ny: 0, nz: 0, d: 10 }, { nx: 0, ny: 1, nz: 0, d: 50 }, { nx: 0, ny: -1, nz: 0, d: 50 }];
+    const n = slab.write([{ src, distance: 0, count: 3 }], [3], { main, shadowPrefix: 0, perInstance: true });
+    expect(n).toBe(2);
+    const ranks = slab.mesh.geometry.getAttribute("sceneryRank").array as Float32Array;
+    expect(ranks[0]).toBeCloseTo(0 / 3);
+    expect(ranks[1]).toBeCloseTo(2 / 3);
+  });
+
+  const box = (half: number) => [{ nx: 0, ny: 0, nz: -1, d: -1 }, { nx: 0, ny: 0, nz: 1, d: 100 }, { nx: 1, ny: 0, nz: 0, d: half }, { nx: -1, ny: 0, nz: 0, d: half }, { nx: 0, ny: 1, nz: 0, d: 50 }, { nx: 0, ny: -1, nz: 0, d: 50 }];
+
+  it("uploads nothing while the view moves but shows the same plants", () => {
+    for (const perInstance of [false, true]) {
+      const slab = new PlantSlab(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial(), 8, true);
+      const batches = [{ src: cell(0, 0, -10, 3), distance: 0, count: 3 }, { src: cell(500, 0, -10, 2), distance: 1, count: 2 }];
+      const view = (half: number) => ({ main: box(half), shadow: box(half), reflection: box(half), shadowPrefix: 3, perInstance });
+      expect(slab.write(batches, [3, 2], view(10))).toBe(3);
+      const attributes = [slab.mesh.instanceMatrix, slab.mesh.instanceColor!, slab.mesh.geometry.getAttribute("sceneryRank") as THREE.InstancedBufferAttribute];
+      for (const a of attributes) a.clearUpdateRanges();
+      const versions = attributes.map((a) => a.version);
+      const built = slab.boundsBuilt;
+      for (const half of [10.5, 9, 12]) slab.write(batches, [3, 2], view(half));
+      expect(attributes.map((a) => a.version)).toEqual(versions);
+      expect(slab.lastUploadBytes).toBe(0);
+      expect(slab.boundsBuilt).toBe(built);
+    }
+  });
+
+  it("uploads only from the first run that the view changed", () => {
+    const slab = new PlantSlab(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial(), 8, false);
+    const batches = [{ src: cell(0, 0, -10, 2), distance: 0, count: 2 }, { src: cell(30, 0, -10, 2), distance: 1, count: 2 }];
+    expect(slab.write(batches, [2, 2], { main: box(10), shadowPrefix: 0 })).toBe(2);
+    slab.mesh.instanceMatrix.clearUpdateRanges();
+    expect(slab.write(batches, [2, 2], { main: box(40), shadowPrefix: 0 })).toBe(4);
+    expect(slab.mesh.instanceMatrix.updateRanges).toEqual([{ start: 2 * 16, count: 2 * 16 }]);
+  });
+
+  it("brings back a caster when only the shadow view changes", () => {
+    const slab = new PlantSlab(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial(), 4, false);
+    const batches = [{ src: cell(30, 0, -10), distance: 0, count: 1 }];
+    expect(slab.write(batches, [1], { main: box(10), shadow: box(10), shadowPrefix: 1 })).toBe(0);
+    expect(slab.write(batches, [1], { main: box(10), shadow: box(40), shadowPrefix: 1 })).toBe(1);
+    expect(slab.shadowCount).toBe(1);
+  });
+
+  it("keeps a plant whose model stands well above its origin", () => {
+    const slab = new PlantSlab(new THREE.BoxGeometry(1, 1, 1).translate(0, 40, 0), new THREE.MeshBasicMaterial(), 4, false);
+    const main = [{ nx: 0, ny: 1, nz: 0, d: -30 }];
+    expect(slab.write([{ src: cell(0, 0, 0), distance: 0, count: 1 }], [1], { main, shadowPrefix: 0 })).toBe(1);
+  });
+
+  it("uses per-instance scale when testing intersecting cells", () => {
+    const slab = new PlantSlab(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial(), 4, false);
+    const s = 5;
+    const src = {
+      x: 16, z: -10, fraction: 0,
+      mats: Float32Array.from([...at(16, 0, -10, s)]),
+      cols: Float32Array.from([1, 1, 1]),
+    };
+    const main = [{ nx: 0, ny: 0, nz: -1, d: -1 }, { nx: 0, ny: 0, nz: 1, d: 100 }, { nx: 1, ny: 0, nz: 0, d: 10 }, { nx: -1, ny: 0, nz: 0, d: 10 }, { nx: 0, ny: 1, nz: 0, d: 50 }, { nx: 0, ny: -1, nz: 0, d: 50 }];
+    const n = slab.write([{ src, distance: 0, count: 1 }], [1], { main, shadowPrefix: 0, perInstance: true });
+    expect(n).toBe(1);
+  });
+});

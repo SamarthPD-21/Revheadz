@@ -21,6 +21,15 @@ export class DistantLights {
   private cell = NaN;
   private villages = "";
   private count = 0;
+  private readonly sphere = new THREE.Sphere();
+  private bMinX = 0; private bMinY = 0; private bMinZ = 0;
+  private bMaxX = 0; private bMaxY = 0; private bMaxZ = 0;
+
+  private track(x: number, y: number, z: number): void {
+    if (x < this.bMinX) this.bMinX = x; if (x > this.bMaxX) this.bMaxX = x;
+    if (y < this.bMinY) this.bMinY = y; if (y > this.bMaxY) this.bMaxY = y;
+    if (z < this.bMinZ) this.bMinZ = z; if (z > this.bMaxZ) this.bMaxZ = z;
+  }
 
   constructor(private readonly land: Landscape) {
     const geometry = new THREE.BufferGeometry();
@@ -51,6 +60,7 @@ export class DistantLights {
     this.points.name = "distant lights";
     this.points.frustumCulled = false;
     this.points.visible = false;
+    this.points.renderOrder = 0.5; // after the lake, which would paint over it
   }
 
   update(s: number, night: number, landmarks: readonly Landmark[], viewportHeight: number, fovDegrees: number): void {
@@ -60,18 +70,29 @@ export class DistantLights {
     if (!this.points.visible) return;
     material.uniforms.scale.value = viewportHeight * 0.5 / Math.tan(THREE.MathUtils.degToRad(fovDegrees) * 0.5);
     const cell = Math.floor(s / CELL);
-    const ahead = landmarks.filter((p) => p.kind === "Village" && p.s > s - 300 && p.s < s + REACH);
-    const key = ahead.map((p) => p.id).join();
+    let key = "";
+    for (let i = 0; i < landmarks.length; i++) {
+      const p = landmarks[i];
+      if (p.kind === "Village" && p.s > s - 300 && p.s < s + REACH) key += p.id + ",";
+    }
     if (cell === this.cell && key === this.villages) return;
     this.cell = cell;
     this.villages = key;
     this.count = 0;
-    for (const village of ahead) {
+    this.bMinX = Infinity; this.bMinY = Infinity; this.bMinZ = Infinity;
+    this.bMaxX = -Infinity; this.bMaxY = -Infinity; this.bMaxZ = -Infinity;
+    for (let i = 0; i < landmarks.length; i++) {
+      const village = landmarks[i];
+      if (village.kind !== "Village" || village.s <= s - 300 || village.s >= s + REACH) continue;
+      this.track(village.x, village.elevation + 14, village.z);
       this.add(village.x, village.elevation + 14, village.z, 0.22, 420, 90);
-      villageLots(this.land, village.s).forEach((lot, i) => {
-        if (i % 3 === 2) return;
-        this.add(lot.x, lot.y + 3, lot.z, 0.5 + (i % 4) * 0.15, 90, 0.7);
-      });
+      const lots = villageLots(this.land, village.s);
+      for (let j = 0; j < lots.length; j++) {
+        if (j % 3 === 2) continue;
+        const lot = lots[j];
+        this.track(lot.x, lot.y + 3, lot.z);
+        this.add(lot.x, lot.y + 3, lot.z, 0.5 + (j % 4) * 0.15, 90, 0.7);
+      }
     }
     const road = { x: 0, y: 0, z: 0, heading: 0, grade: 0, curvature: 0 };
     for (let c = Math.max(0, cell - 1); c <= cell + Math.ceil(REACH / CELL); c++) {
@@ -80,11 +101,21 @@ export class DistantLights {
       const at = this.land.road.at(c * CELL + random() * CELL, road);
       const d = (random() < 0.5 ? -1 : 1) * (140 + random() * 320);
       const x = at.x - Math.sin(at.heading) * d, z = at.z + Math.cos(at.heading) * d;
-      this.add(x, this.land.hills(x, z) + this.land.supportHeight(x, z) + 3, z, 0.8, 160, 1.1);
+      const y = this.land.hills(x, z) + this.land.supportHeight(x, z) + 3;
+      this.track(x, y, z);
+      this.add(x, y, z, 0.8, 160, 1.1);
     }
     const g = this.points.geometry;
     g.setDrawRange(0, this.count);
     for (const name of ["position", "color", "aSize", "aNear"]) g.getAttribute(name).needsUpdate = true;
+    if (this.count > 0) {
+      this.sphere.center.set((this.bMinX + this.bMaxX) * 0.5, (this.bMinY + this.bMaxY) * 0.5, (this.bMinZ + this.bMaxZ) * 0.5);
+      this.sphere.radius = Math.hypot(this.bMaxX - this.sphere.center.x, this.bMaxY - this.sphere.center.y, this.bMaxZ - this.sphere.center.z) + 120;
+      g.boundingSphere = this.sphere;
+      this.points.frustumCulled = true;
+    } else {
+      this.points.visible = false;
+    }
   }
 
   private add(x: number, y: number, z: number, intensity: number, near: number, radius: number): void {

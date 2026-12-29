@@ -138,7 +138,7 @@ export function driveRig({ car: id, seed, hz, startS, settings, lane = LANE_OFFS
     progress: new Progress(land.road, startS),
     world: {
       barriers: new Barriers(land), cameraFade: new CameraFade(),
-      setSeason: off, setLight: off, setSnow: off, warmUp: off, update: off, animate: off,
+      setSeason: off, setLight: off, setSnow: off, warmUp: off, update: off, animate: off, setViewMask: off,
     },
     atmo: {
       light, hemi: { color: new Color() }, follow: off,

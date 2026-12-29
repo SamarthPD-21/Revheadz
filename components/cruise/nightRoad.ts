@@ -66,6 +66,8 @@ export class NightRoad {
   private readonly studs = new THREE.InstancedMesh(new THREE.BoxGeometry(0.22, 0.035, 0.14), this.studMaterial, STUD_CAPACITY);
   private readonly transform = new THREE.Object3D();
   private readonly point: RoadPoint = { x: 0, y: 0, z: 0, heading: 0, grade: 0, curvature: 0 };
+  private readonly poolSphere = new THREE.Sphere();
+  private readonly studSphere = new THREE.Sphere();
   private cell = NaN;
   private studCell = NaN;
   private readonly support = (x: number, z: number) => this.land.supportHeight(x, z);
@@ -96,6 +98,8 @@ export class NightRoad {
     this.group.name = "road lamps";
     this.group.add(this.poles, this.arms, this.heads, this.pools, this.studs, this.haze);
     this.haze.frustumCulled = false;
+    // the glows add on top of the lake: sorted by their bounds alone, far ones would be painted over by it
+    this.pools.renderOrder = this.haze.renderOrder = 0.5;
     for (const part of [this.poles, this.arms, this.heads]) part.layers.enable(REFLECTION_LAYER);
   }
 
@@ -149,12 +153,26 @@ export class NightRoad {
     }
     this.pools.geometry.setDrawRange(0, count * 12 * 6);
     this.pools.geometry.attributes.position.needsUpdate = true;
+    if (count > 0) {
+      let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+      const p = this.poolPositions;
+      const end = count * 26 * 3;
+      for (let i = 0; i < end; i += 3) { const x = p[i], y = p[i + 1], z = p[i + 2]; if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y; if (z < minZ) minZ = z; if (z > maxZ) maxZ = z; }
+      this.poolSphere.center.set((minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5);
+      this.poolSphere.radius = Math.hypot(maxX - this.poolSphere.center.x, maxY - this.poolSphere.center.y, maxZ - this.poolSphere.center.z) + 1;
+      this.pools.geometry.boundingSphere = this.poolSphere;
+      this.pools.frustumCulled = true;
+    } else {
+      this.pools.frustumCulled = false;
+    }
     this.poles.count = this.arms.count = this.heads.count = this.haze.count = count;
     this.haze.instanceMatrix.needsUpdate = true;
     this.poles.instanceMatrix.needsUpdate = this.arms.instanceMatrix.needsUpdate = this.heads.instanceMatrix.needsUpdate = true;
     this.poles.computeBoundingSphere();
     this.arms.computeBoundingSphere();
     this.heads.computeBoundingSphere();
+    this.haze.computeBoundingSphere();
+    this.haze.frustumCulled = count > 0;
   }
 
   lampStrength(position: THREE.Vector3, direction: THREE.Vector3): number {
@@ -188,16 +206,27 @@ export class NightRoad {
       this.studs.position.set(origin.x, origin.y, origin.z);
       const t = this.transform;
       let count = 0;
+      let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
       for (let distance = first; distance < end; distance += STUD_SPACING) {
         const p = this.land.road.at(distance, this.point);
         if (Math.abs(p.curvature) <= 1 / 350 && !bridgeAt(p, this.hills, this.support)) continue;
         t.position.set(p.x, surfaceY(p, 0) + 0.014, p.z).sub(this.studs.position);
+        const x = t.position.x, y = t.position.y, z = t.position.z;
+        if (x < minX) minX = x; if (x > maxX) maxX = x;
+        if (y < minY) minY = y; if (y > maxY) maxY = y;
+        if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
         t.rotation.set(0, -p.heading, Math.atan(p.grade), "YXZ");
         t.updateMatrix();
         this.studs.setMatrixAt(count++, t.matrix);
       }
       this.studs.count = count;
       this.studs.instanceMatrix.needsUpdate = true;
+      if (count > 0) {
+        this.studSphere.center.set((minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5);
+        this.studSphere.radius = Math.hypot(maxX - this.studSphere.center.x, maxY - this.studSphere.center.y, maxZ - this.studSphere.center.z) + 0.5;
+        this.studs.boundingSphere = this.studSphere;
+        this.studs.frustumCulled = true;
+      }
     }
     this.studs.visible = this.studs.count > 0;
   }

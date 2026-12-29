@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { smoothstep } from "../../lib/cruise/noise";
 import { chooseReceiver, fitRoadPlane, mirrorCamera, ReflectionSchedule, WET_ROAD, type Receiver } from "../../lib/cruise/reflectionPlane";
 import { WATER_Y, type RoadPoint } from "../../lib/cruise/road";
+import { extractFrustumPlanes, makeFrustum } from "../../lib/cruise/visibility";
 
 /** Only what is on this layer (and the lights) is seen in the mirror. */
 export const REFLECTION_LAYER = 3;
@@ -122,6 +123,8 @@ export class PlanarReflection {
   /** Pictures drawn so far, to tell those frames apart when measuring. */
   captures = 0;
   private readonly camera = new THREE.PerspectiveCamera();
+  readonly reflectionFrustum = makeFrustum();
+  private readonly reflectionMatrix = new THREE.Matrix4();
   /** Null where the device has no HDR target to draw into: there is then no mirror at all. */
   private readonly target: THREE.WebGLRenderTarget | null;
   private readonly schedule = new ReflectionSchedule(14);
@@ -158,22 +161,47 @@ export class PlanarReflection {
     uniforms.map.value = this.target?.texture ?? null;
   }
 
+  private pendingReceiver: Receiver | null = null;
+  private pendingConfidence = 0;
+  private prepared = false;
+
   /** Stops showing the reflection, and forgets the picture. */
   off(): void {
     this.uniforms.strength.value.set(0, 0);
     this.schedule.reset();
+    this.pendingReceiver = null;
+    this.pendingConfidence = 0;
+    this.prepared = false;
   }
 
-  /** Picks a mirror for this frame and redraws the picture if it is due. */
-  update(scene: THREE.Scene, camera: THREE.PerspectiveCamera, view: PlanarView): void {
+  /** Computes the mirror frustum for culling without rendering. */
+  prepare(camera: THREE.PerspectiveCamera, view: PlanarView): boolean {
     const target = this.target;
-    if (!target) return;
+    if (!target) { this.pendingReceiver = null; this.pendingConfidence = 0; this.prepared = true; return false; }
     camera.updateMatrixWorld();
     camera.matrixWorld.decompose(this.eye, this.turn, this.scale);
     this.forward.set(0, 0, -1).applyQuaternion(this.turn);
     const confidence = view.wet > WET_ROAD ? this.fitRoad(view) : 0;
     const receiver = chooseReceiver(view.wet, confidence, confidence > 0 ? false : this.waterInView(view));
-    if (!receiver) {
+    this.pendingReceiver = receiver;
+    this.pendingConfidence = confidence;
+    this.prepared = true;
+    if (!receiver) return false;
+    const plane = receiver === "road" ? this.roadPlane : this.waterPlane;
+    const mirror = mirrorCamera(plane, camera, this.camera);
+    this.reflectionMatrix.multiplyMatrices(mirror.projectionMatrix, mirror.matrixWorldInverse);
+    extractFrustumPlanes(this.reflectionMatrix.elements, this.reflectionFrustum);
+    return true;
+  }
+
+  /** Picks a mirror for this frame and redraws the picture if it is due. */
+  update(scene: THREE.Scene, camera: THREE.PerspectiveCamera, view: PlanarView): void {
+    if (!this.prepared) this.prepare(camera, view);
+    this.prepared = false;
+    const target = this.target;
+    const receiver = this.pendingReceiver;
+    const confidence = this.pendingConfidence;
+    if (!target || !receiver) {
       this.off();
       return;
     }
@@ -229,6 +257,8 @@ export class PlanarReflection {
     const renderer = this.renderer;
     const plane = receiver === "road" ? this.roadPlane : this.waterPlane;
     const mirror = mirrorCamera(plane, camera, this.camera);
+    this.reflectionMatrix.multiplyMatrices(mirror.projectionMatrix, mirror.matrixWorldInverse);
+    extractFrustumPlanes(this.reflectionMatrix.elements, this.reflectionFrustum);
     scene.traverse(enableLight);
     view.limit?.(this.eye.x, this.eye.z, REACH_M[receiver]);
     if (into.width !== width || into.height !== height) into.setSize(width, height);

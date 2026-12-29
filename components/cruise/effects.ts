@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { emitAdditive, preserveSignal } from "./emissiveBloom";
 import type { Tier } from "../../lib/cruise/graphicsQuality";
 import { SURFACE_TIERS } from "../../lib/cruise/surfaceContact";
+import { emptyBounds, includePoint, type Bounds3 } from "../../lib/cruise/visibility";
 
 /**
  * Skid marks: dark rubber left on the road where a tyre slides or spins, and ruts or light
@@ -27,6 +28,8 @@ export class SkidMarks {
   private readonly lastR = new Float32Array(8 * 3);
   private readonly lastA = new Float32Array(8);
   private readonly active = new Uint8Array(8);
+  private readonly bounds: Bounds3 = emptyBounds();
+  private readonly sphere = new THREE.Sphere();
 
   constructor(segments = 3000) {
     this.max = segments;
@@ -58,7 +61,8 @@ export class SkidMarks {
     };
     material.customProgramCacheKey = () => "cruise-skid-track-fade";
     this.mesh = new THREE.Mesh(g, material);
-    this.mesh.frustumCulled = false;
+    this.mesh.frustumCulled = true;
+    this.mesh.visible = false;
     this.mesh.renderOrder = 1;
   }
 
@@ -86,7 +90,9 @@ export class SkidMarks {
     this.next = 0;
     this.filled = 0;
     this.active.fill(0);
+    emptyBounds(this.bounds);
     this.mesh.geometry.setDrawRange(0, 0);
+    this.mesh.visible = false;
   }
 
   /**
@@ -133,12 +139,16 @@ export class SkidMarks {
     const prevA = this.lastA[tyre];
     let k = i * 12;
     p[k] = L[o]; p[k + 1] = L[o + 1]; p[k + 2] = L[o + 2];
+    includePoint(this.bounds, p[k], p[k + 1], p[k + 2]);
     k += 3;
     p[k] = R[o]; p[k + 1] = R[o + 1]; p[k + 2] = R[o + 2];
+    includePoint(this.bounds, p[k], p[k + 1], p[k + 2]);
     k += 3;
     p[k] = rx; p[k + 1] = ly; p[k + 2] = rz;
+    includePoint(this.bounds, p[k], p[k + 1], p[k + 2]);
     k += 3;
     p[k] = lx; p[k + 1] = ly; p[k + 2] = lz;
+    includePoint(this.bounds, p[k], p[k + 1], p[k + 2]);
     const r = ground.r, g = ground.g, b = ground.b;
     k = i * 16;
     c[k] = r; c[k + 1] = g; c[k + 2] = b; c[k + 3] = prevA;
@@ -160,6 +170,12 @@ export class SkidMarks {
     uploadSpan(geo.attributes.position as THREE.BufferAttribute, i * 4, i * 4 + 4);
     uploadSpan(geo.attributes.color as THREE.BufferAttribute, i * 4, i * 4 + 4);
     uploadSpan(geo.attributes.aTrack as THREE.BufferAttribute, i * 4, i * 4 + 4);
+    this.mesh.visible = true;
+    this.mesh.frustumCulled = true;
+    const sb = this.bounds;
+    this.sphere.center.set((sb.minX + sb.maxX) * 0.5, (sb.minY + sb.maxY) * 0.5, (sb.minZ + sb.maxZ) * 0.5);
+    this.sphere.radius = Math.hypot(sb.maxX - this.sphere.center.x, sb.maxY - this.sphere.center.y, sb.maxZ - this.sphere.center.z) + 0.1;
+    geo.boundingSphere = this.sphere;
   }
 
   dispose(): void {

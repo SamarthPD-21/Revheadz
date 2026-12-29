@@ -106,6 +106,9 @@ export function publishGeometry(geo: THREE.BufferGeometry, vertices: number, ind
     if (posOk) {
       geo.setAttribute("position", posPacked.attr);
       geo.userData.meshDecode = posPacked.decode;
+      // the bounds were taken before rounding; maxError is per axis
+      geo.boundingBox!.expandByScalar(posPacked.maxError);
+      geo.boundingSphere!.radius += posPacked.maxError * Math.sqrt(3);
       (geo.userData as Record<string, unknown>).packedPositionError = posPacked.maxError;
       const nor = geo.attributes.normal?.array;
       if (nor instanceof Float32Array) {

@@ -18,9 +18,10 @@ import { ALBEDO_HEIGHT, ALBEDO_WIDTH, SurfaceDetail, detailTier } from "./surfac
 import { SURFACE_BLOCK, SURFACE_DECLARATIONS, SURFACE_NORMAL, SURFACE_ROUGHNESS } from "./surfaceTextures";
 import { SURFACE_TIERS, surfaceTier } from "../../lib/cruise/surfaceNoise";
 import { IMPOSTOR_SIZE, impostorMaterial, sceneryLod, sceneryTexture, sceneryTransition } from "./impostors";
-import { PlantSectors, PlantSlab, type SlabCell } from "../../lib/cruise/plantSlab";
+import { PlantSectors, PlantSlab, type PlantCull, type SlabCell } from "../../lib/cruise/plantSlab";
 import { selectPlantBatches, packPlantBatches, type BatchStats, type PlantBatch, type PlantSelection } from "../../lib/cruise/plantBatches";
 import type { GraphicsDiagnostics } from "../../lib/cruise/graphicsDiagnostics";
+import type { ViewMasks } from "../../lib/cruise/visibility";
 import { BufferPool, runSlice, SCENERY_LOOKAHEAD } from "../../lib/cruise/streaming";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { gradientNoise, hash2, mulberry32, smoothstep } from "../../lib/cruise/noise";
@@ -35,6 +36,7 @@ import { TileQueue } from "../../lib/cruise/tileQueue";
 import type { FarRequest, TileResponse, WorkerResponse } from "../../lib/cruise/tileWorker";
 import { lin, sampleFarPoint, sampleTileRow, tileHeight } from "../../lib/cruise/tileSample";
 import { crownFor, readyPlants, type PlantBand } from "../../lib/cruise/plantPrep";
+import { VIEW_KEY_SIZE, viewChanged } from "../../lib/cruise/visibility";
 
 /** Near ground comes in square tiles this wide, m, with this many quads a side (4 m apart). */
 const TILE = 160;
@@ -409,8 +411,15 @@ export class World {
   private reportedUploads = 0;
   /** Optional fixed-size counters, active only on the debug/profiling path. */
   diagnostics: GraphicsDiagnostics | null = null;
+  private viewMask: ViewMasks | null = null;
+  private readonly lastViewKey = new Float64Array(VIEW_KEY_SIZE);
+  private viewDirty = true;
+  private readonly plantCache = new Map<TreeKind, { near: PlantBatch<SlabCell>[]; nearTakes: number[]; nearShadowPrefix: number; far: PlantBatch<SlabCell>[]; farTakes: number[]; nearReady: boolean; farReady: boolean }>();
+  setViewMask(mask: ViewMasks | null) { this.viewMask = mask; }
+  private readonly _nearCull: PlantCull = { main: undefined, shadow: undefined, reflection: undefined, perInstance: false, shadowPrefix: 0 };
+  private readonly _farCull: PlantCull = { main: undefined, reflection: undefined, perInstance: false, shadowPrefix: 0 };
   private readonly plants = {} as Record<TreeKind, THREE.InstancedMesh>;
-  private readonly distantPlants: Partial<Record<TreeKind, { material: THREE.Material; write(bands: PlantBatch<SlabCell>[], takes: number[]): void }>> = {};
+  private readonly distantPlants: Partial<Record<TreeKind, { material: THREE.Material; write(bands: PlantBatch<SlabCell>[], takes: number[], cull?: import("../../lib/cruise/plantSlab").PlantCull): void }>> = {};
   private plantsDirty = false;
   private distantDirty = true;
   private tilesPending = true;
@@ -709,7 +718,7 @@ export class World {
           if (kind === "pine" || kind === "broad") far.layers.enable(REFLECTION_LAYER);
           this.group.add(far);
         }
-        this.distantPlants[kind] = { material: cardMat, write: sectors ? (bands, takes) => sectors.write(bands, takes, (this.camTile.x + 0.5) * TILE, (this.camTile.z + 0.5) * TILE, Math.max(TILE, this.sceneryReach.value * 0.3)) : (bands, takes) => slabs[0].write(bands, takes) };
+        this.distantPlants[kind] = { material: cardMat, write: sectors ? (bands, takes, cull) => sectors.write(bands, takes, (this.camTile.x + 0.5) * TILE, (this.camTile.z + 0.5) * TILE, Math.max(TILE, this.sceneryReach.value * 0.3), cull) : (bands, takes, cull) => { slabs[0].write(bands, takes, cull); } };
       }
     }
 
@@ -1145,7 +1154,11 @@ export class World {
       this.plantCentre.set(camX, camZ);
       this.plantsDirty = true;
     }
-    if (tx === this.camTile.x && tz === this.camTile.z && !this.plantsDirty && !this.tilesPending) return 0;
+    if (this.viewMask && viewChanged(this.viewMask, this.lastViewKey)) this.viewDirty = true;
+    if (tx === this.camTile.x && tz === this.camTile.z && !this.plantsDirty && !this.tilesPending) {
+      if (this.viewDirty) this.fillPlants();
+      return 0;
+    }
     this.shadowEpoch++;
     const moved = tx !== this.camTile.x || tz !== this.camTile.z;
     if (moved) {
@@ -1232,7 +1245,7 @@ export class World {
       for (let r = this.tileQueue.next(this.tileCost); r; r = this.tileQueue.next(this.tileCost)) this.tileWorker.postMessage(r);
     }
     const left = want.length - built + (centre !== this.farCentre ? 1 : 0);
-    if (this.plantsDirty && !(warming && left > 0)) this.fillPlants();
+    if ((this.plantsDirty || this.viewDirty) && !(warming && left > 0)) this.fillPlants();
     this.tilesPending = left > 0;
     return left;
   }
@@ -1638,10 +1651,41 @@ export class World {
     }
   }
 
+  private copyPlantBatches(src: PlantBatch<SlabCell>[], dst: PlantBatch<SlabCell>[]): PlantBatch<SlabCell>[] {
+    dst.length = src.length;
+    for (let i = 0; i < src.length; i++) {
+      const s = src[i];
+      const d = dst[i] ?? (dst[i] = { src: s.src, distance: 0, count: 0 });
+      d.src = s.src;
+      d.distance = s.distance;
+      d.count = s.count;
+    }
+    return dst;
+  }
+
+  private copyTakes(src: number[], dst: number[]): number[] {
+    dst.length = src.length;
+    for (let i = 0; i < src.length; i++) dst[i] = src[i];
+    return dst;
+  }
+
+  private plantCacheEntry(kind: TreeKind) {
+    let entry = this.plantCache.get(kind);
+    if (!entry) {
+      entry = { near: [], nearTakes: [], nearShadowPrefix: 0, far: [], farTakes: [], nearReady: false, farReady: false };
+      this.plantCache.set(kind, entry);
+    }
+    return entry;
+  }
+
   private fillPlants() {
+    const viewDirty = this.viewDirty;
+    const contentDirty = this.plantsDirty;
+    const distantContentDirty = this.distantDirty;
+    const refreshDistant = distantContentDirty || viewDirty;
     this.plantsDirty = false;
-    const refreshDistant = this.distantDirty;
     this.distantDirty = false;
+    this.viewDirty = false;
     const [start, end] = this.groundQuality.value > 0.5 ? DETAILED_LOD : PLAIN_LOD;
     const selection = this.plantSelection;
     selection.camTile = this.camTile;
@@ -1660,18 +1704,55 @@ export class World {
       selection.meadow = meadow;
       selection.ringLimit = meadow ? this.range.grass : this.range.ring + 0.5;
       const mesh = this.plants[kind];
-      selection.distant = false;
-      selection.tiles = this.tilePlants(kind);
-      const near = selectPlantBatches(selection, this.plantBands, this.plantPool, stats);
-      mesh.userData.shadowCount = packPlantBatches(near, mesh.instanceMatrix.count, mesh.castShadow, this.plantTakes, this.plantPacked, stats).shadowCount;
-      this.slabs.get(mesh)!.write(near, this.plantTakes);
+      const slab = this.slabs.get(mesh)!;
+      const cache = this.plantCacheEntry(kind);
+      const main = this.viewMask?.main.planes;
+      const shadow = this.viewMask?.shadow.planes;
+      const reflection = this.viewMask?.reflection.planes;
+      const perInstance = this.groundQuality.value > 0.5 && !meadow && (kind === "pine" || kind === "broad" || kind === "rock");
+      if (contentDirty || !cache.nearReady) {
+        selection.distant = false;
+        selection.tiles = this.tilePlants(kind);
+        const near = selectPlantBatches(selection, this.plantBands, this.plantPool, stats);
+        const packedNear = packPlantBatches(near, mesh.instanceMatrix.count, mesh.castShadow, this.plantTakes, this.plantPacked, stats);
+        this.copyPlantBatches(near, cache.near);
+        this.copyTakes(this.plantTakes, cache.nearTakes);
+        cache.nearShadowPrefix = packedNear.shadowCount;
+        cache.nearReady = true;
+      }
+      mesh.userData.shadowCount = cache.nearShadowPrefix;
+      let nearCull: PlantCull | undefined;
+      if (main) {
+        const c = this._nearCull;
+        c.main = main; c.shadow = shadow; c.reflection = reflection; c.perInstance = perInstance; c.shadowPrefix = mesh.castShadow ? cache.nearShadowPrefix : 0;
+        nearCull = c;
+      }
+      let cullAt = diag ? performance.now() : 0;
+      slab.write(cache.near, cache.nearTakes, nearCull);
+      if (diag) diag.add("cullMs", performance.now() - cullAt);
+      if (nearCull) mesh.userData.shadowCount = slab.shadowCount;
+
       const distant = this.distantPlants[kind];
-      if (!distant || !refreshDistant) continue;
-      selection.distant = true;
-      selection.tiles = this.tilePlants(kind);
-      const far = selectPlantBatches(selection, this.plantBands, this.plantPool, stats);
-      packPlantBatches(far, CAP[kind], false, this.plantTakes, this.plantPacked, stats);
-      distant.write(far, this.plantTakes);
+      if (!distant) continue;
+      if (distantContentDirty || !cache.farReady) {
+        selection.distant = true;
+        selection.tiles = this.tilePlants(kind);
+        const far = selectPlantBatches(selection, this.plantBands, this.plantPool, stats);
+        packPlantBatches(far, CAP[kind], false, this.plantTakes, this.plantPacked, stats);
+        this.copyPlantBatches(far, cache.far);
+        this.copyTakes(this.plantTakes, cache.farTakes);
+        cache.farReady = true;
+      }
+      if (!refreshDistant) continue;
+      let farCull: PlantCull | undefined;
+      if (main) {
+        const c = this._farCull;
+        c.main = main; c.reflection = reflection; c.perInstance = false; c.shadowPrefix = 0;
+        farCull = c;
+      }
+      cullAt = diag ? performance.now() : 0;
+      distant.write(cache.far, cache.farTakes, farCull);
+      if (diag) diag.add("cullMs", performance.now() - cullAt);
     }
     if (diag) {
       diag.add("poolMisses", this.batchStats.poolMisses);

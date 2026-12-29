@@ -17,6 +17,7 @@ export const DIAGNOSTIC_NAMES = [
   "uploadedBytes",
   "poolMisses",
   "streamingMs",
+  "cullMs",
 ] as const;
 
 export type DiagnosticName = (typeof DIAGNOSTIC_NAMES)[number];

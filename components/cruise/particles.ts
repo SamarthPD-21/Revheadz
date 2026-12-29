@@ -1,5 +1,6 @@
 import { uploadSpan } from "../../lib/cruise/uploadRange";
 import * as THREE from "three";
+import { classifyBounds, emptyBounds, expandBounds, type Bounds3, type Plane } from "../../lib/cruise/visibility";
 
 /**
  * Heavy ballistic particles thrown up by the wheels: grit off gravel, sand and snow. One pool
@@ -8,8 +9,8 @@ import * as THREE from "three";
 export class Puffs {
   readonly points: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private readonly n: number;
-  /** Every puff has died and the buffers already hold them faded out: nothing to upload. */
-  private idle = false;
+  /** A puff was alive at the last update, so `bounds` holds where they are. */
+  private live = false;
   private readonly pos: Float32Array;
   private readonly vel: Float32Array;
   private readonly col: Float32Array;
@@ -24,6 +25,12 @@ export class Puffs {
   private readonly floor: Float32Array;
   private readonly drift: Float32Array;
   private readonly grow: Float32Array;
+  private readonly bounds: Bounds3 = emptyBounds();
+  private readonly sphere = new THREE.Sphere();
+  private warmed = false;
+  /** Slots changed since they were last handed to the GPU. */
+  private staleFrom = Infinity;
+  private staleTo = 0;
   private next = 0;
 
   constructor(count = 600) {
@@ -87,6 +94,7 @@ export class Puffs {
       }),
     );
     this.points.frustumCulled = false;
+    this.points.renderOrder = 0.5; // after the lake, which would paint over it
   }
 
   /**
@@ -113,16 +121,16 @@ export class Puffs {
   }
 
   /** Moves every puff on (slowing in the air, falling and settling), grows it and fades it out. */
-  update(dt: number, light: number, viewportHeight: number, fovDeg: number): void {
+  update(dt: number, light: number, viewportHeight: number, fovDeg: number, cullPlanes?: readonly Plane[], reflectionPlanes?: readonly Plane[]): void {
     let active = false;
-    let low = this.n, high = 0;
+    let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
     for (let i = 0; i < this.n; i++) {
       if (this.age[i] >= this.life[i]) {
         this.alpha[i] = 0;
         continue;
       }
-      low = Math.min(low, i);
-      high = i + 1;
+      this.staleFrom = Math.min(this.staleFrom, i);
+      this.staleTo = Math.max(this.staleTo, i + 1);
       active = true;
       const age = this.age[i] + dt;
       this.age[i] = age;
@@ -153,19 +161,56 @@ export class Puffs {
       this.pos[k] = x; this.pos[k + 1] = y; this.pos[k + 2] = z;
       this.size[i] = this.startSize[i] * (1 + this.grow[i] * t);
       this.alpha[i] = this.start[i] * (1 - t) * Math.min(1, t * 8);
+      const pad = this.size[i] * 0.6;
+      if (x - pad < minX) minX = x - pad; if (x + pad > maxX) maxX = x + pad;
+      if (y - pad < minY) minY = y - pad; if (y + pad > maxY) maxY = y + pad;
+      if (z - pad < minZ) minZ = z - pad; if (z + pad > maxZ) maxZ = z + pad;
     }
-    // (the points stay drawn, so their shader is ready before the first puff)
-    if (!active && this.idle) return;
-    this.idle = !active;
     const g = this.points.geometry;
-    uploadSpan(g.getAttribute("position") as THREE.BufferAttribute, low, high);
-    uploadSpan(g.getAttribute("aColor") as THREE.BufferAttribute, low, high);
-    uploadSpan(g.getAttribute("aSize") as THREE.BufferAttribute, low, high);
-    uploadSpan(g.getAttribute("aAlpha") as THREE.BufferAttribute, low, high);
+    if (!active) {
+      this.live = false;
+      g.setDrawRange(0, 0);
+      if (this.warmed) { this.points.visible = false; return; }
+      this.warmed = true;
+      this.points.visible = true;
+      return;
+    }
+    this.live = true;
+    this.warmed = true;
+    this.bounds.minX = minX; this.bounds.minY = minY; this.bounds.minZ = minZ;
+    this.bounds.maxX = maxX; this.bounds.maxY = maxY; this.bounds.maxZ = maxZ;
+    expandBounds(this.bounds, 0.25);
+    const b = this.bounds;
+    this.sphere.center.set((b.minX + b.maxX) * 0.5, (b.minY + b.maxY) * 0.5, (b.minZ + b.maxZ) * 0.5);
+    this.sphere.radius = Math.hypot(b.maxX - this.sphere.center.x, b.maxY - this.sphere.center.y, b.maxZ - this.sphere.center.z);
+    g.boundingSphere = this.sphere;
+    g.setDrawRange(0, this.n);
+    this.points.frustumCulled = true;
     const m = this.points.material;
     m.uniforms.uLight.value = light;
     // a point of `size` m at 1 m away covers this many pixels
     m.uniforms.uScale.value = viewportHeight / (2 * Math.tan(THREE.MathUtils.degToRad(fovDeg) / 2));
+    this.cull(cullPlanes, reflectionPlanes);
+  }
+
+  /** Shows the pool if a view can see it and sends up what changed, without ageing anything. */
+  cull(cullPlanes?: readonly Plane[], reflectionPlanes?: readonly Plane[]): void {
+    if (!this.live) return;
+    const g = this.points.geometry;
+    const b = this.bounds;
+    const mainOut = cullPlanes ? classifyBounds(cullPlanes, b) === "outside" : false;
+    const reflOut = reflectionPlanes ? classifyBounds(reflectionPlanes, b) === "outside" : false;
+    const hidden = mainOut && (reflectionPlanes ? reflOut : true);
+    this.points.visible = !hidden;
+    // what changed while hidden, deaths included, goes up when the pool is next shown
+    if (hidden || this.staleFrom >= this.staleTo) return;
+    const low = this.staleFrom, high = this.staleTo;
+    this.staleFrom = Infinity;
+    this.staleTo = 0;
+    uploadSpan(g.getAttribute("position") as THREE.BufferAttribute, low, high);
+    uploadSpan(g.getAttribute("aColor") as THREE.BufferAttribute, low, high);
+    uploadSpan(g.getAttribute("aSize") as THREE.BufferAttribute, low, high);
+    uploadSpan(g.getAttribute("aAlpha") as THREE.BufferAttribute, low, high);
   }
 
   /** Drops every particle and forces the next update to clear the buffers. */
@@ -176,7 +221,9 @@ export class Puffs {
       this.alpha[i] = 0;
     }
     this.next = 0;
-    this.idle = false;
+    this.live = false;
+    this.staleFrom = 0;
+    this.staleTo = this.n;
   }
 
   dispose(): void {

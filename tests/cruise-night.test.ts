@@ -409,4 +409,17 @@ describe("transparent pass count", () => {
     expect(roadGlow(0xffffff).forceSinglePass).toBe(true);
     expect(lampHaze(0xffffff).forceSinglePass).toBe(true);
   });
+
+  it("draws the additive glows after the lake, however their bounds sort", () => {
+    const land = new Landscape(42);
+    const lamps = new NightRoad(land);
+    const lights = new DistantLights(land);
+    const lake = new THREE.Mesh(); // the water keeps the default order
+    for (const glow of lamps.group.children.filter((o) => ((o as THREE.Mesh).material as THREE.Material).transparent)) {
+      expect(glow.renderOrder).toBeGreaterThan(lake.renderOrder);
+    }
+    expect(lights.points.renderOrder).toBeGreaterThan(lake.renderOrder);
+    lamps.dispose();
+    lights.dispose();
+  });
 });

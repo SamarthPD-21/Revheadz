@@ -44,6 +44,8 @@ import { SURFACE_TIERS, emission, grass as grassSurface, gravel as gravelSurface
 
 import { graphicsReport } from "./graphicsReport";
 import { GraphicsDiagnostics } from "../../lib/cruise/graphicsDiagnostics";
+import { makeViewMasks, extractFrustumPlanes } from "../../lib/cruise/visibility";
+import { shadowFrustum } from "../../lib/cruise/shadowFrustum";
 import { type CameraMode } from "./cameraMode";
 import { CAMERA_ANGULAR_SPEED, CameraObstruction, FollowRig, CameraSpring, cameraClearFraction, cameraFloor, cameraShake, cameraSpeedFov, dampCritical, filmDuration, filmShot, orbitRecentering, type FilmShot, clampFollowPitch } from "../../lib/cruise/camera";
 export { CAMERA_MODES, type CameraMode } from "./cameraMode";
@@ -151,6 +153,9 @@ export class CruiseScene {
   readonly diagnostics = new GraphicsDiagnostics();
   private readonly shadowDirty = new ShadowDirty(24);
   private readonly shadowInputs = new Float64Array(24);
+  private readonly viewMasks = makeViewMasks();
+  private readonly sunView = new THREE.OrthographicCamera();
+  private readonly projView = new THREE.Matrix4();
   /** Set only with ?debug: asynchronous GPU frame timing, and renderer counters that survive composer passes. */
   gpuTimer: GpuTimer | null = null;
   programWatch: ProgramWatch | null = null;
@@ -381,6 +386,24 @@ export class CruiseScene {
     this.post.addCapture(() => this.reflect());
   }
 
+  private syncReflectionMask(): void {
+    if (!this.planarAllowed || this.planarHeld || this.featureGovernor.isLowered("planarReflections")) {
+      this.planar.off();
+      const src = this.viewMasks.main.planes;
+      const dst = this.viewMasks.reflection.planes;
+      for (let i = 0; i < 6; i++) { const p = src[i], q = dst[i]; q.nx = p.nx; q.ny = p.ny; q.nz = p.nz; q.d = p.d; }
+      return;
+    }
+    const view = this.planarView;
+    view.s = this.body.s;
+    view.wet = this.mirrorWetRoad ? this.atmo.light.wet : 0;
+    view.signature = this.world.shadowEpoch * 100 + this.shownHour;
+    const active = this.planar.prepare(this.camera, view);
+    const src = active ? this.planar.reflectionFrustum.planes : this.viewMasks.main.planes;
+    const dst = this.viewMasks.reflection.planes;
+    for (let i = 0; i < 6; i++) { const p = src[i], q = dst[i]; q.nx = p.nx; q.ny = p.ny; q.nz = p.nz; q.d = p.d; }
+  }
+
   /** The mirrored view, drawn ahead of the frame that shows it. */
   private reflect(): void {
     const gpu = this.gpuTimer?.latest;
@@ -391,6 +414,9 @@ export class CruiseScene {
     }
     if (!this.planarAllowed || this.planarHeld || this.featureGovernor.isLowered("planarReflections")) {
       this.planar.off();
+      const src = this.viewMasks.main.planes;
+      const dst = this.viewMasks.reflection.planes;
+      for (let i = 0; i < 6; i++) { const p = src[i], q = dst[i]; q.nx = p.nx; q.ny = p.ny; q.nz = p.nz; q.d = p.d; }
       return;
     }
     const view = this.planarView;
@@ -398,6 +424,9 @@ export class CruiseScene {
     view.wet = this.mirrorWetRoad ? this.atmo.light.wet : 0;
     view.signature = this.world.shadowEpoch * 100 + this.shownHour;
     this.planar.update(this.scene, this.camera, view);
+    const src = this.planar.reflectionFrustum.planes;
+    const dst = this.viewMasks.reflection.planes;
+    for (let i = 0; i < 6; i++) { const p = src[i], q = dst[i]; q.nx = p.nx; q.ny = p.ny; q.nz = p.nz; q.d = p.d; }
   }
 
   /** Builds the world around the start (slow: do it behind a loading screen). */
@@ -776,14 +805,20 @@ export class CruiseScene {
     this.camera.lookAt(car.x, car.y + 0.65, car.z);
     this.camera.fov = this.fovBase;
     this.camera.updateProjectionMatrix();
+    this.atmo.follow(this.camera.position, car, this.time);
     this.updateLights(drive);
+    this.finalizeCamera();
+    this.syncReflectionMask();
+    // the orbit can turn to particles that were out of view at the moment of pausing
+    this.puffs.cull(this.viewMasks.main.planes, this.viewMasks.reflection.planes);
+    this.smoke.cull(this.viewMasks.main.planes, this.viewMasks.reflection.planes);
     this.updateRain(this.weather.snow || this.weather.rain, Math.abs(drive.speedKmh) / 3.6, this.applied.yaw);
     this.diagnostics.enabled = this.timings.enabled;
     const worldAt = this.timings.start();
+    this.world.setViewMask?.(this.viewMasks);
     this.world.update(this.camera.position.x, this.camera.position.z, this.body.s);
     this.timings.end("world", worldAt);
     if (this.timings.enabled) this.diagnostics.add("streamingMs", performance.now() - worldAt);
-    this.atmo.follow(this.camera.position, car, this.time);
     if (this.shadowStale()) this.renderer.shadowMap.needsUpdate = true;
     this.post.render(0, 0);
     this.environmentFrameCost = performance.now() - this.environmentFrameAt;
@@ -817,13 +852,17 @@ export class CruiseScene {
     const v = Math.abs(drive.speedKmh / 3.6);
     const heading = this.applied.yaw;
     this.diagnostics.enabled = this.timings.enabled;
+    this.placeCamera(dt, look.camera, v, false);
+    this.atmo.follow(this.camera.position, this.carRoot.position, this.time);
+    this.updateLights(drive);
+    this.updateNightAtmosphere(dt);
+    this.finalizeCamera();
+    this.syncReflectionMask();
     const worldAt = this.timings.start();
+    this.world.setViewMask?.(this.viewMasks);
     this.world.update(this.camera.position.x, this.camera.position.z, this.body.s);
     this.timings.end("world", worldAt);
     if (this.timings.enabled) this.diagnostics.add("streamingMs", performance.now() - worldAt);
-    this.updateLights(drive);
-    this.updateNightAtmosphere(dt);
-    this.placeCamera(dt, look.camera, v, false);
     this.world.cameraFade.target.value.copy(this.carRoot.position);
     this.world.cameraFade.target.value.y += 0.8;
     if (this.shakeAllowed) this.camera.rotateX((drive.shiftImpulse ?? 0) * 0.004);
@@ -837,8 +876,7 @@ export class CruiseScene {
     this.layRubber(v, drive);
     // (not with the rest of the car's step: the world, updated above, is laid out from the closed line as it was)
     this.body.followProgress(dt, v, (drive.reverse ? -1 : 1) * (drive.speedKmh < 0 ? -1 : 1));
-    this.puffs.update(dt, 0.3 + 0.7 * (1 - this.atmo.light.night), this.size.h * this.renderer.getPixelRatio(), this.camera.fov);
-    this.atmo.follow(this.camera.position, this.carRoot.position, this.time);
+    this.puffs.update(dt, 0.3 + 0.7 * (1 - this.atmo.light.night), this.size.h * this.renderer.getPixelRatio(), this.camera.fov, this.viewMasks.main.planes, this.viewMasks.reflection.planes);
     this.shadowDirty.reset();
     this.renderer.shadowMap.needsUpdate = true;
     const blur = speedBlurAmount(drive.speedKmh, look.camera === "chase" || look.camera === "far" || look.camera === "hood");
@@ -1178,7 +1216,7 @@ export class CruiseScene {
     }
     // a light breeze the way the clouds go, gusting a little
     const wind = 1.1 + 0.5 * Math.sin(this.time * 0.13);
-    this.smoke.update(dt, wind * 0.93, wind * 0.36);
+    this.smoke.update(dt, wind * 0.93, wind * 0.36, this.viewMasks.main.planes, this.viewMasks.reflection.planes);
   }
 
   get sunElevation(): number { return this.atmo.light.elevation; }
@@ -1374,6 +1412,14 @@ export class CruiseScene {
 
   private solidCameraHeight(x: number, z: number): number {
     return this.probe.cameraHeight(x, z);
+  }
+
+  private finalizeCamera(): void {
+    this.camera.updateMatrixWorld(true);
+    this.projView.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+    extractFrustumPlanes(this.projView.elements, this.viewMasks.main);
+    // (a stand-in sky may have no sun: the empty frustum then culls nothing)
+    if (this.atmo.sun) shadowFrustum(this.atmo.sun, this.sunView, this.viewMasks.shadow);
   }
 
   private placeCamera(dt: number, mode: CameraMode, v: number, snap: boolean) {
