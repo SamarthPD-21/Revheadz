@@ -3,28 +3,64 @@ import pine from "./pine-mesh.json";
 import broad from "./broad-mesh.json";
 import bush from "./bush-mesh.json";
 import { sceneryTexture, SPRING_LEAVES } from "./impostors";
+import { packedNormalsAttribute, packedPositionsAttribute } from "../../lib/cruise/meshPacking";
 
 export type Tree = "pine" | "broad" | "bush";
 const meshes = { pine, broad, bush };
 
-export function treeGeometry(kind: Tree): THREE.BufferGeometry {
+function packTreeGeometry(kind: Tree): THREE.BufferGeometry {
   const [first, second] = meshes[kind];
   const g = new THREE.BufferGeometry();
-  for (const [key, size] of [["position", 3], ["normal", 3], ["uv", 2], ["foliage", 1]] as const) {
-    g.setAttribute(key, new THREE.Float32BufferAttribute(first[key], size));
-    if (key !== "foliage") g.setAttribute(`${key}Other`, new THREE.Float32BufferAttribute(second[key], size));
-  }
-  // Leave four texels at either edge of each leaf tile so filtering can't pull in opaque bark.
+  const posA = new Float32Array(first.position);
+  const posB = new Float32Array(second.position);
+  // common decode over both variants so the shared shader uniform works for both
+  const combined = new Float32Array(posA.length + posB.length);
+  combined.set(posA, 0);
+  combined.set(posB, posA.length);
+  const posPacked = packedPositionsAttribute(combined, combined.length / 3);
+  const packedA = (posPacked.attr.array as Int16Array).slice(0, posA.length);
+  const packedB = (posPacked.attr.array as Int16Array).slice(posA.length);
+  g.setAttribute("position", new THREE.Int16BufferAttribute(packedA, 3, true));
+  g.setAttribute("positionOther", new THREE.Int16BufferAttribute(packedB, 3, true));
+
+  const norA = new Float32Array(first.normal);
+  const norB = new Float32Array(second.normal);
+  g.setAttribute("normal", packedNormalsAttribute(norA, norA.length / 3).attr);
+  g.setAttribute("normalOther", packedNormalsAttribute(norB, norB.length / 3).attr);
+
+  const uvA = new Float32Array(first.uv);
+  const uvB = new Float32Array(second.uv);
+  // clamp foliage UVs before packing
   const inset = 4 / 512;
-  for (const [variant, key] of ["uv", "uvOther"].entries()) {
-    const uv = g.getAttribute(key);
+  for (const uv of [uvA, uvB]) {
+    const variant = uv === uvA ? 0 : 1;
     const start = 0.5 + variant * 0.25;
-    for (let i = 0; i < uv.count; i++) {
-      if (first.foliage[i]) uv.setX(i, THREE.MathUtils.clamp(uv.getX(i), start + inset, start + 0.25 - inset));
+    for (let i = 0; i < uv.length / 2; i++) {
+      if (first.foliage[i]) uv[i * 2] = THREE.MathUtils.clamp(uv[i * 2], start + inset, start + 0.25 - inset);
     }
   }
+  g.setAttribute("uv", new THREE.Float32BufferAttribute(uvA, 2));
+  g.setAttribute("uvOther", new THREE.Float32BufferAttribute(uvB, 2));
+  g.setAttribute("foliage", new THREE.Float32BufferAttribute(first.foliage, 1));
   g.setIndex(first.index);
+  g.userData.meshDecode = posPacked.decode;
+  const packedBytes = (g.getAttribute("position").array as ArrayBufferView).byteLength
+    + (g.getAttribute("positionOther").array as ArrayBufferView).byteLength
+    + (g.getAttribute("normal").array as ArrayBufferView).byteLength
+    + (g.getAttribute("normalOther").array as ArrayBufferView).byteLength
+    + (g.getAttribute("uv").array as ArrayBufferView).byteLength
+    + (g.getAttribute("uvOther").array as ArrayBufferView).byteLength
+    + (g.getAttribute("foliage").array as ArrayBufferView).byteLength
+    + (g.index!.array as ArrayBufferView).byteLength;
+  const originalBytes = (posA.length + posB.length + norA.length + norB.length + uvA.length + uvB.length + first.foliage.length) * 4 + first.index.length * 2;
+  g.userData.packedBytes = packedBytes;
+  g.userData.originalAttributeBytes = originalBytes;
+  g.userData.packedAttributeBytes = packedBytes;
   return g;
+}
+
+export function treeGeometry(kind: Tree): THREE.BufferGeometry {
+  return packTreeGeometry(kind);
 }
 
 export function treeMaterial(kind: Tree): THREE.MeshStandardMaterial {
@@ -37,9 +73,14 @@ export function treeMaterial(kind: Tree): THREE.MeshStandardMaterial {
 export function treeShape(material: THREE.Material, season: { value: number }, pine: boolean, depth = false): void {
   const compile = material.onBeforeCompile;
   material.customProgramCacheKey = () => `tree:${pine}:${depth}`;
+  const decodeUniforms = { uDecodeOffset: { value: new THREE.Vector3(0, 0, 0) }, uDecodeScale: { value: new THREE.Vector3(1, 1, 1) } };
+  (material.userData as Record<string, unknown>).decodeUniforms = decodeUniforms;
   material.onBeforeCompile = (shader, renderer) => {
     compile.call(material, shader, renderer);
     shader.uniforms.uSeason = season;
+    shader.uniforms.uDecodeOffset = decodeUniforms.uDecodeOffset;
+    shader.uniforms.uDecodeScale = decodeUniforms.uDecodeScale;
+    shader.vertexShader = `uniform vec3 uDecodeOffset;\nuniform vec3 uDecodeScale;\n${shader.vertexShader}`;
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nattribute vec3 positionOther, normalOther; attribute vec2 uvOther; attribute float foliage; varying float vFoliage; varying vec3 vTree; varying float vTreeYear;")
       .replace("#include <beginnormal_vertex>", `#include <beginnormal_vertex>
@@ -52,7 +93,9 @@ export function treeShape(material: THREE.Material, season: { value: number }, p
         #endif`)
       .replace("#include <begin_vertex>", `#include <begin_vertex>
         float shapeVariety = step(0.5, fract(sin(dot(instanceMatrix[3].xz, vec2(12.9898,78.233))) * 43758.5453));
-        transformed = mix(position, positionOther, shapeVariety); vTree = transformed; vFoliage = foliage; vTreeYear = fract(sin(dot(instanceMatrix[3].xz, vec2(12.9898,78.233))) * 43758.5453);`);
+        vec3 posA = position * uDecodeScale + uDecodeOffset;
+        vec3 posB = positionOther * uDecodeScale + uDecodeOffset;
+        transformed = mix(posA, posB, shapeVariety); vTree = transformed; vFoliage = foliage; vTreeYear = fract(sin(dot(instanceMatrix[3].xz, vec2(12.9898,78.233))) * 43758.5453);`);
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", "#include <common>\nuniform float uSeason; varying float vFoliage; varying vec3 vTree; varying float vTreeYear;")
       .replace("#include <alphatest_fragment>", `#include <alphatest_fragment>

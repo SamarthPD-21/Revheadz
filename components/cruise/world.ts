@@ -1,4 +1,5 @@
-import { streamGeometry, publishGeometry, publishInstances, publishTriangles } from "./streamGeometry";
+import { streamGeometry, restoreStreamGeometry, publishGeometry, publishInstances, publishTriangles } from "./streamGeometry";
+import { installDecodeMaterial, measureAttributeBytes, packedColorsAttribute, packedNormalsAttribute, packedPositionsAttribute, quantizePositionsFixedStep, registerDecodeState, syncMeshDecode, type DecodeUniform } from "../../lib/cruise/meshPacking";
 import { grassTuft, meadowDetail } from "./grass";
 import { CameraFade } from "./cameraFade";
 import { RoadDetails, RoadsideDecor, decorBatch, propWriter, showDecor, type DecorBatch } from "./roadDetails";
@@ -545,6 +546,11 @@ export class World {
       this.surfaceDetail.apply(mat, "road", { season: this.season, markings: this.roadMarkings[i] });
       applyPlanar(mat, this.planar, "road");
     });
+    for (const mat of this.roadMaterials) installDecodeMaterial(mat);
+    installDecodeMaterial(this.wallMats.jersey);
+    installDecodeMaterial(this.wallMats.stone);
+    installDecodeMaterial(this.wallMats.timber);
+    installDecodeMaterial(this.railMat);
 
     const idx: number[] = [];
     const N = RES + 1;
@@ -568,13 +574,27 @@ export class World {
     this.tilePool = new BufferPool<THREE.Mesh>(() => {
       const geometry = new THREE.BufferGeometry();
       geometry.setIndex(new THREE.BufferAttribute(index, 1));
-      for (const name of ["position", "normal", "color", "verge"]) {
-        const size = name === "verge" ? 1 : 3;
-        geometry.setAttribute(name, new THREE.BufferAttribute(new Float32Array(vertices * size), size));
-      }
+      const scratch = {
+        position: new Float32Array(vertices * 3),
+        normal: new Float32Array(vertices * 3),
+        color: new Float32Array(vertices * 3),
+        verge: new Float32Array(vertices),
+      };
+      geometry.setAttribute("position", new THREE.Int16BufferAttribute(new Int16Array(vertices * 3), 3, true));
+      geometry.setAttribute("normal", new THREE.Int16BufferAttribute(new Int16Array(vertices * 3), 3, true));
+      geometry.setAttribute("color", new THREE.Uint8BufferAttribute(new Uint8Array(vertices * 3), 3, true));
+      geometry.setAttribute("verge", new THREE.BufferAttribute(scratch.verge, 1));
+      (geometry.userData as Record<string, unknown>).scratch = scratch;
+      geometry.userData.meshDecode = { scale: [1, 1, 1], offset: [0, 0, 0] } satisfies DecodeUniform;
+      geometry.setDrawRange(0, index.length);
       const mesh = new THREE.Mesh(geometry, this.terrainMat);
       mesh.layers.enable(REFLECTION_LAYER);
       mesh.receiveShadow = true;
+      mesh.onBeforeRender = (_r, _s, _c, _g, mat) => {
+        syncMeshDecode(mesh, mat as THREE.Material);
+        const depth = (mesh as unknown as { customDepthMaterial?: THREE.Material }).customDepthMaterial;
+        if (depth) syncMeshDecode(mesh, depth);
+      };
       return mesh;
     }, mesh => mesh.geometry.dispose(), tileCapacity(RANGES.extreme.ring));
     this.tilePool.prewarm(tileCapacity(this.range.ring));
@@ -648,6 +668,25 @@ export class World {
       m.frustumCulled = true;
       m.userData.plant = "near";
       if (kind === "pine" || kind === "broad") m.layers.enable(REFLECTION_LAYER);
+      if (tree) {
+        const decode = (m.geometry.userData.meshDecode as DecodeUniform | undefined);
+        if (decode) {
+          const apply = (material: THREE.Material) => {
+            const u = (material.userData as { decodeUniforms?: { uDecodeOffset?: { value: THREE.Vector3 }; uDecodeScale?: { value: THREE.Vector3 } } }).decodeUniforms;
+            if (u?.uDecodeOffset && u?.uDecodeScale) {
+              u.uDecodeOffset.value.set(decode.offset[0], decode.offset[1], decode.offset[2]);
+              u.uDecodeScale.value.set(decode.scale[0], decode.scale[1], decode.scale[2]);
+            }
+          };
+          const prev = m.onBeforeRender.bind(m);
+          m.onBeforeRender = (r, s, c, g, material, group) => {
+            prev(r, s, c, g, material, group);
+            apply(material as THREE.Material);
+            const depth = (m as unknown as { customDepthMaterial?: THREE.Material }).customDepthMaterial;
+            if (depth) apply(depth);
+          };
+        }
+      }
       this.plants[kind] = m;
       this.group.add(m);
       if (kind in IMPOSTOR_SIZE) {
@@ -702,6 +741,9 @@ export class World {
       this.surfaces.push(tex);
     }
     const mat = this.terrainMat;
+    const terrainDecode = { offset: new THREE.Vector3(0, 0, 0), scale: new THREE.Vector3(1, 1, 1) };
+    (mat.userData as Record<string, unknown>).decodeState = terrainDecode;
+    registerDecodeState(mat, terrainDecode);
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uSeason = this.season;
       shader.uniforms.uDetail = { value: this.detail };
@@ -712,8 +754,11 @@ export class World {
       shader.uniforms.uSurface = this.surface;
       shader.uniforms.uSurfaceTile = this.surfaceDetail.ground;
       shader.uniforms.uRoadWet = this.roadWet;
+      shader.uniforms.uDecodeOffset = { value: terrainDecode.offset };
+      shader.uniforms.uDecodeScale = { value: terrainDecode.scale };
       shader.vertexShader = shader.vertexShader
-        .replace("#include <common>", "#include <common>\nattribute float verge; varying vec3 vGround; varying vec3 vSlope; varying float vVerge;")
+        .replace("#include <common>", "#include <common>\nuniform vec3 uDecodeOffset;\nuniform vec3 uDecodeScale;\nattribute float verge; varying vec3 vGround; varying vec3 vSlope; varying float vVerge;")
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\ntransformed = transformed * uDecodeScale + uDecodeOffset;")
         .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvGround = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz; vSlope = normalize(mat3(modelMatrix) * normal); vVerge = verge;");
       shader.fragmentShader = shader.fragmentShader
         .replace("#include <common>", "#include <common>\nuniform sampler2D uDetail, uGrass, uDirt, uRock; uniform float uGroundQuality; uniform float uSeason;\nvarying vec3 vGround; varying vec3 vSlope; varying float vVerge;\n" + SURFACE_DECLARATIONS)
@@ -856,6 +901,11 @@ export class World {
     const far = new THREE.Mesh(fg, this.terrainMat);
     far.frustumCulled = false;
     far.layers.enable(REFLECTION_LAYER);
+    far.onBeforeRender = (_r, _s, _c, _g, mat) => {
+      syncMeshDecode(far, mat as THREE.Material);
+      const depth = (far as unknown as { customDepthMaterial?: THREE.Material }).customDepthMaterial;
+      if (depth) syncMeshDecode(far, depth);
+    };
     this.group.add(far);
     return far;
   }
@@ -1341,10 +1391,11 @@ export class World {
     }
     const border = this.border;
     const geo = mesh.geometry;
-    const pos = geo.attributes.position.array as Float32Array;
-    const nor = geo.attributes.normal.array as Float32Array;
-    const colors = geo.attributes.color.array as Float32Array;
-    const verge = geo.attributes.verge.array as Float32Array;
+    const scratch = (geo.userData as { scratch: { position: Float32Array; normal: Float32Array; color: Float32Array; verge: Float32Array } }).scratch;
+    const pos = scratch.position;
+    const nor = scratch.normal;
+    const colors = scratch.color;
+    const verge = scratch.verge;
     colors.set(cols);
     for (let j = 0; j < N; j++) {
       for (let i = 0; i < N; i++) {
@@ -1403,8 +1454,32 @@ export class World {
       verge[bottom] = verge[top];
       if (i % 8 === 7) yield;
     }
-    for (const name in geo.attributes) geo.attributes[name].needsUpdate = true;
-    geo.computeBoundingSphere();
+    const vertexCount = N * N + border.length;
+    const tileStep = [TILE / 29788, 0.01, TILE / 29788];
+    const fixedPos = quantizePositionsFixedStep(pos, 3, vertexCount, tileStep);
+    const posPacked = fixedPos
+      ? { attr: new THREE.Int16BufferAttribute(fixedPos.array, 3, true), decode: fixedPos.decode, maxError: fixedPos.maxError }
+      : packedPositionsAttribute(pos, vertexCount);
+    const norPacked = packedNormalsAttribute(nor, vertexCount);
+    const colPacked = packedColorsAttribute(colors, vertexCount);
+    geo.setAttribute("position", posPacked.attr);
+    geo.setAttribute("normal", norPacked.attr);
+    if (colPacked) geo.setAttribute("color", colPacked.attr);
+    else geo.setAttribute("color", new THREE.BufferAttribute(colors.slice(0, vertexCount * 3), 3));
+    geo.attributes.verge.needsUpdate = true;
+    geo.userData.meshDecode = posPacked.decode;
+    geo.userData.packError = { position: posPacked.maxError, normal: norPacked.maxError, color: colPacked?.maxError ?? 0 };
+    (geo.userData as Record<string, unknown>).originalAttributeBytes = vertexCount * (3 * 4 + 3 * 4 + 3 * 4 + 1 * 4);
+    (geo.userData as Record<string, unknown>).packedAttributeBytes = measureAttributeBytes(geo);
+    let minX=Infinity,minY=Infinity,minZ=Infinity,maxX=-Infinity,maxY=-Infinity,maxZ=-Infinity;
+    for (let i = 0; i < vertexCount; i++) {
+      const x=pos[i*3], y=pos[i*3+1], z=pos[i*3+2];
+      if (x<minX) minX=x; if (y<minY) minY=y; if (z<minZ) minZ=z;
+      if (x>maxX) maxX=x; if (y>maxY) maxY=y; if (z>maxZ) maxZ=z;
+    }
+    const box = geo.boundingBox ?? (geo.boundingBox = new THREE.Box3());
+    box.min.set(minX,minY,minZ); box.max.set(maxX,maxY,maxZ);
+    box.getBoundingSphere(geo.boundingSphere ?? (geo.boundingSphere = new THREE.Sphere()));
     mesh.layers.enable(REFLECTION_LAYER);
     mesh.position.set(x0, 0, z0);
 
@@ -1854,11 +1929,22 @@ export class World {
     }
     geo.setIndex(idx);
     const mesh = new THREE.Mesh(geo, this.roadMat);
+    const syncDecode = (m: THREE.Mesh, mat: THREE.Material) => {
+      syncMeshDecode(m, mat);
+      const depth = (m as unknown as { customDepthMaterial?: THREE.Material }).customDepthMaterial;
+      if (depth) syncMeshDecode(m, depth);
+    };
+    mesh.onBeforeRender = (_r, _s, _c, _g, mat) => { syncDecode(mesh, mat as THREE.Material); };
     // At most one split per interval, eight points per bank ring on each side.
     const bank = new THREE.Mesh(streamGeometry(2 * (2 * CHUNK + 1) * 8, { position: 3, normal: 3, color: 3, verge: 1 }, 2 * CHUNK * 7 * 6), this.terrainMat);
+    bank.onBeforeRender = (_r, _s, _c, _g, mat) => { syncDecode(bank, mat as THREE.Material); };
     const edge = new THREE.Mesh(streamGeometry(CHUNK * 30, { position: 3, normal: 3 }), this.wallMats.jersey);
-    const barrier = (segments: number, mat: THREE.Material) =>
-      new THREE.Mesh(streamGeometry(CHUNK * 12 * segments, { position: 3, normal: 3, uv: 2 }), mat);
+    edge.onBeforeRender = (_r, _s, _c, _g, mat) => { syncDecode(edge, mat as THREE.Material); };
+    const barrier = (segments: number, mat: THREE.Material) => {
+      const m = new THREE.Mesh(streamGeometry(CHUNK * 12 * segments, { position: 3, normal: 3, uv: 2 }), mat);
+      m.onBeforeRender = (_r, _s, _c, _g, material) => { syncDecode(m, material as THREE.Material); };
+      return m;
+    };
     const barriers: Record<string, THREE.Mesh> = {
       steel: barrier(4, this.railMat), stone: barrier(3, this.wallMats.stone),
       timber: barrier(3, this.wallMats.timber), jersey: barrier(7, this.wallMats.jersey),
@@ -1909,6 +1995,7 @@ export class World {
   }
 
   private *fillChunk(c: number, slot: ReturnType<World["createRoadSlot"]>): Generator<void, THREE.Group> {
+    for (const surface of slot.surfaces) restoreStreamGeometry(surface.geometry);
     const { group, mesh, bank, edge, lines, dist, piers, timberPosts, railPosts, railRefl, signPosts, poles, posts, refl, boards, tint } = slot;
     const elevated = this.elevated;
     const road = this.land.road;
@@ -1942,7 +2029,7 @@ export class World {
         roadColors.setXYZ(vertex++, color, color, color);
       }
     }
-    publishGeometry(geo, (CHUNK + 1) * cols, geo.index!.count);
+    publishGeometry(geo, (CHUNK + 1) * cols, geo.index!.count, { pack: true, maxPositionError: 0.002, positionStep: [1 / 256, 1 / 256, 1 / 256], origin: [ox, oy, oz] });
     yield;
     group.position.set(ox, oy, oz);
     // a solid centre line through the bends, dashed on the straights
@@ -2033,7 +2120,7 @@ export class World {
         yield;
       }
     }
-    publishGeometry(bg, bankVertices, bankIndices);
+    publishGeometry(bg, bankVertices, bankIndices, { pack: true, maxPositionError: 0.002, positionStep: [1 / 256, 1 / 256, 1 / 256], origin: [ox, oy, oz] });
     yield;
     bank.name = "road earthwork";
     bank.receiveShadow = true;
@@ -2054,7 +2141,7 @@ export class World {
       deck.push(...al, ...bl, ...ar, ...ar, ...bl, ...br);
     }
     if (deck.length) {
-      publishTriangles(edge, deck);
+      publishTriangles(edge, deck, undefined, { pack: true, maxPositionError: 0.002, positionStep: [1 / 256, 1 / 256, 1 / 256], origin: [ox, oy, oz] });
       edge.name = "bridge deck";
       edge.receiveShadow = true;
       group.add(edge);
@@ -2189,7 +2276,7 @@ export class World {
     }
     for (const kind in beamCounts) if (beamCounts[kind]) {
       const bm = slot.barriers[kind];
-      publishGeometry(bm.geometry, beamCounts[kind]);
+      publishGeometry(bm.geometry, beamCounts[kind], 0, { pack: true, maxPositionError: 0.002, positionStep: [1 / 256, 1 / 256, 1 / 256], origin: [ox, oy, oz] });
       bm.name = `${kind} barrier`;
       group.add(bm);
     }

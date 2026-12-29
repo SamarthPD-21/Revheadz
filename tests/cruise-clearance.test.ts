@@ -77,11 +77,17 @@ describe("road clearance", () => {
   it("includes both tree silhouettes, distant cards and maximum wind in plant footprints", () => {
     for (const kind of ["pine", "broad", "bush"] as const) {
       const geometry = treeGeometry(kind);
+      const decode = geometry.userData.meshDecode as { offset: [number, number, number]; scale: [number, number, number] } | undefined;
+      const read = (attr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, i: number, c: number) => {
+        const raw = attr.getComponent(i, c);
+        return decode ? decode.offset[c] + raw * decode.scale[c] : raw;
+      };
       for (const attribute of ["position", "positionOther"]) {
-        const p = geometry.getAttribute(attribute);
+        const p = geometry.getAttribute(attribute) as THREE.BufferAttribute;
         for (let i = 0; i < p.count; i++) {
-          const wind = Math.max(0, p.getY(i) - 0.8) * 0.035 * 2.6 * Math.hypot(1.3, 0.7);
-          expect(Math.hypot(p.getX(i), p.getZ(i)) + wind).toBeLessThanOrEqual(PLANT_RADIUS[kind]);
+          const y = read(p, i, 1);
+          const wind = Math.max(0, y - 0.8) * 0.035 * 2.6 * Math.hypot(1.3, 0.7);
+          expect(Math.hypot(read(p, i, 0), read(p, i, 2)) + wind).toBeLessThanOrEqual(PLANT_RADIUS[kind]);
         }
       }
       const [width, height, bottom] = IMPOSTOR_SIZE[kind];
@@ -186,6 +192,8 @@ describe("road clearance", () => {
     const b = built.tiles.get(`${ix + 1},${iz}`)!.mesh.geometry.getAttribute("position");
     const an = built.tiles.get(`${ix},${iz}`)!.mesh.geometry.getAttribute("normal");
     const bn = built.tiles.get(`${ix + 1},${iz}`)!.mesh.geometry.getAttribute("normal");
+    const aDecode = (built.tiles.get(`${ix},${iz}`)!.mesh.geometry.userData.meshDecode ?? { offset: [0, 0, 0], scale: [1, 1, 1] }) as { offset: [number, number, number]; scale: [number, number, number] };
+    const dec = (attr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, i: number, c: number, d = aDecode) => d.offset[c] + attr.getComponent(i, c) * d.scale[c];
     for (let j = 0; j < 41; j++) {
       expect(a.getY(j * 41 + 40)).toBe(b.getY(j * 41));
       for (const axis of [0, 1, 2]) expect(an.getComponent(j * 41 + 40, axis)).toBe(bn.getComponent(j * 41, axis));
@@ -200,11 +208,12 @@ describe("road clearance", () => {
     const dist = new RoadDistance(land.road);
     dist.prepare(ix * 160 - 100, iz * 160 - 100, (ix + 1) * 160 + 100, (iz + 1) * 160 + 100, WILD_M);
     for (let i = 41 * 41; i < a.count; i++) {
-      expect(Number.isFinite(a.getY(i))).toBe(true);
-      const x = a.getX(i), z = a.getZ(i);
+      const y = dec(a, i, 1);
+      expect(Number.isFinite(y)).toBe(true);
+      const x = dec(a, i, 0), z = dec(a, i, 2);
       expect(x <= -16 || x >= 176 || z <= -16 || z >= 176).toBe(true);
       const terrain = triangleHeight(land, dist, ix * 160 + x, iz * 160 + z, 50) - 0.6;
-      expect(a.getY(i) - terrain).toBeLessThan(0.001);
+      expect(y - terrain).toBeLessThan(0.001);
     }
     world.dispose();
   });

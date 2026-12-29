@@ -198,9 +198,14 @@ describe("plant variation", () => {
       const wind = (y: number) => Math.max(0, y - 0.8) * 0.035 * 2.6 * Math.hypot(1.3, 0.7);
       const reach = (r: number, y: number) => (r + wind(y)) * width + Math.abs(y) * height * lean;
       const geometry = treeGeometry(kind);
+      const decode = geometry.userData.meshDecode as { offset: [number, number, number]; scale: [number, number, number] } | undefined;
+      const read = (attr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, i: number, c: number) => {
+        const raw = attr.getComponent(i, c);
+        return decode ? decode.offset[c] + raw * decode.scale[c] : raw;
+      };
       for (const name of ["position", "positionOther"]) {
-        const p = geometry.getAttribute(name);
-        for (let i = 0; i < p.count; i++) expect(reach(Math.hypot(p.getX(i), p.getZ(i)), p.getY(i))).toBeLessThanOrEqual(PLANT_RADIUS[kind]);
+        const p = geometry.getAttribute(name) as THREE.BufferAttribute;
+        for (let i = 0; i < p.count; i++) expect(reach(Math.hypot(read(p, i, 0), read(p, i, 2)), read(p, i, 1))).toBeLessThanOrEqual(PLANT_RADIUS[kind]);
       }
       const [w, h, bottom] = IMPOSTOR_SIZE[kind];
       expect(reach(w / 2, bottom + h)).toBeLessThanOrEqual(PLANT_RADIUS[kind]);

@@ -150,18 +150,28 @@ describe("Cruise seasons", () => {
 
   it("keeps full-size overlapping crowns on both roadside broadleaf varieties", () => {
     const g = treeGeometry("broad");
+    const decode = g.userData.meshDecode as { offset: [number, number, number]; scale: [number, number, number] } | undefined;
+    const read = (attr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, i: number, c: number) => {
+      const raw = attr.getComponent(i, c);
+      if (!decode) return raw;
+      return decode.offset[c] + raw * decode.scale[c];
+    };
     for (const shape of ["position", "positionOther"]) {
-      const p = g.getAttribute(shape), leaf = g.getAttribute("foliage");
+      const p = g.getAttribute(shape) as THREE.BufferAttribute, leaf = g.getAttribute("foliage");
       let area = 0, height = 0, left = Infinity, right = -Infinity;
       for (let i = 0; i < p.count; i++) {
-        height = Math.max(height, p.getY(i));
-        left = Math.min(left, p.getX(i)); right = Math.max(right, p.getX(i));
+        const y = read(p, i, 1), x = read(p, i, 0);
+        height = Math.max(height, y);
+        left = Math.min(left, x); right = Math.max(right, x);
       }
       for (let i = 0; i < g.index!.count; i += 3) {
         const a = g.index!.getX(i), b = g.index!.getX(i + 1), c = g.index!.getX(i + 2);
         if (!leaf.getX(a)) continue;
-        const ux = p.getX(b) - p.getX(a), uy = p.getY(b) - p.getY(a), uz = p.getZ(b) - p.getZ(a);
-        const vx = p.getX(c) - p.getX(a), vy = p.getY(c) - p.getY(a), vz = p.getZ(c) - p.getZ(a);
+        const ax = read(p, a, 0), ay = read(p, a, 1), az = read(p, a, 2);
+        const bx = read(p, b, 0), by = read(p, b, 1), bz = read(p, b, 2);
+        const cx = read(p, c, 0), cy = read(p, c, 1), cz = read(p, c, 2);
+        const ux = bx - ax, uy = by - ay, uz = bz - az;
+        const vx = cx - ax, vy = cy - ay, vz = cz - az;
         area += Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2;
       }
       expect(height).toBeGreaterThan(6.5);

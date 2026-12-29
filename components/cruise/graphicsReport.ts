@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { GraphicsDiagnostics } from "../../lib/cruise/graphicsDiagnostics";
+import { measureAttributeBytes } from "../../lib/cruise/meshPacking";
 
 function trianglesOf(mesh: THREE.Mesh, instances: number): number {
   const g = mesh.geometry as THREE.BufferGeometry;
@@ -30,6 +31,11 @@ export function graphicsReport(
       new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
     );
   }
+  const seenGeometries = new Set<THREE.BufferGeometry>();
+  let totalGeometryBytes = 0;
+  let eligibleOriginalBytes = 0;
+  let eligiblePackedBytes = 0;
+  let eligibleGeometryCount = 0;
   root.traverse((o) => {
     objects++;
     resident.objects++;
@@ -38,6 +44,18 @@ export function graphicsReport(
     if (o instanceof THREE.DirectionalLight && o.castShadow) shadowMap = Math.max(shadowMap, o.shadow.mapSize.x);
     if (o.castShadow) shadowCasters++;
     if (!(o instanceof THREE.Mesh)) return;
+    const g = o.geometry as THREE.BufferGeometry;
+    if (!seenGeometries.has(g)) {
+      seenGeometries.add(g);
+      const bytes = measureAttributeBytes(g);
+      totalGeometryBytes += bytes;
+      const original = g.userData.originalAttributeBytes as number | undefined;
+      if (original !== undefined) {
+        eligibleOriginalBytes += original;
+        eligiblePackedBytes += bytes;
+        eligibleGeometryCount++;
+      }
+    }
     const n = o instanceof THREE.InstancedMesh ? o.count : 1;
     const tris = trianglesOf(o, n);
     instances += n;
@@ -82,6 +100,14 @@ export function graphicsReport(
     residentPlants,
     submittedPlants: { ...plants },
     geometry: { resident, submitted },
+    geometryBytes: {
+      total: totalGeometryBytes,
+      eligibleOriginal: eligibleOriginalBytes,
+      eligiblePacked: eligiblePackedBytes,
+      eligibleCount: eligibleGeometryCount,
+      eligibleSaved: Math.max(0, eligibleOriginalBytes - eligiblePackedBytes),
+      totalSavedRatio: eligibleOriginalBytes > 0 ? 1 - eligiblePackedBytes / eligibleOriginalBytes : 0,
+    },
     ...(diagnostics ? { diagnostics: diagnostics.snapshot() } : {}),
     fingerprint,
   };

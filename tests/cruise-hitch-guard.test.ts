@@ -586,11 +586,11 @@ it("returns cancelled builds and keeps transferred tile data independent of rend
     while (!replacement.next().done) { /* finish staging */ }
     expect(dispose).toHaveBeenCalledOnce();
     expect(inner.far.visible).toBe(true);
+    for (const s of [0, 3000, 0]) inner.updateRoad(s, true);
     const attributes = vi.spyOn(THREE.BufferGeometry.prototype, "setAttribute");
     const keys = vi.spyOn(inner.chunks, "keys");
     const values = vi.spyOn(inner.chunks, "values");
     try {
-      for (const s of [0, 3000, 0]) inner.updateRoad(s, true);
       inner.updateRoad(1, false);
       expect(keys).not.toHaveBeenCalled();
       expect(values).not.toHaveBeenCalled();

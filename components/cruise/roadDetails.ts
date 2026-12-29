@@ -1,5 +1,6 @@
 import { streamGeometry, publishGeometry } from "./streamGeometry";
 import { uploadUsed } from "../../lib/cruise/uploadRange";
+import { installDecodeMaterial, syncMeshDecode } from "../../lib/cruise/meshPacking";
 import type { CameraFade } from "./cameraFade";
 import type { SurfaceDetail } from "./surfaceTextures";
 import * as THREE from "three";
@@ -134,7 +135,10 @@ export class RoadDetails {
       else if (!pooled) mesh.dispose();
     }
     if (vertices) {
-      publishGeometry(labelMesh.geometry, vertices);
+      publishGeometry(labelMesh.geometry, vertices, 0, { pack: true, maxPositionError: 0.002, positionStep: [1 / 256, 1 / 256, 1 / 256], origin: [group.position.x, group.position.y, group.position.z] });
+      const signMat = labelMesh.material as THREE.Material;
+      installDecodeMaterial(signMat);
+      labelMesh.onBeforeRender = (_r, _s, _c, _g, mat) => { syncMeshDecode(labelMesh, mat as THREE.Material); };
       labelMesh.name = "kilometre signs";
       group.add(labelMesh);
     } else if (!pooled) labelMesh.geometry.dispose();
