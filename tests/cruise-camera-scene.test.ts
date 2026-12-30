@@ -435,7 +435,9 @@ it("measures the bonnet surface in car space when a model loads on a slope", () 
   const wheels = [[3.6, true], [0.9, false]].map(([x, front]) => {
     const node = new Group();
     node.position.set(x as number, 0.3, 0.8);
-    return { node, front };
+    const rotor = new Group();
+    node.add(rotor);
+    return { node, rotor, r: 0.3, front };
   });
   Object.assign(state.car, { body, wheels, exhausts: [], headlights: [] });
   Object.assign(scene, { reflections: { attach() {} } });

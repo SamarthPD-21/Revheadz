@@ -210,7 +210,7 @@ function fromScene(scene: THREE.Group, cfg: VehicleConfig, entry: ModelEntry): C
   // 4. materials: lamps the scene can light up, paint in the car's colour, shadows on
   const head = headlampMaterial();
   const tail = new THREE.MeshStandardMaterial({ color: 0x5a0606, emissive: 0xff1a12, emissiveIntensity: 0.5, roughness: 0.3 });
-  const paint = new THREE.MeshPhysicalMaterial({ color: new THREE.Color(cfg.ui.accent), metalness: 0.35, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.06 });
+  const paint = new THREE.MeshPhysicalMaterial({ name: "paint", color: new THREE.Color(cfg.ui.accent), metalness: 0.35, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.04, userData: { carPaint: true } });
   const own = new Set<THREE.Material>([head, tail, paint]);
   const reverseLenses = new Set<THREE.MeshStandardMaterial>();
   const replaced = new Set<THREE.Material>();

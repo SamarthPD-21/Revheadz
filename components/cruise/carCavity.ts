@@ -27,7 +27,7 @@ function shade(m: THREE.Material) {
 }
 
 /** A vertex in mesh space: packed positions are only scaled back up in the shader. */
-function vertex(g: THREE.BufferGeometry, i: number, out: THREE.Vector3) {
+export function vertex(g: THREE.BufferGeometry, i: number, out: THREE.Vector3) {
   out.fromBufferAttribute(g.attributes.position, i);
   const decode = g.userData.meshDecode as DecodeUniform | undefined;
   if (decode) {

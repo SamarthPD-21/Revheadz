@@ -1,8 +1,5 @@
 import * as THREE from "three";
-
-const PAINT = /paint|body/i;
-const METAL = /chrome|(?:^|[_ .-])rim|alloy|aluminium|aluminum|jante/i;
-const GLASS = /glass|window|windscreen|windshield|lens/i;
+import { isGlassSurface, METAL_NAME as METAL, PAINT_NAME as PAINT } from "../../lib/cruise/carDetail";
 
 /** Area of a mesh's triangles, in its own units. */
 function meshArea(g: THREE.BufferGeometry): number {
@@ -23,7 +20,7 @@ function meshArea(g: THREE.BufferGeometry): number {
   return sum;
 }
 
-const isGlass = (m: THREE.MeshStandardMaterial) => (m.transparent && m.opacity < 0.7) || GLASS.test(m.name);
+const isGlass = (m: THREE.MeshStandardMaterial) => isGlassSurface(m);
 const isDark = (m: THREE.MeshStandardMaterial) => !m.map && m.color.r + m.color.g + m.color.b < 0.15;
 
 /** The same material with a clear coat on top, like a car's lacquer. */
@@ -36,7 +33,9 @@ function lacquered(m: THREE.MeshStandardMaterial): THREE.MeshPhysicalMaterial {
   // less than bare paint so the texture stays clear, but sharp enough to show clouds.
   const bakedShell = Boolean(m.map) && !PAINT.test(m.name);
   coat.clearcoat = bakedShell ? 0.75 : 1;
-  coat.clearcoatRoughness = bakedShell ? 0.08 : 0.05;
+  coat.clearcoatRoughness = bakedShell ? 0.08 : 0.04;
+  // flakes belong to real paint only; a textured body nothing calls paint is a baked atlas
+  coat.userData.carPaint = !m.map || /paint/i.test(m.name);
   coat.roughness = THREE.MathUtils.clamp(coat.roughness, 0.22, 0.45);
   coat.metalness = Math.min(coat.metalness, 0.5);
   coat.emissive.set(0);

@@ -1,5 +1,6 @@
 import { Color, Group, Matrix4, PerspectiveCamera, Quaternion, Scene, Vector3 } from "three";
 import { SURFACE_TIERS } from "../lib/cruise/surfaceContact";
+import { CAR_DETAIL } from "../lib/cruise/carDetail";
 import type { CameraMode } from "../components/cruise/cameraMode";
 import { FrameTimings } from "../components/cruise/frameTimings";
 import { GraphicsDiagnostics } from "../lib/cruise/graphicsDiagnostics";
@@ -56,6 +57,7 @@ function neutral() {
     headlights: "auto" as Headlights,
     beam: "low" as Beam,
     glare: 0,
+    carDetail: CAR_DETAIL.medium,
     beamOrigin: null as Vector3 | null,
     snowCover: 0,
     pt: roadPoint(),

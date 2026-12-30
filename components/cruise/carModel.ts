@@ -168,7 +168,7 @@ function std(key: string, make: () => THREE.Material) {
 }
 
 function paint(rgb: RGB) {
-  return new THREE.MeshPhysicalMaterial({ color: toColor(rgb), metalness: 0.35, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.06 });
+  return new THREE.MeshPhysicalMaterial({ name: "paint", color: toColor(rgb), metalness: 0.35, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.04, userData: { carPaint: true } });
 }
 
 let carbonTex: THREE.CanvasTexture | null = null;
@@ -271,10 +271,10 @@ function cached(key: string, make: () => THREE.BufferGeometry) {
  */
 export function makeWheel(r: number, width: number, accent: RGB, outward: 1 | -1, spokes = 7): THREE.Group {
   const g = new THREE.Group();
-  const tyreM = std("tyre", () => new THREE.MeshStandardMaterial({ color: 0x141416, roughness: 0.9 }));
-  const rimM = std("rim", () => new THREE.MeshStandardMaterial({ color: 0xc4c8d0, metalness: 0.9, roughness: 0.22 }));
+  const tyreM = std("tyre", () => new THREE.MeshStandardMaterial({ name: "tyre_rubber", color: 0x141416, roughness: 0.9 }));
+  const rimM = std("rim", () => new THREE.MeshStandardMaterial({ name: "rim_alloy", color: 0xc4c8d0, metalness: 0.9, roughness: 0.22 }));
   const barrelM = std("barrel", () => new THREE.MeshStandardMaterial({ color: 0x2c2d33, metalness: 0.7, roughness: 0.45, side: THREE.DoubleSide }));
-  const discM = std("disc", () => new THREE.MeshStandardMaterial({ color: 0x6d6e74, metalness: 0.8, roughness: 0.38 }));
+  const discM = std("disc", () => new THREE.MeshStandardMaterial({ name: "brake_disc", color: 0x6d6e74, metalness: 0.8, roughness: 0.38 }));
   const hw = width / 2;
   const rimR = r * 0.7;
   // the tyre: its cross-section turned round the axle (lathe turns about y; then laid on z)
@@ -344,13 +344,13 @@ export function buildCar(cfg: VehicleConfig): CarModel {
   own.push(paintM);
   const darkRoofM = paint(acc.map((v) => v * 0.42 + 10) as RGB);
   own.push(darkRoofM);
-  const glassM = std("glass", () => new THREE.MeshPhysicalMaterial({ color: 0x0b0f17, metalness: 0.1, roughness: 0.04, clearcoat: 1, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }));
+  const glassM = std("glass", () => new THREE.MeshPhysicalMaterial({ name: "glass_window", color: 0x0b0f17, metalness: 0.1, roughness: 0.04, clearcoat: 1, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }));
   const trimM = std("trim", () => new THREE.MeshStandardMaterial({ color: 0x141418, roughness: 0.75 }));
   const wingM = std("wing", () => new THREE.MeshStandardMaterial({ color: 0x2c2c34, roughness: 0.55, metalness: 0.2 }));
   const chromeM = std("chrome", () => new THREE.MeshStandardMaterial({ color: 0xa8a8b0, metalness: 0.9, roughness: 0.25 }));
   const carbonM = std("carbon", () => new THREE.MeshStandardMaterial({ color: 0x1c1d21, metalness: 0.45, roughness: 0.28, map: carbonMap() }));
   const carbonDarkM = std("carbonDark", () => new THREE.MeshStandardMaterial({ color: 0x0e0f12, metalness: 0.4, roughness: 0.35, map: carbonMap() }));
-  const tintedGlassM = std("tinted", () => new THREE.MeshPhysicalMaterial({ color: 0x05070a, metalness: 0.05, roughness: 0.03, clearcoat: 1, side: THREE.DoubleSide, transparent: true, opacity: 0.5, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }));
+  const tintedGlassM = std("tinted", () => new THREE.MeshPhysicalMaterial({ name: "glass_tinted", color: 0x05070a, metalness: 0.05, roughness: 0.03, clearcoat: 1, side: THREE.DoubleSide, transparent: true, opacity: 0.5, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }));
   const wellM = std("well", () => new THREE.MeshStandardMaterial({ color: 0x0a0a0c, roughness: 0.95, side: THREE.DoubleSide }));
   const head = headlampMaterial();
   const tail = new THREE.MeshStandardMaterial({ color: 0x5a0606, emissive: 0xff1a12, emissiveIntensity: 0.5, roughness: 0.3 });
@@ -713,7 +713,7 @@ export function buildCar(cfg: VehicleConfig): CarModel {
         const assembly = mountWheel(root, wh, w.r, w.x > shape.len / 2);
         wheels.push(assembly);
         // the brake caliper, holding still while the wheel turns past it
-        const caliper = new THREE.Mesh(rbox(0.16, 0.1, 0.07), std(`caliper${acc}`, () => new THREE.MeshStandardMaterial({ color: toColor(kind === "muscle" || kind === "coupe" ? [200, 30, 30] : acc), roughness: 0.4, metalness: 0.3 })));
+        const caliper = new THREE.Mesh(rbox(0.16, 0.1, 0.07), std(`caliper${acc}`, () => new THREE.MeshStandardMaterial({ name: "brake_caliper", color: toColor(kind === "muscle" || kind === "coupe" ? [200, 30, 30] : acc), roughness: 0.4, metalness: 0.3 })));
         caliper.position.set(w.x - w.r * 0.42 * (w.x > shape.len / 2 ? -1 : 1), w.r + w.r * 0.3, s * ((z0 + z1) / 2 - s * 0.0 + (z1 - z0) * 0.12));
         root.add(caliper);
         assembly.node.attach(caliper);

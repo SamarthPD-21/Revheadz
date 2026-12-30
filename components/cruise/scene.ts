@@ -36,6 +36,10 @@ import { Landscape } from "../../lib/cruise/terrain";
 import type { VehicleConfig } from "../../lib/vehicles/types";
 import { Atmosphere, environmentKey, sunElevation, type Weather } from "./atmosphere";
 import { buildCar, type CarModel } from "./carModel";
+import { fitBrakes } from "./carBrakes";
+import { dressCar, setCarDetail } from "./carSurfaces";
+import { CarLod } from "./carLod";
+import { CAR_DETAIL, projectedPixels } from "../../lib/cruise/carDetail";
 import { CarReflections } from "./carEnvironment";
 import { Puffs } from "./particles";
 import { World, type Range } from "./world";
@@ -185,6 +189,8 @@ export class CruiseScene {
   private readonly atmo: Atmosphere;
   private car: CarModel;
   private readonly reflections = new CarReflections();
+  private carLod: CarLod | null = null;
+  private carDetail = CAR_DETAIL.medium;
   private readonly carRoot = new THREE.Group();
   private headlights: Headlights = "auto";
   private beam: Beam = "low";
@@ -581,7 +587,12 @@ export class CruiseScene {
   }
 
   private mountCar(keepPose = false) {
+    this.carLod?.dispose();
+    fitBrakes(this.car);
     bakeCar(this.car, this.fineCavity);
+    // before the reflections take their copy of each material's hooks
+    dressCar(this.car);
+    setCarDetail(this.carDetail);
     const inner = this.car.root;
     inner.position.x = -this.car.length / 2; // the car's middle sits on the road point
     this.carRoot.add(inner);
@@ -609,6 +620,7 @@ export class CruiseScene {
     const hit = ray.intersectObject(inner, true)[0];
     const bonnet = hit ? hit.point.clone().applyMatrix4(inverse).y : bounds.max.y * 0.7;
     this.bonnetEye.set(nose, bonnet + 0.36, 0);
+    this.carLod = new CarLod(this.car);
     // before the reflections take their copy of each material's hooks
     for (const lamp of [this.car.head, this.car.tail, ...(this.car.reverseLenses ?? [])]) if (lamp) emissiveSignal(lamp);
     this.reflections.attach(inner);
@@ -664,6 +676,8 @@ export class CruiseScene {
       this.fineCavity = fine;
       if (this.car) bakeCar(this.car, fine);
     }
+    this.carDetail = CAR_DETAIL[tier];
+    setCarDetail(this.carDetail);
     this.smoke?.setTier?.(tier);
     this.skids?.setTier?.(tier);
     this.surfaceTier = SURFACE_TIERS[tier];
@@ -842,6 +856,7 @@ export class CruiseScene {
     this.updateLights(drive);
     this.finalizeCamera();
     this.syncReflectionMask();
+    this.updateCarDetail(Math.min(Math.max(dt, 0), 0.1));
     // the orbit can turn to particles that were out of view at the moment of pausing
     this.puffs.cull(this.viewMasks.main.planes, this.viewMasks.reflection.planes);
     this.smoke.cull(this.viewMasks.main.planes, this.viewMasks.reflection.planes);
@@ -894,6 +909,7 @@ export class CruiseScene {
     this.updateNightAtmosphere(dt);
     this.finalizeCamera();
     this.syncReflectionMask();
+    this.updateCarDetail(dt);
     const worldAt = this.timings.start();
     this.world.setViewMask?.(this.viewMasks);
     this.camera.getWorldDirection(this._camDir);
@@ -928,6 +944,14 @@ export class CruiseScene {
     this.programWatch?.poll(this.renderer.info.programs, ++this.watchFrame);
     this.timings.end("render", renderAt);
     this.environmentFrameCost = performance.now() - this.environmentFrameAt;
+  }
+
+  /** Picks the car's level of detail from how large it is drawn. */
+  private updateCarDetail(dt: number): void {
+    if (!this.carLod) return;
+    const distance = this.camera.position.distanceTo(this.carRoot.position);
+    const pixels = projectedPixels(this.car.length, distance, this.camera.fov, this.size.h * this.renderer.getPixelRatio());
+    this.carLod.update(pixels, dt, this.carDetail);
   }
 
   /** What the car's tyres are up against now. Reused: each call writes over the last one's. */
@@ -1780,6 +1804,7 @@ export class CruiseScene {
   }
 
   dispose(): void {
+    this.carLod?.dispose();
     this.car.dispose();
     this.journeyScenery.dispose();
     this.world.dispose();
