@@ -33,8 +33,8 @@ function fixture() {
     fovBase: 58,
     season: "summer", seasonStart: "summer", seasonAt: 0, seasonCycle: true,
     shownHour: 12.5, requestedHour: 12.5, hourFrom: 12.5, hourAt: 0, lastHour: NaN,
-    world: { cameraFade: new CameraFade(), setSeason: vi.fn(), setLight: vi.fn(), setSnow: vi.fn(), setFoliageLighting: vi.fn(), update: vi.fn(), animate: vi.fn(), shadowEpoch: 0 },
-    shadowDirty: new ShadowDirty(24), shadowInputs: new Float64Array(24),
+    world: { cameraFade: new CameraFade(), setSeason: vi.fn(), setLight: vi.fn(), setSnow: vi.fn(), setFoliageLighting: vi.fn(), update: vi.fn(), animate: vi.fn(), shadowEpoch: 0, setShadowCasterDistance: vi.fn(), setShadowFilter: vi.fn() },
+    shadowDirty: new ShadowDirty(40), shadowInputs: new Float64Array(40),
     atmo: { shadowInputs: () => 0, set: vi.fn(), follow: vi.fn(), hemi: { color: new Color(), groundColor: new Color() }, light: { night: 0, wet: 0, elevation: 1 }, sun },
     sunView: new OrthographicCamera(),
     reflections: { setLight: vi.fn() }, renderer: { shadowMap: { needsUpdate: false }, render: vi.fn(), getPixelRatio: () => 1 },
@@ -133,6 +133,27 @@ describe("cruise pause", () => {
     expect(state.camera.quaternion.equals(rotation)).toBe(true);
     expect(state.camera.fov).toBe(58);
     expect(state.placeCamera).not.toHaveBeenCalled();
+  });
+
+  it("redraws a still car's shadow only when its level of detail changes what casts", () => {
+    const { scene, state } = fixture();
+    const cover = { level: 0, detail: 1, full: 1 };
+    Object.assign(state, { carLod: { cover, update: vi.fn() }, carDetail: {} });
+    const { shadowMap } = state.renderer;
+    const redrawn = () => {
+      shadowMap.needsUpdate = false;
+      scene.drawPaused(0.1, drive, look);
+      return shadowMap.needsUpdate;
+    };
+    scene.setPaused(true, true);
+    redrawn();
+    expect(redrawn()).toBe(false);
+    cover.detail = 0;
+    expect(redrawn()).toBe(true);
+    cover.full = 0.5;
+    expect(redrawn()).toBe(false);
+    cover.full = 0;
+    expect(redrawn()).toBe(true);
   });
 
   it("keeps the showroom still for reduced motion, including preference changes while paused", () => {

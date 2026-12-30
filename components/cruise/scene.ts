@@ -43,6 +43,9 @@ import { CAR_DETAIL, projectedPixels } from "../../lib/cruise/carDetail";
 import { CarReflections } from "./carEnvironment";
 import { Puffs } from "./particles";
 import { World, type Range } from "./world";
+import { shadowFilterForTier } from "./shadowFilter";
+import { TyreContacts } from "./tyreContact";
+import { SHADOW_VOLUMES, contactGrounding } from "../../lib/cruise/shadows";
 import { ExhaustFlames, ExhaustSmoke, SkidMarks } from "./effects";
 import { Smoke, surfaceSmokeLook, tyreSmokeAmount, tyreSmokeLook, tyreSmokeRate, type SmokeLook, type TyreState } from "./smoke";
 import { SURFACE_TIERS, emission, grass as grassSurface, gravel as gravelSurface, materials, sand as sandSurface, snow as snowSurface, road as tarmac } from "../../lib/cruise/surfaceContact";
@@ -157,9 +160,9 @@ export class CruiseScene {
   readonly journeyScenery: JourneyScenery;
   readonly timings = new FrameTimings();
   readonly diagnostics = new GraphicsDiagnostics();
-  private readonly shadowDirty = new ShadowDirty(24);
+  private readonly shadowDirty = new ShadowDirty(40);
   private foliageLight: { sunDir: THREE.Vector3; sunColor: THREE.Color; sunIntensity: number; hemisphere: THREE.Color; ground: THREE.Color; night: number; rain: number } | null = null;
-  private readonly shadowInputs = new Float64Array(24);
+  private readonly shadowInputs = new Float64Array(40);
   private readonly viewMasks = makeViewMasks();
   private readonly _camDir = new THREE.Vector3();
   private readonly sunView = new THREE.OrthographicCamera();
@@ -200,6 +203,8 @@ export class CruiseScene {
   private readonly beamMaps = { low: headlampProjection("low"), high: headlampProjection("high") };
   private readonly beamLight = new THREE.SpotLight(0xfff1dc, 0, BEAM_PROFILES.low.reach, BEAM_ANGLE, BEAM_PENUMBRA, BEAM_DECAY);
   private beamOrigin: THREE.Vector3 | null = null;
+  private contactShadow: THREE.Mesh | null = null;
+  private tyreContacts: TyreContacts | null = null;
   private readonly rain: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>;
   private readonly snow: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
   private snowCover = 0;
@@ -594,6 +599,8 @@ export class CruiseScene {
     dressCar(this.car);
     setCarDetail(this.carDetail);
     const inner = this.car.root;
+    this.tyreContacts?.dispose();
+    this.tyreContacts = new TyreContacts(this.car);
     inner.position.x = -this.car.length / 2; // the car's middle sits on the road point
     this.carRoot.add(inner);
     this.body.fitWheels(wheelSpots(this.car.wheels, this.car.length), this.formula, keepPose);
@@ -631,6 +638,7 @@ export class CruiseScene {
     this.beamOrigin = lamps.length
       ? lamps.reduce((sum, lamp) => sum.add(lamp), new THREE.Vector3()).divideScalar(lamps.length)
       : null;
+    this.contactShadow = this.car.root.getObjectByName("contact-shadow") as THREE.Mesh | null;
   }
 
   /** Fire from the exhaust: a backfire's bang, an overrun pop, a hard upshift's crack. */
@@ -663,6 +671,9 @@ export class CruiseScene {
     this.world.setSurfaceDetail(g.surfaceDetail ?? true);
     this.atmo.setQuality(g.shadows, g.clouds, g.cloudTier);
     this.atmo.grading = g.colorGrade !== "off";
+    this.world.setShadowFilter?.(shadowFilterForTier(g.tier ?? "medium", g.shadows));
+    // with shadows off nothing casts, so the plant batches are left as they are
+    if (g.shadows !== "off") this.world.setShadowCasterDistance?.(SHADOW_VOLUMES[g.shadows]?.casterDistance ?? 40);
     this.fovBase = g.fov;
     this.shakeAllowed = g.shake ?? true;
     this.planarAllowed = g.planarReflections ?? false;
@@ -803,7 +814,7 @@ export class CruiseScene {
   /** Paused frames redraw the sun's shadow only when something that feeds it has changed. */
   private shadowStale(): boolean {
     const v = this.shadowInputs;
-    const n = this.atmo.shadowInputs(v);
+    const n = this.atmo.shadowInputs?.(v) ?? 0;
     const cam = this.camera.position;
     const car = this.carRoot;
     v[n] = cam.x; v[n + 1] = cam.y; v[n + 2] = cam.z;
@@ -812,6 +823,9 @@ export class CruiseScene {
     v[n + 10] = car.children[0]?.id ?? 0;
     v[n + 11] = this.world.shadowEpoch;
     v[n + 12] = this.time;
+    // the car's level of detail changes which of its meshes cast
+    const cover = this.carLod?.cover;
+    v[n + 13] = cover ? (cover.detail > 0 ? 1 : 0) + (cover.full > 0 ? 2 : 0) : 0;
     return this.shadowDirty.changed(v);
   }
 
@@ -852,7 +866,8 @@ export class CruiseScene {
     this.camera.lookAt(car.x, car.y + 0.65, car.z);
     this.camera.fov = this.fovBase;
     this.camera.updateProjectionMatrix();
-    this.atmo.follow(this.camera.position, car, this.time);
+    this.camera.getWorldDirection(tmpV);
+    this.atmo.follow(this.camera.position, car, this.time, tmpV.x, tmpV.z);
     this.updateLights(drive);
     this.finalizeCamera();
     this.syncReflectionMask();
@@ -870,7 +885,7 @@ export class CruiseScene {
     this.timings.end("world", worldAt);
     if (this.timings.enabled) this.diagnostics.add("streamingMs", performance.now() - worldAt);
     this.pushFoliageLight();
-    if (this.shadowStale()) this.renderer.shadowMap.needsUpdate = true;
+    if (this.atmo.shadows !== "off" && this.shadowStale()) this.renderer.shadowMap.needsUpdate = true;
     this.post.render(0, 0);
     this.environmentFrameCost = performance.now() - this.environmentFrameAt;
   }
@@ -904,7 +919,8 @@ export class CruiseScene {
     const heading = this.applied.yaw;
     this.diagnostics.enabled = this.timings.enabled;
     this.placeCamera(dt, look.camera, v, false);
-    this.atmo.follow(this.camera.position, this.carRoot.position, this.time);
+    this.camera.getWorldDirection(tmpV);
+    this.atmo.follow(this.camera.position, this.carRoot.position, this.time, tmpV.x, tmpV.z);
     this.updateLights(drive);
     this.updateNightAtmosphere(dt);
     this.finalizeCamera();
@@ -933,7 +949,7 @@ export class CruiseScene {
     this.body.followProgress(dt, v, (drive.reverse ? -1 : 1) * (drive.speedKmh < 0 ? -1 : 1));
     this.puffs.update(dt, 0.3 + 0.7 * (1 - this.atmo.light.night), this.size.h * this.renderer.getPixelRatio(), this.camera.fov, this.viewMasks.main.planes, this.viewMasks.reflection.planes);
     this.shadowDirty.reset();
-    this.renderer.shadowMap.needsUpdate = true;
+    if (this.atmo.shadows !== "off") this.renderer.shadowMap.needsUpdate = true;
     const blur = speedBlurAmount(drive.speedKmh, look.camera === "chase" || look.camera === "far" || look.camera === "hood");
     const renderAt = this.timings.start();
     if (this.gpuTimer) { this.renderer.info.reset(); this.gpuTimer.begin(); }
@@ -1052,6 +1068,23 @@ export class CruiseScene {
       // The inside front tyre follows the tighter arc. Bikes use one steered front wheel.
       node.rotation.y = steers ? -Math.atan2(steering, 1 - spots[i].z * steering / wheelbase) : 0;
       rotor.rotation.z = -(wheel.turned % (Math.PI * 2));
+    }
+    this.tyreContacts?.update(this.body.contacts?.share, pose.wheels, this.body.airborne);
+    const blob = this.contactShadow;
+    if (blob) {
+      const shares = this.body.contacts?.share;
+      let load = shares?.length ? 0 : 1;
+      for (let i = 0; i < (shares?.length ?? 0); i++) load += shares![i];
+      let clearance = 0;
+      const wheelsPose = pose.wheels;
+      for (let i = 0; i < wheelsPose.length; i++) clearance += Math.max(0, wheelsPose[i].drop);
+      clearance = wheelsPose.length ? clearance / wheelsPose.length : 0;
+      const grounded = contactGrounding(load, clearance, this.body.airborne);
+      const mat = blob.material as THREE.MeshBasicMaterial;
+      // fainter and kept close to the body, so the tyres' own patches still read inside it
+      mat.opacity = 0.18 + 0.42 * grounded;
+      const spread = 1.12 - 0.12 * grounded;
+      blob.scale.set(spread * 0.92, spread * 0.74, 1);
     }
   }
 
@@ -1804,6 +1837,7 @@ export class CruiseScene {
   }
 
   dispose(): void {
+    this.tyreContacts?.dispose();
     this.carLod?.dispose();
     this.car.dispose();
     this.journeyScenery.dispose();

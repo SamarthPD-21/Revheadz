@@ -10,6 +10,7 @@ import type { Tier } from "../../lib/cruise/graphicsQuality";
 import { LakeWater } from "./water";
 import { RoadReflection } from "./roadReflection";
 import { applyPlanar, PlanarUniforms, REFLECTION_LAYER } from "./planarReflection";
+import { applyShadowFilter, type ShadowFilterConfig } from "./shadowFilter";
 import { roadSurfaceAt } from "../../lib/cruise/roadFeel";
 import { AcousticChunk, type AcousticSample } from "../../lib/cruise/acoustics";
 import * as THREE from "three";
@@ -518,6 +519,36 @@ export class World {
   private readonly sceneryCentre = { value: new THREE.Vector2() };
   private readonly sceneryReach = { value: (RANGES.medium.ring - 0.5) * TILE };
   private readonly sceneryShare = { value: 1 };
+  private readonly shadowCaster = { value: 40 };
+  private _shadowCasterDistance = 40;
+  setShadowCasterDistance(m: number): void {
+    const next = Math.max(20, Math.min(120, m));
+    if (Math.abs(next - this._shadowCasterDistance) < 0.5) return;
+    this._shadowCasterDistance = next;
+    this.shadowCaster.value = next;
+    this.plantsDirty = true;
+  }
+  get shadowCasterDistance(): number { return this._shadowCasterDistance; }
+  setShadowFilter(config: ShadowFilterConfig): void {
+    const mats: THREE.Material[] = [this.terrainMat, ...this.roadMaterials];
+    for (const kind of KINDS) {
+      const mesh = this.plants[kind];
+      if (mesh?.material) mats.push(mesh.material as THREE.Material);
+    }
+    const seen = new Set<THREE.Material>(mats);
+    for (const slab of this.plantSlabs) {
+      const mat = slab.mesh.material as THREE.Material | THREE.Material[];
+      if (Array.isArray(mat)) {
+        for (const item of mat) if (!seen.has(item)) { seen.add(item); mats.push(item); }
+      } else if (mat && !seen.has(mat)) {
+        seen.add(mat);
+        mats.push(mat);
+      }
+    }
+    for (const m of mats) {
+      if (applyShadowFilter(m, config)) m.needsUpdate = true;
+    }
+  }
   private readonly groundQuality = { value: 0 };
   private readonly season = { value: 1 };
   private readonly surfaces: THREE.Texture[] = [];
@@ -741,16 +772,17 @@ export class World {
         depth.onBeforeCompile = (shader, renderer) => {
           compile.call(depth, shader, renderer);
           shader.uniforms.uSceneryCentre = this.sceneryCentre;
+          shader.uniforms.uCasterDistance = this.shadowCaster;
           shader.vertexShader = shader.vertexShader
-            .replace("#include <common>", "#include <common>\nuniform vec2 uSceneryCentre; varying float vCasterDistance;")
+            .replace("#include <common>", "#include <common>\nuniform vec2 uSceneryCentre; uniform float uCasterDistance; varying float vCasterDistance;")
             .replace("#include <project_vertex>", `#include <project_vertex>
               vCasterDistance = distance(uSceneryCentre, instanceMatrix[3].xz);
-              if (vCasterDistance > 40.0) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);`);
+              if (vCasterDistance > uCasterDistance) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);`);
           shader.fragmentShader = shader.fragmentShader
-            .replace("#include <common>", "#include <common>\nvarying float vCasterDistance;")
+            .replace("#include <common>", "#include <common>\nuniform float uCasterDistance; varying float vCasterDistance;")
             .replace("#include <alphatest_fragment>", `#include <alphatest_fragment>
               float door = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-              if (door < smoothstep(32.0, 40.0, vCasterDistance)) discard;`);
+              if (door < smoothstep(max(0.0, uCasterDistance - 8.0), uCasterDistance, vCasterDistance)) discard;`);
         };
         m.customDepthMaterial = depth;
         let count = 0;
@@ -2146,7 +2178,7 @@ ${FOLIAGE_GLSL}`)
         selection.distant = false;
         selection.tiles = this.tilePlants(kind);
         const near = selectPlantBatches(selection, this.plantBands, this.plantPool, stats);
-        const packedNear = packPlantBatches(near, mesh.instanceMatrix.count, mesh.castShadow, this.plantTakes, this.plantPacked, stats);
+        const packedNear = packPlantBatches(near, mesh.instanceMatrix.count, mesh.castShadow, this.plantTakes, this.plantPacked, stats, this._shadowCasterDistance);
         this.copyPlantBatches(near, cache.near);
         this.copyTakes(this.plantTakes, cache.nearTakes);
         cache.nearShadowPrefix = packedNear.shadowCount;

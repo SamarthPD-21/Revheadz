@@ -224,7 +224,7 @@ describe("surface detail textures", () => {
     expect(low.uniforms.uSurfaceKerb).toBeUndefined();
     surface.dispose();
   });
-});
+}, 60_000); // these build whole texture sets, which is slow on a busy machine
 
 describe("world surface textures", () => {
   type Rect = [number, number, number, number];

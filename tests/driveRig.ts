@@ -140,13 +140,14 @@ export function driveRig({ car: id, seed, hz, startS, settings, lane = LANE_OFFS
     progress: new Progress(land.road, startS),
     world: {
       barriers: new Barriers(land), cameraFade: new CameraFade(),
-      setSeason: off, setLight: off, setSnow: off, warmUp: off, update: off, animate: off, setFoliageLighting: off, setViewMask: off,
+      setSeason: off, setLight: off, setSnow: off, warmUp: off, update: off, animate: off, setFoliageLighting: off, setViewMask: off, setShadowCasterDistance: off,
     },
     atmo: {
       light,
       sun,
       hemi: { color: new Color(0.75, 0.84, 1), groundColor: new Color(0.2, 0.24, 0.17) },
       follow: off,
+      shadowInputs: () => 0,
       set: (_hour: number, _weather: string, _scene: unknown, _season: string, now: Forecast) => { light.wet = now.wet; },
     },
     renderer: { shadowMap: { needsUpdate: false }, render: off, getPixelRatio: () => 1, info: { programs: [] } },

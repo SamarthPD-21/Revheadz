@@ -5,7 +5,7 @@ import { SEASONS, type Season } from "../../lib/cruise/seasons";
 import { Lensflare, LensflareElement } from "three/examples/jsm/objects/Lensflare.js";
 import { Sky } from "three/examples/jsm/objects/Sky.js";
 import { mulberry32, smoothstep } from "../../lib/cruise/noise";
-import { snapShadowFocus } from "../../lib/cruise/shadows";
+import { SHADOW_VOLUMES, ShadowFitter, shadowBiasForTexel, shadowNormalBiasForTexel } from "../../lib/cruise/shadows";
 import { EnvWatch } from "./envWatch";
 import { capturePolicy, RefreshGate, skyLevel } from "../../lib/cruise/environmentPolicy";
 import { EnvironmentCache, EnvironmentFilter } from "./environmentFilter";
@@ -206,6 +206,8 @@ export class Atmosphere {
   readonly shafts = { direction: this.sunDir, color: this.sun.color, strength: 0 };
   private readonly moonOffset = new THREE.Vector3();
   private readonly shadowFocus = new THREE.Vector3();
+  private readonly shadowFitter = new ShadowFitter();
+  readonly shadowFit = this.shadowFitter.fit;
 
   constructor(private readonly renderer: THREE.WebGLRenderer, seed = 42) {
     this.sky.scale.setScalar(4500);
@@ -694,6 +696,8 @@ export class Atmosphere {
       }
       this.shadows = shadows;
     }
+    // for materials without the receiver filter
+    this.sun.shadow.radius = shadows === "high" ? 1.5 : shadows === "on" ? 1.0 : 0;
     const mode: CloudMode = clouds ? tier : "off";
     if (this.tier !== tier || this.clouds.mode !== mode) {
       this.cancelPrewarm();
@@ -713,16 +717,39 @@ export class Atmosphere {
     out[7] = sun.castShadow ? 1 : 0;
     out[8] = sun.shadow.autoUpdate ? 1 : 0;
     out[9] = map ? map.texture.id : 0;
-    return 10;
+    // fitted volume
+    const cam = sun.shadow.camera;
+    out[10] = cam.left; out[11] = cam.right; out[12] = cam.top; out[13] = cam.bottom;
+    out[14] = cam.near; out[15] = cam.far;
+    out[16] = this.shadowFit.texel;
+    out[17] = SHADOW_VOLUMES[this.shadows].casterDistance;
+    return 18;
   }
 
   /** Keeps the sky and its lights centred on the camera (and the sun's shadow on the car). */
-  follow(camera: THREE.Vector3, focus: THREE.Vector3, time = 0): void {
+  follow(camera: THREE.Vector3, focus: THREE.Vector3, time = 0, forwardX = 0, forwardZ = 1): void {
     this.clouds.follow(camera, time);
     this.group.position.copy(camera);
-    snapShadowFocus(focus, this.sunDir, 96, this.sun.shadow.mapSize.x, this.shadowFocus);
-    this.sun.target.position.copy(this.shadowFocus);
-    this.sun.position.copy(this.sunDir).multiplyScalar(120).add(this.shadowFocus);
+    if (this.shadows === "off") {
+      this.sun.target.position.copy(focus);
+      this.sun.position.copy(this.sunDir).multiplyScalar(SHADOW_VOLUMES.off.back).add(focus);
+    } else {
+      const fit = this.shadowFitter.update(focus, forwardX, forwardZ, this.sunDir, this.shadows);
+      this.shadowFocus.set(fit.centerX, fit.centerY, fit.centerZ);
+      this.sun.target.position.copy(this.shadowFocus);
+      // far enough back along the sun to take in casters that are off screen
+      this.sun.position.copy(this.sunDir).multiplyScalar(fit.back).add(this.shadowFocus);
+      const cam = this.sun.shadow.camera;
+      if (cam.right !== fit.halfSpan || cam.far !== fit.far) {
+        cam.left = cam.bottom = -fit.halfSpan;
+        cam.right = cam.top = fit.halfSpan;
+        cam.near = fit.near;
+        cam.far = fit.far;
+        cam.updateProjectionMatrix();
+        this.sun.shadow.bias = shadowBiasForTexel(fit.texel, fit.far - fit.near);
+        this.sun.shadow.normalBias = shadowNormalBiasForTexel(fit.texel);
+      }
+    }
     this.sun.target.updateMatrixWorld();
     this.moon.position.copy(this.moonOffset).add(focus);
     this.moon.target.position.copy(focus);

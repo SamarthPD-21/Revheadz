@@ -58,6 +58,19 @@ describe("plant batch selection", () => {
     expect(packPlantBatches(b, 0, false)).toEqual({ takes: [], used: 0, shadowCount: 0 });
   });
 
+  it("derives the shadow caster prefix from the fitted volume distance", () => {
+    const near = cell(10, 0, 4);
+    const mid = cell(55, 0, 4);
+    const far = cell(95, 0, 4);
+    const batches = selectPlantBatches({ ...base, start: 0, end: 999, tiles: [{ ix: 0, iz: 0, ready: [far, near, mid] }] });
+    const tight = packPlantBatches(batches.map((b) => ({ ...b })), 99, true, [], { takes: [], used: 0, shadowCount: 0 }, undefined, 20);
+    const wide = packPlantBatches(batches.map((b) => ({ ...b })), 99, true, [], { takes: [], used: 0, shadowCount: 0 }, undefined, 70);
+    // tight limit = 20 + cellMargin => includes near+mid (55m), excludes far (95m)
+    expect(tight.shadowCount).toBe(8);
+    expect(wide.shadowCount).toBe(12);
+    expect(wide.shadowCount).toBeGreaterThan(tight.shadowCount);
+  });
+
   it("reuses batch objects and the takes array between passes with identical results", () => {
     const out: ReturnType<typeof selectPlantBatches<PlantCell>> = [];
     const pool: typeof out = [];

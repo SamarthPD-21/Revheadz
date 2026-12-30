@@ -115,17 +115,22 @@ function disposeMaterial(m: THREE.Material) {
   m.dispose();
 }
 
+let shadowMat: THREE.MeshBasicMaterial | null = null;
 function contactShadowMaterial(): THREE.MeshBasicMaterial {
-  const c = document.createElement("canvas");
-  c.width = c.height = 64;
-  const g = c.getContext("2d")!;
-  const grad = g.createRadialGradient(32, 32, 4, 32, 32, 32);
-  grad.addColorStop(0, "rgba(0,0,0,0.75)");
-  grad.addColorStop(0.55, "rgba(0,0,0,0.45)");
-  grad.addColorStop(1, "rgba(0,0,0,0)");
-  g.fillStyle = grad;
-  g.fillRect(0, 0, 64, 64);
-  return new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+  if (!shadowMat) {
+    const c = document.createElement("canvas");
+    c.width = c.height = 64;
+    const g = c.getContext("2d")!;
+    const grad = g.createRadialGradient(32, 32, 2, 32, 32, 30);
+    grad.addColorStop(0, "rgba(0,0,0,0.82)");
+    grad.addColorStop(0.5, "rgba(0,0,0,0.58)");
+    grad.addColorStop(0.78, "rgba(0,0,0,0.24)");
+    grad.addColorStop(1, "rgba(0,0,0,0)");
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 64, 64);
+    shadowMat = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+  }
+  return shadowMat;
 }
 
 function fromScene(scene: THREE.Group, cfg: VehicleConfig, entry: ModelEntry): CarModel | null {
@@ -316,11 +321,11 @@ function fromScene(scene: THREE.Group, cfg: VehicleConfig, entry: ModelEntry): C
   }
 
   // 5. a soft patch of shadow under it
-  const blobMat = contactShadowMaterial();
-  own.add(blobMat);
-  const blob = new THREE.Mesh(new THREE.PlaneGeometry(length * 1.08, width * 1.2), blobMat);
+  const blobMat = contactShadowMaterial().clone();
+  const blob = new THREE.Mesh(new THREE.PlaneGeometry(length * 1.06, width * 1.2), blobMat);
+  blob.name = "contact-shadow";
   blob.rotation.x = -Math.PI / 2;
-  blob.position.set(length / 2, 0.012, 0);
+  blob.position.set(length / 2, 0.01, 0);
   blob.renderOrder = -1;
   blob.castShadow = false;
   root.add(blob);
@@ -342,6 +347,7 @@ function fromScene(scene: THREE.Group, cfg: VehicleConfig, entry: ModelEntry): C
         if (o instanceof THREE.Mesh) o.geometry.dispose();
       });
       own.forEach(disposeMaterial);
+      blobMat.dispose();
     },
   };
 }

@@ -103,7 +103,7 @@ it("keeps the scene multisampled at every setting and leaves speed blur to High 
   const scene = Object.create(CruiseScene.prototype);
   Object.assign(scene, {
     resolution: { configure: vi.fn(), scale: 1 }, quality: 1,
-    world: { setRange: vi.fn(), setSurfaceDetail: vi.fn() }, atmo: { setQuality: vi.fn(), setGlare: vi.fn() }, smoke: { setTier: vi.fn() }, post,
+    world: { setRange: vi.fn(), setSurfaceDetail: vi.fn(), setShadowFilter: vi.fn() }, atmo: { setQuality: vi.fn(), setGlare: vi.fn() }, smoke: { setTier: vi.fn() }, post,
   });
   const high = graphicsOf({ ...DEFAULTS, distance: "far" });
   for (const [graphics, blurred] of [[high, true], [graphicsOf(DEFAULTS), false], [{ ...high, motionBlur: undefined }, false], [{ ...high, shake: false }, false]] as const) {
