@@ -12,6 +12,7 @@ import { roadSurfaceAt } from "../../lib/cruise/roadFeel";
 import { AcousticChunk, type AcousticSample } from "../../lib/cruise/acoustics";
 import * as THREE from "three";
 import { SEASONS, type Season } from "../../lib/cruise/seasons";
+import { FOLIAGE_GLSL, NOON_SUN_INTENSITY } from "../../lib/cruise/foliage";
 import { treeGeometry, treeMaterial, treeShape, type Tree } from "./trees";
 import { barrierMaterial } from "./barrierMaterials";
 import { ALBEDO_HEIGHT, ALBEDO_WIDTH, SurfaceDetail, detailTier } from "./surfaceTextures";
@@ -459,7 +460,18 @@ export class World {
   private readonly surface = { value: new THREE.Vector3() };
   /** Wind for every swaying plant: time, and how hard it's blowing. */
   private readonly meadowReach = { value: 66 };
-  private readonly wind = { uTime: { value: 0 }, uWind: { value: 1 } };
+  private readonly wind = {
+    uTime: { value: 0 },
+    uWind: { value: 1 },
+    uWindDir: { value: new THREE.Vector2(0.82, 0.57) },
+    uSunDir: { value: new THREE.Vector3(0.3, 0.9, 0.2) },
+    uSunColor: { value: new THREE.Color(1, 0.96, 0.86) },
+    uHemisphere: { value: new THREE.Color(0.75, 0.84, 1) },
+    uGroundLight: { value: new THREE.Color(0.2, 0.24, 0.17) },
+    uNight: { value: 0 },
+    uRain: { value: 0 },
+    uFoliageQuality: { value: 1 },
+  };
   private readonly detail = groundDetail();
   private far: THREE.Mesh;
   private previousFar: THREE.Mesh | null = null;
@@ -611,8 +623,8 @@ export class World {
     for (const kind of KINDS) {
       const tree = kind === "pine" || kind === "broad" || kind === "bush";
       const mat = tree ? treeMaterial(kind as Tree) : new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: kind === "rock", roughness: 0.92, envMapIntensity: 0.3, side: kind === "grass" || kind === "flower" ? THREE.DoubleSide : THREE.FrontSide });
-      if (kind !== "rock") this.sway(mat, kind === "grass" || kind === "flower" ? 0 : 0.8, kind === "grass" || kind === "flower" ? 0.16 : 0.035, kind === "grass" || kind === "flower");
-      if (tree) treeShape(mat, this.season, kind === "pine");
+      if (kind !== "rock") this.sway(mat, kind === "grass" || kind === "flower" ? 0 : 0.8, kind === "grass" || kind === "flower" ? 0.16 : 0.035, kind === "grass" || kind === "flower", false, kind === "grass" || kind === "flower" ? 0 : 0.03, tree);
+      if (tree) treeShape(mat, this.season, kind === "pine", false, this.wind);
       else if (kind === "grass" || kind === "flower") {
         mat.customProgramCacheKey = () => kind;
         const compile = mat.onBeforeCompile;
@@ -638,7 +650,7 @@ export class World {
         };
       }
       if (tree) this.cameraFade.apply(mat, true);
-      if (kind in IMPOSTOR_SIZE) sceneryTransition(mat, this.groundQuality, false);
+      if (kind in IMPOSTOR_SIZE) sceneryTransition(mat, this.groundQuality, false, this.sceneryReach, this.sceneryShare, this.wind);
       const slab = new PlantSlab(plantGeometry(kind), mat, CAP[kind], false);
       const m = slab.mesh;
       this.slabs.set(m, slab);
@@ -648,8 +660,8 @@ export class World {
       m.castShadow = kind === "pine" || kind === "broad";
       if (m.castShadow) {
         const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: mat.map, alphaTest: 0.4, side: THREE.DoubleSide });
-        this.sway(depth, 0.8, 0.035);
-        treeShape(depth, this.season, kind === "pine", true);
+        this.sway(depth, 0.8, 0.035, false, false, 0.03, true);
+        treeShape(depth, this.season, kind === "pine", true, this.wind);
         const compile = depth.onBeforeCompile;
         depth.customProgramCacheKey = () => `near-tree-shadow:${kind}`;
         depth.onBeforeCompile = (shader, renderer) => {
@@ -701,8 +713,8 @@ export class World {
       if (kind in IMPOSTOR_SIZE) {
         const cardKind = kind as keyof typeof IMPOSTOR_SIZE;
         const cardMat = impostorMaterial(cardKind, this.season);
-        this.sway(cardMat, 0.8, kind === "rock" ? 0 : 0.035, false, true);
-        sceneryTransition(cardMat, this.groundQuality, true, this.sceneryReach, this.sceneryShare);
+        this.sway(cardMat, 0.8, kind === "rock" ? 0 : 0.035, false, true, kind === "rock" ? 0 : 0.02);
+        sceneryTransition(cardMat, this.groundQuality, true, this.sceneryReach, this.sceneryShare, this.wind);
         const [width, height, bottom] = IMPOSTOR_SIZE[cardKind];
         const card = new THREE.PlaneGeometry(width, height).translate(0, bottom + height / 2, 0);
         // only the far trees are numerous enough to repay the extra draw calls of culling in parts
@@ -925,6 +937,7 @@ export class World {
    */
   setRange(range: Range, tier: Tier = "medium"): void {
     this.water.setTier(tier);
+    this.wind.uFoliageQuality.value = tier === "low" ? 0 : tier === "medium" ? 1 : tier === "high" ? 2 : 3;
     if (typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches) {
       range = { ...range, ring: Math.min(range.ring, 3), trees: Math.min(range.trees, 2), grass: Math.min(range.grass, 1), far: Math.min(range.far, 44), density: Math.min(range.density, 0.55) };
     }
@@ -961,31 +974,38 @@ export class World {
    * Makes a plant material sway in the wind: everything above `from` metres bends back and forth,
    * more the higher up, each plant on its own phase (from where it stands).
    */
-  private sway(mat: THREE.Material, from: number, amount: number, meadow = false, billboard = false) {
+  private sway(mat: THREE.Material, from: number, amount: number, meadow = false, billboard = false, flutter = 0, leafy = false) {
     const compile = mat.onBeforeCompile;
-    mat.customProgramCacheKey = () => `${from}:${amount}:${meadow}:${billboard}:${!!mat.userData.seasonal}`;
+    mat.customProgramCacheKey = () => `${from}:${amount}:${meadow}:${billboard}:${flutter}:${leafy}:${!!mat.userData.seasonal}`;
     mat.onBeforeCompile = (shader, renderer) => {
       compile.call(mat, shader, renderer);
       shader.uniforms.uTime = this.wind.uTime;
       shader.uniforms.uMeadowReach = this.meadowReach;
       shader.uniforms.uWind = this.wind.uWind;
+      shader.uniforms.uWindDir = this.wind.uWindDir;
+      shader.uniforms.uFoliageQuality = this.wind.uFoliageQuality;
       shader.vertexShader = shader.vertexShader
         .replace("#include <beginnormal_vertex>", `#include <beginnormal_vertex>\n${billboard ? "vec2 normalEye = cameraPosition.xz - instanceMatrix[3].xz; objectNormal = vec3(normalize(mat2(instanceMatrix[0].x, instanceMatrix[2].x, instanceMatrix[0].z, instanceMatrix[2].z) * normalEye).x, 0.0, normalize(mat2(instanceMatrix[0].x, instanceMatrix[2].x, instanceMatrix[0].z, instanceMatrix[2].z) * normalEye).y);" : ""}`)
-        .replace("#include <common>", "#include <common>\nuniform float uTime;\nuniform float uWind; uniform float uMeadowReach;")
+        .replace("#include <common>", `#include <common>
+uniform float uTime;
+uniform float uWind;
+uniform float uMeadowReach;
+uniform vec2 uWindDir;
+uniform float uFoliageQuality;
+${leafy ? "attribute float foliage;" : ""}
+${FOLIAGE_GLSL}`)
         .replace(
-          "#include <begin_vertex>",
-          `#include <begin_vertex>
-          ${billboard ? `vec3 toEye = cameraPosition - instanceMatrix[3].xyz;
+          "#include <project_vertex>",
+          `${billboard ? `vec3 toEye = cameraPosition - instanceMatrix[3].xyz;
           vec2 right = normalize(vec2(toEye.z, -toEye.x));
           transformed.xz = mat2(instanceMatrix[0].x, instanceMatrix[2].x, instanceMatrix[0].z, instanceMatrix[2].z) * right * position.x / max(0.001, length(instanceMatrix[0].xz));` : ""}
           ${meadow ? `float distanceToEye = length(cameraPosition.xz - instanceMatrix[3].xz);
           float fadeTuft = 1.0 - smoothstep(uMeadowReach * 0.48, uMeadowReach, distanceToEye);
           transformed *= fadeTuft;` : ""}
-          float bend = max(0.0, position.y - ${from.toFixed(2)}) * ${amount.toFixed(3)} * uWind${meadow ? " * fadeTuft" : ""};
-          float phase = instanceMatrix[3].x * 0.13 + instanceMatrix[3].z * 0.09;
-          ${meadow ? "bend *= 0.72 + 0.34 * sin(phase * 0.45 - uTime * 0.86);" : ""}
-          transformed.x += sin(uTime * 1.6 + phase) * bend + sin(uTime * 3.7 + phase * 2.0) * bend * 0.3;
-          transformed.z += cos(uTime * 1.3 + phase * 1.4) * bend * 0.7;`,
+          vec3 windWorld = instanceMatrix[3].xyz;
+          vec3 windOffset = foliageWindOffset(transformed, windWorld, uTime, uWind${meadow ? " * fadeTuft" : ""}, uWindDir, ${amount.toFixed(3)}, ${from.toFixed(2)}, ${flutter.toFixed(3)}${leafy ? " * foliage" : ""}, uFoliageQuality);
+          transformed += foliageToLocal(windOffset, instanceMatrix[0].xyz, instanceMatrix[2].xyz);
+          #include <project_vertex>`,
         );
     };
   }
@@ -995,6 +1015,19 @@ export class World {
     this.wind.uTime.value = time;
     this.wind.uWind.value = 1 + windy * 1.6;
     this.water.animate(time, windy);
+  }
+
+  setFoliageLighting(light: { sunDir: THREE.Vector3; sunColor: THREE.Color; sunIntensity: number; hemisphere: THREE.Color; ground: THREE.Color; night: number; rain: number }): void {
+    this.wind.uSunDir.value.copy(light.sunDir).normalize();
+    this.wind.uSunColor.value.copy(light.sunColor).multiplyScalar(THREE.MathUtils.clamp(light.sunIntensity / NOON_SUN_INTENSITY, 0, 1));
+    this.wind.uHemisphere.value.copy(light.hemisphere);
+    this.wind.uGroundLight.value.copy(light.ground);
+    this.wind.uNight.value = light.night;
+    this.wind.uRain.value = light.rain;
+  }
+
+  setFoliageQuality(quality: number): void {
+    this.wind.uFoliageQuality.value = quality;
   }
 
   setSeason(season: Season): void {

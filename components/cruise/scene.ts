@@ -152,6 +152,7 @@ export class CruiseScene {
   readonly timings = new FrameTimings();
   readonly diagnostics = new GraphicsDiagnostics();
   private readonly shadowDirty = new ShadowDirty(24);
+  private foliageLight: { sunDir: THREE.Vector3; sunColor: THREE.Color; sunIntensity: number; hemisphere: THREE.Color; ground: THREE.Color; night: number; rain: number } | null = null;
   private readonly shadowInputs = new Float64Array(24);
   private readonly viewMasks = makeViewMasks();
   private readonly sunView = new THREE.OrthographicCamera();
@@ -790,6 +791,28 @@ export class CruiseScene {
     return this.shadowDirty.changed(v);
   }
 
+  private pushFoliageLight(): void {
+    const { sun, hemi, light } = this.atmo;
+    const l = this.foliageLight ?? (this.foliageLight = {
+      sunDir: new THREE.Vector3(),
+      sunColor: sun.color,
+      sunIntensity: 0,
+      hemisphere: hemi.color,
+      ground: hemi.groundColor,
+      night: 0,
+      rain: 0,
+    });
+    // the sun sits beside the car it shadows, so its direction is measured from what it aims at
+    l.sunDir.subVectors(sun.position, sun.target.position);
+    l.sunColor = sun.color;
+    l.sunIntensity = sun.intensity;
+    l.hemisphere = hemi.color;
+    l.ground = hemi.groundColor;
+    l.night = light.night;
+    l.rain = light.wet;
+    this.world.setFoliageLighting(l);
+  }
+
   /** A whole frame while paused: the car stands where it was left, with the camera circling it. */
   drawPaused(dt: number, drive: Drive, look: Look): void {
     if (look.hour !== this.requestedHour) this.previewHour = true;
@@ -819,6 +842,7 @@ export class CruiseScene {
     this.world.update(this.camera.position.x, this.camera.position.z, this.body.s);
     this.timings.end("world", worldAt);
     if (this.timings.enabled) this.diagnostics.add("streamingMs", performance.now() - worldAt);
+    this.pushFoliageLight();
     if (this.shadowStale()) this.renderer.shadowMap.needsUpdate = true;
     this.post.render(0, 0);
     this.environmentFrameCost = performance.now() - this.environmentFrameAt;
@@ -868,6 +892,7 @@ export class CruiseScene {
     if (this.shakeAllowed) this.camera.rotateX((drive.shiftImpulse ?? 0) * 0.004);
     this.updateRain(this.weather.snow || this.weather.rain, v, heading);
     this.world.animate(this.time, look.weather === "changing" ? this.weather.cloud * 0.3 + this.weather.rain * 0.7 : look.weather === "rain" ? 1 : look.weather === "fog" ? 0.25 : 0);
+    this.pushFoliageLight();
     this.carRoot.updateMatrixWorld(true);
     this.kickUp(dt, v);
     this.smokeUp(dt, v, drive);

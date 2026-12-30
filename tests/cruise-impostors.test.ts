@@ -1,7 +1,18 @@
-import { describe, expect, it } from "vitest";
-import { IMPOSTOR_SIZE, sceneryLod } from "../components/cruise/impostors";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { Texture, TextureLoader } from "three";
+import { IMPOSTOR_SIZE, impostorMaterial, sceneryLod } from "../components/cruise/impostors";
 
 describe("scenery distances", () => {
+  beforeAll(() => {
+    vi.stubGlobal("document", { createElement: () => ({}) });
+    vi.spyOn(TextureLoader.prototype, "load").mockImplementation(() => new Texture());
+  });
+
+  afterAll(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
   it("keeps the close ring solid and overlaps the two representations over twelve metres", () => {
     for (const detailed of [false, true]) {
       const [start, end] = sceneryLod(detailed);
@@ -17,5 +28,13 @@ describe("scenery distances", () => {
     expect(IMPOSTOR_SIZE.broad[0] / 2).toBeLessThan(4.5);
     expect(IMPOSTOR_SIZE.bush[0] / 2).toBeLessThanOrEqual(2);
     expect(IMPOSTOR_SIZE.rock[0] / 2).toBeLessThanOrEqual(1.8);
+  });
+
+  it("uses alpha-to-coverage for foliage impostor materials", () => {
+    const pine = impostorMaterial("pine");
+    const rock = impostorMaterial("rock");
+    expect(pine.alphaToCoverage).toBe(true);
+    expect(rock.alphaToCoverage).toBe(true);
+    expect(pine.alphaTest).toBeGreaterThan(0);
   });
 });

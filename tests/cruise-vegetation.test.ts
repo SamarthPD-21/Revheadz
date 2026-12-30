@@ -116,9 +116,13 @@ describe("Cruise vegetation", () => {
       tree.onBeforeCompile(shader as Parameters<typeof tree.onBeforeCompile>[0], {} as WebGLRenderer);
       expect(tree.alphaTest).toBeGreaterThan(0);
       expect(tree.transparent).toBe(false);
-      expect(shader.fragmentShader).toMatch(/#include <alphatest_fragment>[\s\S]*if \(vFoliage > 0\.5\) \{\s*nearVisibility = min\(nearVisibility, smoothstep\(1\.5, 4\.0, vViewPosition\.z\)\);/);
+      expect(shader.fragmentShader).toMatch(/if \(vFoliage > 0\.5\) \{\s*nearVisibility = min\(nearVisibility, smoothstep\(1\.5, 4\.0, distance\(cameraPosition, vFadeWorld\)\)\);/);
       expect(shader.fragmentShader).toContain("armVisibility = smoothstep(1.25, 2.35, corridor)");
-      expect(shader.fragmentShader).toContain("if (min(nearVisibility, armVisibility) <= fadeDoor) discard");
+      expect(shader.fragmentShader).toContain("if (nearFade <= 0.01) discard");
+      expect(shader.fragmentShader).toMatch(/fract\(.*gl_FragCoord/);
+      expect(shader.fragmentShader).toContain("cameraDither > nearFade");
+      expect(shader.fragmentShader).not.toContain("fadeDoor");
+      expect(shader.fragmentShader).not.toContain("diffuseColor.a *=");
 
       const foliage = geometry.getAttribute("foliage");
       for (const [variant, name] of ["uv", "uvOther"].entries()) {
@@ -156,6 +160,17 @@ describe("Cruise vegetation", () => {
     }
   });
 
+  it("sways wood with its leaves, fluttering only the leaves, in one world-wide direction", () => {
+    for (const name of ["pine", "broad", "bush"]) {
+      const material = mesh(name).material as MeshStandardMaterial;
+      const shader = { ...ShaderLib.standard, uniforms: {} };
+      material.onBeforeCompile(shader as Parameters<MeshStandardMaterial["onBeforeCompile"]>[0], {} as WebGLRenderer);
+      expect(shader.vertexShader).toContain("0.030 * foliage, uFoliageQuality)");
+      expect(shader.vertexShader).not.toContain("windOffset *= foliage");
+      expect(shader.vertexShader).toContain("transformed += foliageToLocal(windOffset, instanceMatrix[0].xyz, instanceMatrix[2].xyz);");
+    }
+  });
+
   it("draws only the nearby tree prefix into shadows and restores the visible count", () => {
     const matrix = new Matrix4();
     for (const name of ["pine", "broad"]) {
@@ -163,6 +178,14 @@ describe("Cruise vegetation", () => {
       const count = m.count;
       const shadowCount = m.userData.shadowCount;
       expect(m.customDepthMaterial).toBeTruthy();
+      const depthShader = { ...ShaderLib.depth, uniforms: {} };
+      (m.customDepthMaterial as MeshStandardMaterial).onBeforeCompile(depthShader as Parameters<MeshStandardMaterial["onBeforeCompile"]>[0], {} as WebGLRenderer);
+      // in the shadow pass the camera is the sun, so a camera-to-car cut-away would punch holes in the shadows
+      expect(depthShader.fragmentShader).not.toContain("nearFade");
+      expect(depthShader.fragmentShader).not.toContain("uFadeTarget");
+      // the shadow pass gets wind and variety, but no normal/lighting outputs
+      expect(depthShader.vertexShader).toContain("foliageWindOffset(transformed");
+      expect(depthShader.vertexShader).not.toMatch(/\bobjectNormal\b/);
       expect(shadowCount).toBeLessThanOrEqual(count);
       for (let i = 0; i < count; i++) {
         m.getMatrixAt(i, matrix);
@@ -245,6 +268,14 @@ describe("Cruise vegetation", () => {
         if (cards.has(matrix.elements.join())) matched++;
       }
       expect(matched).toBe(near.count);
+    }
+  });
+
+  it("keeps alpha-to-coverage on near foliage materials", () => {
+    for (const kind of ["pine", "broad", "bush"]) {
+      const mat = mesh(kind).material as MeshStandardMaterial;
+      expect(mat.alphaToCoverage).toBe(true);
+      expect(mat.alphaTest).toBeGreaterThan(0);
     }
   });
 

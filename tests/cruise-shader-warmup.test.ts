@@ -53,7 +53,7 @@ describe("shader warm-up", () => {
         expect(sample).toBeDefined();
         expect(sample!.geometry).toBe(batch.geometry);
         expect(sample!.instanceColor?.itemSize).toBe(batch.instanceColor?.itemSize);
-        expect((sample!.material as THREE.Material).customProgramCacheKey()).toMatch(/:scenery:false$/);
+        expect((sample!.material as THREE.Material).customProgramCacheKey()).toMatch(/:scenery:false:true:(?:true|false)$/);
         expect(sample!.visible).toBe(true);
         expect(sample!.frustumCulled).toBe(false);
         expect(sample!.count).toBe(0);

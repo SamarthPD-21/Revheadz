@@ -1,4 +1,4 @@
-import { Color, Group } from "three";
+import { Color, DirectionalLight, Group, OrthographicCamera } from "three";
 import { CameraFade } from "../components/cruise/cameraFade";
 import { buildCar, type CarModel } from "../components/cruise/carModel";
 import type { CruiseScene, Drive, Look } from "../components/cruise/scene";
@@ -127,6 +127,8 @@ export function driveRig({ car: id, seed, hz, startS, settings, lane = LANE_OFFS
   const [rx, rz] = rightOf(start.heading);
   const light = { night: 0, wet: 0, elevation: 45 };
   const off = () => {};
+  const sun = new DirectionalLight(new Color(1, 0.96, 0.86));
+  sun.position.set(0.3, 0.9, 0.2);
 
   const { scene, state } = sceneStub({
     land, car, carRoot, seed, lane,
@@ -138,14 +140,18 @@ export function driveRig({ car: id, seed, hz, startS, settings, lane = LANE_OFFS
     progress: new Progress(land.road, startS),
     world: {
       barriers: new Barriers(land), cameraFade: new CameraFade(),
-      setSeason: off, setLight: off, setSnow: off, warmUp: off, update: off, animate: off, setViewMask: off,
+      setSeason: off, setLight: off, setSnow: off, warmUp: off, update: off, animate: off, setFoliageLighting: off, setViewMask: off,
     },
     atmo: {
-      light, hemi: { color: new Color() }, follow: off,
+      light,
+      sun,
+      hemi: { color: new Color(0.75, 0.84, 1), groundColor: new Color(0.2, 0.24, 0.17) },
+      follow: off,
       set: (_hour: number, _weather: string, _scene: unknown, _season: string, now: Forecast) => { light.wet = now.wet; },
     },
     renderer: { shadowMap: { needsUpdate: false }, render: off, getPixelRatio: () => 1, info: { programs: [] } },
     reflections: { setLight: off },
+    sunView: new OrthographicCamera(),
     post: { bloom: { strength: 0 }, render: off },
     updateLights: off, updateNightAtmosphere: off, updateRain: off, placeCamera: off, kickUp: off, smokeUp: off, layRubber: off,
   });

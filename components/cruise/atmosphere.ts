@@ -14,6 +14,7 @@ import { createGrade, resolveGrade, type Rgb } from "../../lib/cruise/colorGrade
 import { sunShaftStrength } from "../../lib/cruise/scattering";
 import type { Flare } from "./flareOverlay";
 import type { CloudQuality } from "../../lib/cruise/graphicsQuality";
+import { NOON_SUN_INTENSITY } from "../../lib/cruise/foliage";
 
 const WINTER_SUN = new THREE.Color(0xc4d8ed);
 const WINTER_GROUND = new THREE.Color(0x9caebd);
@@ -316,7 +317,7 @@ export class Atmosphere {
     // sunlight: warm and low at the ends of the day, white and strong at noon, dimmed by cloud
     this.sun.position.copy(this.sunDir).multiplyScalar(60);
     this.sun.color.setRGB(1, 0.6 + 0.34 * smoothstep(2, 25, elevation), 0.38 + 0.48 * smoothstep(2, 30, elevation), THREE.SRGBColorSpace);
-    this.sun.intensity = 3.4 * day * (1 - cloudy * 0.7);
+    this.sun.intensity = NOON_SUN_INTENSITY * day * (1 - cloudy * 0.7);
     this.sun.castShadow = this.shadows !== "off";
     // (the shadow pass stays compiled; with the sun down its map just stops being redrawn)
     this.sun.shadow.autoUpdate = this.sun.castShadow && day > 0 && cloudy < 0.9;

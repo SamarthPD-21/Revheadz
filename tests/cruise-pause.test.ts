@@ -1,7 +1,7 @@
 import { FrameTimings } from "../components/cruise/frameTimings";
 import { CameraFade } from "../components/cruise/cameraFade";
 import { describe, expect, it, vi } from "vitest";
-import { Color, Group, PerspectiveCamera, Scene } from "three";
+import { Color, DirectionalLight, Group, OrthographicCamera, PerspectiveCamera, Scene } from "three";
 import type { CruiseScene, Drive, Look } from "../components/cruise/scene";
 import { ShadowDirty } from "../lib/cruise/shadowDirty";
 import { Simulation } from "../lib/sim/Simulation";
@@ -19,6 +19,8 @@ function driveOn(scene: CruiseScene, dt: number, now: Look) {
 }
 
 function fixture() {
+  const sun = new DirectionalLight(new Color(1, 1, 1));
+  sun.position.set(100, 100, 0);
   const camera = new PerspectiveCamera(58, 2, 0.1, 1000);
   camera.position.set(12, 4, -6);
   camera.lookAt(0, 1, 0);
@@ -31,9 +33,10 @@ function fixture() {
     fovBase: 58,
     season: "summer", seasonStart: "summer", seasonAt: 0, seasonCycle: true,
     shownHour: 12.5, requestedHour: 12.5, hourFrom: 12.5, hourAt: 0, lastHour: NaN,
-    world: { cameraFade: new CameraFade(), setSeason: vi.fn(), setLight: vi.fn(), setSnow: vi.fn(), update: vi.fn(), animate: vi.fn(), shadowEpoch: 0 },
+    world: { cameraFade: new CameraFade(), setSeason: vi.fn(), setLight: vi.fn(), setSnow: vi.fn(), setFoliageLighting: vi.fn(), update: vi.fn(), animate: vi.fn(), shadowEpoch: 0 },
     shadowDirty: new ShadowDirty(24), shadowInputs: new Float64Array(24),
-    atmo: { shadowInputs: () => 0, set: vi.fn(), follow: vi.fn(), hemi: { color: new Color() }, light: { night: 0, wet: 0, elevation: 1 } },
+    atmo: { shadowInputs: () => 0, set: vi.fn(), follow: vi.fn(), hemi: { color: new Color(), groundColor: new Color() }, light: { night: 0, wet: 0, elevation: 1 }, sun },
+    sunView: new OrthographicCamera(),
     reflections: { setLight: vi.fn() }, renderer: { shadowMap: { needsUpdate: false }, render: vi.fn(), getPixelRatio: () => 1 },
     post: { bloom: { strength: 0 }, render: vi.fn() }, size: { w: 844, h: 390 },
     prevV: 20, accelSm: 0, pitch: 0, pitchVel: 0,

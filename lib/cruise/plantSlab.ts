@@ -2,9 +2,10 @@ import * as THREE from "three";
 import { uploadSpan } from "./uploadRange";
 import { classifyAABB, classifySphere, type CullResult, type Plane } from "./visibility";
 import type { PlantBatch, PlantCell } from "./plantBatches";
+import { FOLIAGE_BOUNDS_MARGIN, MAX_FOLIAGE_DISPLACEMENT } from "./foliage";
 
 /** Metres added to every instance's reach for wind sway and billboard turning. */
-const BOUNDS_MARGIN = 4;
+const BOUNDS_MARGIN = Math.max(FOLIAGE_BOUNDS_MARGIN, MAX_FOLIAGE_DISPLACEMENT + 2.5);
 
 const OUTSIDE = 0;
 const INSIDE = 1;

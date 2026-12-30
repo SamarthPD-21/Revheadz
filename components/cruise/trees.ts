@@ -3,10 +3,21 @@ import pine from "./pine-mesh.json";
 import broad from "./broad-mesh.json";
 import bush from "./bush-mesh.json";
 import { sceneryTexture, SPRING_LEAVES } from "./impostors";
+import { FOLIAGE_LIGHT_GLSL } from "../../lib/cruise/foliage";
 import { packedNormalsAttribute, packedPositionsAttribute } from "../../lib/cruise/meshPacking";
 
 export type Tree = "pine" | "broad" | "bush";
 const meshes = { pine, broad, bush };
+
+export interface FoliageUniforms {
+  uSunDir: { value: THREE.Vector3 };
+  uSunColor: { value: THREE.Color };
+  uHemisphere: { value: THREE.Color };
+  uGroundLight: { value: THREE.Color };
+  uNight: { value: number };
+  uRain: { value: number };
+  uFoliageQuality: { value: number };
+}
 
 function packTreeGeometry(kind: Tree): THREE.BufferGeometry {
   const [first, second] = meshes[kind];
@@ -66,13 +77,15 @@ export function treeGeometry(kind: Tree): THREE.BufferGeometry {
 export function treeMaterial(kind: Tree): THREE.MeshStandardMaterial {
   const map = sceneryTexture(`/textures/cruise/${kind}-leaves.webp`);
   map.colorSpace = THREE.SRGBColorSpace;
-  return new THREE.MeshStandardMaterial({ map, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.95, envMapIntensity: 0.3 });
+  const mat = new THREE.MeshStandardMaterial({ map, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.95, envMapIntensity: 0.3 });
+  mat.alphaToCoverage = true;
+  return mat;
 }
 
 /** Both silhouettes share a batch, texture and triangle count. */
-export function treeShape(material: THREE.Material, season: { value: number }, pine: boolean, depth = false): void {
+export function treeShape(material: THREE.Material, season: { value: number }, pine: boolean, depth = false, foliage?: FoliageUniforms): void {
   const compile = material.onBeforeCompile;
-  material.customProgramCacheKey = () => `tree:${pine}:${depth}`;
+  material.customProgramCacheKey = () => `tree:${pine}:${depth}:${!!foliage}`;
   const decodeUniforms = { uDecodeOffset: { value: new THREE.Vector3(0, 0, 0) }, uDecodeScale: { value: new THREE.Vector3(1, 1, 1) } };
   (material.userData as Record<string, unknown>).decodeUniforms = decodeUniforms;
   material.onBeforeCompile = (shader, renderer) => {
@@ -80,12 +93,26 @@ export function treeShape(material: THREE.Material, season: { value: number }, p
     shader.uniforms.uSeason = season;
     shader.uniforms.uDecodeOffset = decodeUniforms.uDecodeOffset;
     shader.uniforms.uDecodeScale = decodeUniforms.uDecodeScale;
+    const f = foliage ?? {
+      uSunDir: { value: new THREE.Vector3(0.3, 0.9, 0.2) },
+      uSunColor: { value: new THREE.Color(1, 0.96, 0.86) },
+      uHemisphere: { value: new THREE.Color(0.75, 0.84, 1) },
+      uGroundLight: { value: new THREE.Color(0.2, 0.24, 0.17) },
+      uNight: { value: 0 },
+      uRain: { value: 0 },
+      uFoliageQuality: { value: 1 },
+    };
+    shader.uniforms.uSunDir = f.uSunDir;
+    shader.uniforms.uSunColor = f.uSunColor;
+    shader.uniforms.uHemisphere = f.uHemisphere;
+    shader.uniforms.uGroundLight = f.uGroundLight;
+    shader.uniforms.uNight = f.uNight;
+    shader.uniforms.uRain = f.uRain;
+    shader.uniforms.uFoliageQuality = f.uFoliageQuality;
     shader.vertexShader = `uniform vec3 uDecodeOffset;\nuniform vec3 uDecodeScale;\n${shader.vertexShader}`;
+    const foliageAttr = shader.vertexShader.includes("attribute float foliage;") ? "" : "attribute float foliage; ";
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nattribute vec3 positionOther, normalOther; attribute vec2 uvOther; attribute float foliage; varying float vFoliage; varying vec3 vTree; varying float vTreeYear;")
-      .replace("#include <beginnormal_vertex>", `#include <beginnormal_vertex>
-        float variety = step(0.5, fract(sin(dot(instanceMatrix[3].xz, vec2(12.9898,78.233))) * 43758.5453));
-        objectNormal = mix(normal, normalOther, variety);`)
+      .replace("#include <common>", `#include <common>\nattribute vec3 positionOther, normalOther; attribute vec2 uvOther; ${foliageAttr}varying float vFoliage; varying vec3 vTree; varying float vTreeYear; varying vec3 vTreeNormalW; varying vec3 vTreeWorldPos;`)
       .replace("#include <uv_vertex>", `#include <uv_vertex>
         float uvVariety = step(0.5, fract(sin(dot(instanceMatrix[3].xz, vec2(12.9898,78.233))) * 43758.5453));
         #ifdef USE_MAP
@@ -96,18 +123,43 @@ export function treeShape(material: THREE.Material, season: { value: number }, p
         vec3 posA = position * uDecodeScale + uDecodeOffset;
         vec3 posB = positionOther * uDecodeScale + uDecodeOffset;
         transformed = mix(posA, posB, shapeVariety); vTree = transformed; vFoliage = foliage; vTreeYear = fract(sin(dot(instanceMatrix[3].xz, vec2(12.9898,78.233))) * 43758.5453);`);
+    // the shadow pass declares no normal, and has no light to use one for
+    if (!depth) {
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <beginnormal_vertex>", `#include <beginnormal_vertex>
+        float variety = step(0.5, fract(sin(dot(instanceMatrix[3].xz, vec2(12.9898,78.233))) * 43758.5453));
+        objectNormal = mix(normal, normalOther, variety);
+        #ifdef USE_INSTANCING
+          vec3 softened = normalize(mix(objectNormal, vec3(0.0, 1.0, 0.0), 0.22 * foliage));
+          objectNormal = softened;
+        #endif`)
+        .replace("#include <project_vertex>", `#include <project_vertex>
+        vTreeNormalW = normalize(mat3(modelMatrix * instanceMatrix) * objectNormal);
+        vTreeWorldPos = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;`);
+    }
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", "#include <common>\nuniform float uSeason; varying float vFoliage; varying vec3 vTree; varying float vTreeYear;")
+      .replace("#include <common>", `#include <common>
+uniform float uSeason;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uHemisphere;
+uniform vec3 uGroundLight;
+uniform float uNight;
+uniform float uRain;
+uniform float uFoliageQuality;
+varying float vFoliage; varying vec3 vTree; varying float vTreeYear; varying vec3 vTreeNormalW; varying vec3 vTreeWorldPos;`)
       .replace("#include <alphatest_fragment>", `#include <alphatest_fragment>
         ${!pine ? "if (uSeason > 2.5 && vFoliage > 0.5) discard;" : ""}`);
-    if (!depth) shader.fragmentShader = shader.fragmentShader.replace("#include <common>", "#include <common>\n" + SPRING_LEAVES).replace("#include <color_fragment>", `#include <color_fragment>
+    if (!depth) shader.fragmentShader = shader.fragmentShader.replace("#include <common>", "#include <common>\n" + SPRING_LEAVES + FOLIAGE_LIGHT_GLSL).replace("#include <color_fragment>", `#include <color_fragment>
       if (vFoliage > 0.5) {
         vec3 leafTint = vec3(0.58, 0.74, 0.42);
         if (uSeason < 0.5) {
           leafTint = vec3(0.70, 0.92, 0.42);
         }
         ${!pine ? "" : "if (uSeason > 2.5) leafTint = vec3(0.82,0.9,0.94);"}
-        diffuseColor.rgb *= leafTint * (0.65 + 0.35 * clamp(vTree.y / 7.0, 0.0, 1.0));
+        float crown = clamp(vTree.y / 7.0, 0.0, 1.0);
+        float occlusion = foliageOcclusion(vTree.y);
+        diffuseColor.rgb *= leafTint * (0.65 + 0.35 * crown);
         if (uSeason < 0.5) diffuseColor.rgb = springLeaves(diffuseColor.rgb, vTreeYear, fract(sin(dot(floor(vTree.xz*6.0),vec2(13.1,7.7)))*437.5), ${pine ? "false" : "true"});
         ${!pine ? `if (uSeason > 1.5 && uSeason < 2.5 && vTreeYear >= 0.15) {
           float leafLight = dot(diffuseColor.rgb, vec3(0.2126,0.7152,0.0722));
@@ -116,6 +168,10 @@ export function treeShape(material: THREE.Material, season: { value: number }, p
           diffuseColor.rgb = autumn * (0.65 + leafLight * 2.5);
         }` : ""}
         ${pine ? "if (uSeason > 2.5) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.85,0.9,0.94),0.65);" : ""}
-      }`);
+        diffuseColor.rgb *= mix(0.75, 1.0, occlusion);
+      }
+      diffuseColor.rgb *= foliageWet(uRain);`).replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
+      foliageShade(reflectedLight.directDiffuse, reflectedLight.indirectDiffuse, diffuseColor.rgb, uSunColor, normalize(uSunDir),
+        normalize(vTreeNormalW), normalize(cameraPosition - vTreeWorldPos), step(0.5, vFoliage), foliageOcclusion(vTree.y), uNight, uRain, uFoliageQuality);`);
   };
 }

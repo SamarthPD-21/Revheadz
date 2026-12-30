@@ -30,13 +30,15 @@ export class CameraFade {
           float armVisibility = along > 0.0 && along < 0.95 && armLength2 > 1.0
             ? smoothstep(0.6, 1.5, corridor) : 1.0;
           ${tree ? `if (vFoliage > 0.5) {
-            nearVisibility = min(nearVisibility, smoothstep(1.5, 4.0, vViewPosition.z));
+            nearVisibility = min(nearVisibility, smoothstep(1.5, 4.0, distance(cameraPosition, vFadeWorld)));
             if (along > 0.0 && along < 0.95 && armLength2 > 1.0) {
               armVisibility = smoothstep(1.25, 2.35, corridor);
             }
           }` : ""}
-          float fadeDoor = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-          if (min(nearVisibility, armVisibility) <= fadeDoor) discard;`);
+          float nearFade = min(nearVisibility, armVisibility);
+          if (nearFade <= 0.01) discard;
+          float cameraDither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+          if (cameraDither > nearFade) discard;`);
     };
   }
 }
