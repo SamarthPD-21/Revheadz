@@ -5,7 +5,7 @@ import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { versioned } from "../../lib/assets/versioned";
-import { MODELS, type ModelEntry } from "../../lib/cruise/models";
+import { MODELS, turnedPartName, type ModelEntry } from "../../lib/cruise/models";
 import { specOf } from "../../lib/cruise/specs";
 import type { VehicleConfig } from "../../lib/vehicles/types";
 import { fitHeadlamps, headlampMaterial } from "./carHeadlamps";
@@ -154,6 +154,9 @@ function fromScene(scene: THREE.Group, cfg: VehicleConfig, entry: ModelEntry): C
   const width = box.max.z - box.min.z;
 
   // 2. find the named parts before anything moves
+  if (entry.swapWheelNames) scene.traverse((o) => {
+    o.name = turnedPartName(o.name);
+  });
   const wheelName = /^wheel_?(fl|fr|rl|rr)/i;
   const wheelNodes = topmost(scene, wheelName);
   const calipers = new Map(topmost(scene, /^brake_(fl|fr|rl|rr)$/i).map((part) => [part.name.slice(-2).toLowerCase(), part]));
@@ -236,7 +239,8 @@ function fromScene(scene: THREE.Group, cfg: VehicleConfig, entry: ModelEntry): C
       m.depthWrite = false;
       m.forceSinglePass = true;
     }
-    const next = n.startsWith("tail") ? tail : n.startsWith("head") ? head : entry.repaint && n.startsWith("paint") ? paint : m;
+    const [onTail, onHead] = entry.swapLamps ? [head, tail] : [tail, head];
+    const next = n.startsWith("tail") ? onTail : n.startsWith("head") ? onHead : entry.repaint && n.startsWith("paint") ? paint : m;
     if (next !== m) replaced.add(m);
     else own.add(m);
     return next;

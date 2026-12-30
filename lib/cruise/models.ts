@@ -10,6 +10,16 @@ export interface ModelEntry {
   yawDeg?: number;
   /** Repaint every material whose name starts with "paint" in the car's accent colour. */
   repaint?: boolean;
+  /** The file's wheel_* and brake_* names were given with its nose taken to be its tail. */
+  swapWheelNames?: boolean;
+  /** The file's head* and tail* materials were likewise given to the wrong ends. */
+  swapLamps?: boolean;
+}
+
+/** A wheel or caliper name seen from the other direction: front is rear, and left is right. */
+export function turnedPartName(name: string): string {
+  return name.replace(/^(wheel_?|brake_)([fr])([lr])/i, (_, part: string, end: string, side: string) =>
+    `${part}${end.toUpperCase() === "F" ? "R" : "F"}${side.toUpperCase() === "L" ? "R" : "L"}`);
 }
 
 /**
@@ -46,10 +56,10 @@ export const MODELS: Record<string, ModelEntry> = {
   hot_hatch: { file: "model.glb" },
   rotary_twin: { file: "model.glb" },
   boxer4_rally: { file: "model.glb" },
-  ferrari_f2004: { file: "model.glb" },
-  gp_racer: { file: "model.glb" },
-  ninja_h2: { file: "model.glb" },
+  ferrari_f2004: { file: "model.glb", yawDeg: 180, swapWheelNames: true },
+  gp_racer: { file: "model.glb", yawDeg: 180, swapWheelNames: true },
+  ninja_h2: { file: "model.glb", yawDeg: 180, swapWheelNames: true, swapLamps: true },
   panigale_v4: { file: "model.glb" },
   superbike_i4: { file: "model.glb" },
-  vtwin_cruiser: { file: "model.glb" },
+  vtwin_cruiser: { file: "model.glb", yawDeg: 180, swapWheelNames: true, swapLamps: true },
 };
