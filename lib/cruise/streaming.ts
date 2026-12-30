@@ -53,6 +53,64 @@ export class BufferPool<T> {
   }
 }
 
+/** Tiles this close to the camera's own (in tile widths) are built first whichever way it is heading. */
+export const UNDERFOOT = 1.5;
+
+/**
+ * Which tile to build first (lowest goes first): (dx, dz) from the camera's tile, (hx, hz) the unit
+ * heading, zero for plain nearest first. Ground ahead counts as nearer than ground behind.
+ */
+export function aheadCost(dx: number, dz: number, hx: number, hz: number): number {
+  const d = Math.hypot(dx, dz);
+  if (d <= UNDERFOOT) return d - 100;
+  return d - 0.45 * (dx * hx + dz * hz);
+}
+
+/**
+ * The frame's building budget: `base`, growing to double it between 25 and 70 m/s, but only while
+ * ground the camera is heading into is still missing (`behind`).
+ */
+export function streamBudget(base: number, speed: number, behind: boolean): number {
+  return behind ? base * (1 + Math.min(1, Math.max(0, (speed - 25) / 45))) : base;
+}
+
+/** How fast and which way the camera is travelling, from where it is each frame. */
+export class StreamMotion {
+  private x = NaN;
+  private z = NaN;
+  private at = 0;
+  private vx = 0;
+  private vz = 0;
+  speed = 0;
+  /** Unit heading; zero when there is none to speak of. */
+  hx = 0;
+  hz = 0;
+
+  /** `yaw` is where the camera looks (atan2(z, x)), used while it is all but still. */
+  track(x: number, z: number, now: number, yaw?: number): void {
+    const dt = (now - this.at) / 1000;
+    const dx = x - this.x, dz = z - this.z;
+    // a first sighting, a long gap or a jump says nothing about speed
+    if (!(dt >= 0 && dt < 0.5 && Math.hypot(dx, dz) < 40)) this.vx = this.vz = 0;
+    else if (dt > 0) {
+      const blend = Math.min(1, dt * 4);
+      this.vx += (dx / dt - this.vx) * blend;
+      this.vz += (dz / dt - this.vz) * blend;
+    }
+    this.x = x;
+    this.z = z;
+    this.at = now;
+    this.speed = Math.hypot(this.vx, this.vz);
+    if (this.speed > 3) {
+      this.hx = this.vx / this.speed;
+      this.hz = this.vz / this.speed;
+    } else {
+      this.hx = yaw === undefined ? 0 : Math.cos(yaw);
+      this.hz = yaw === undefined ? 0 : Math.sin(yaw);
+    }
+  }
+}
+
 export const SCENERY_CELL = 20;
 export const SCENERY_LOOKAHEAD = 24;
 

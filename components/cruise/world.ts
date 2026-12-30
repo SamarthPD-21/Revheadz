@@ -28,7 +28,7 @@ import { PlantSectors, PlantSlab, type PlantCull, type SlabCell } from "../../li
 import { drawnCount, selectPlantBatches, packPlantBatches, type BatchStats, type PlantBatch, type PlantSelection } from "../../lib/cruise/plantBatches";
 import type { GraphicsDiagnostics } from "../../lib/cruise/graphicsDiagnostics";
 import type { ViewMasks } from "../../lib/cruise/visibility";
-import { BufferPool, runSlice, SCENERY_LOOKAHEAD } from "../../lib/cruise/streaming";
+import { aheadCost, BufferPool, runSlice, SCENERY_CELL, SCENERY_LOOKAHEAD, streamBudget, StreamMotion, UNDERFOOT } from "../../lib/cruise/streaming";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { gradientNoise, hash2, mulberry32, smoothstep } from "../../lib/cruise/noise";
 import { barrierAt, Barriers } from "../../lib/cruise/barriers";
@@ -40,7 +40,7 @@ import { Landscape, RoadDistance, WILD_M, TERRAIN_VERSION, roadsideClearance } f
 import { tileJob, type TileData, type TileJob } from "../../lib/cruise/tileJob";
 import { TileQueue } from "../../lib/cruise/tileQueue";
 import type { FarRequest, TileResponse, WorkerResponse } from "../../lib/cruise/tileWorker";
-import { lin, sampleFarPoint, sampleTileRow, tileHeight, createHeightBlocks, fillHeightBlocksFromGrid, finishHeightBlocks, addHeightSample, type HeightBlocks } from "../../lib/cruise/tileSample";
+import { lin, sampleFarPoint, sampleHaloRow, sampleTileRow, tileHeight, createHeightBlocks, fillHeightBlocksFromGrid, finishHeightBlocks, addHeightSample, type HeightBlocks } from "../../lib/cruise/tileSample";
 import { crownFor, readyPlants, shadeBase, type PlantBand } from "../../lib/cruise/plantPrep";
 import { createInstanceBounds, refreshInstanceBounds, type InstanceBounds } from "../../lib/cruise/instanceBounds";
 import { VIEW_KEY_SIZE, viewChanged } from "../../lib/cruise/visibility";
@@ -116,6 +116,9 @@ function tileCapacity(ring: number): number {
   return count;
 }
 
+/** A plant cell this far outside a tile has no contact mark reaching into it (half a cell and the widest mark), m. */
+const CONTACT_MARGIN = SCENERY_CELL / 2 + 16;
+
 /** Road meshes are built 50 samples (100 m) at a time. */
 const CHUNK = 50;
 
@@ -130,7 +133,7 @@ function tileOffsets(ring: number) {
   const offsets = [];
   for (let z = -ring; z <= ring; z++) for (let x = -ring; x <= ring; x++) {
     const d = Math.hypot(x, z);
-    if (d <= ring + 0.5) offsets.push({ dx: x, dz: z, distance: d, x: NaN, z: NaN, key: "" });
+    if (d <= ring + 0.5) offsets.push({ dx: x, dz: z, distance: d, x: NaN, z: NaN, key: "", cost: d });
   }
   return offsets.sort((a, b) => a.distance - b.distance);
 }
@@ -496,7 +499,13 @@ export class World {
   shadowEpoch = 0;
   private chunkWork: { index: number; work: Generator } | null = null;
   private tileWork: { key: string; work: Generator } | null = null;
-  private farWork: { centre: string; work: Generator } | null = null;
+  private farWork: { centre: string; tx: number; tz: number; work: Generator } | null = null;
+  /** Ground came or went while the far ground was being laid: lay it again after. */
+  private farDirty = false;
+  /** The tile the far ground on show was centred on. */
+  private farTx = NaN;
+  private farTz = NaN;
+  private readonly motion = new StreamMotion();
   /** Samples the ground of tiles beyond the car's own; null builds everything on the main thread. */
   private tileWorker: Worker | null = null;
   private readonly tileQueue = new TileQueue();
@@ -576,7 +585,8 @@ export class World {
   private range: Range = RANGES.medium;
   private offsets = tileOffsets(this.range.ring);
   private readonly wanted: ReturnType<typeof tileOffsets> = [];
-  private readonly tileCost = (job: TileJob) => Math.hypot(job.ix - this.camTile.x, job.iz - this.camTile.z);
+  private readonly tileCost = (job: TileJob) => aheadCost(job.ix - this.camTile.x, job.iz - this.camTile.z, this.motion.hx, this.motion.hz);
+  private readonly byCost = (a: { cost: number }, b: { cost: number }) => a.cost - b.cost;
   private readonly keepJob = (job: TileJob) => {
     for (const tile of this.wanted) {
       if (tile.x === job.ix && tile.z === job.iz) return !this.roadNear(job.ix, job.iz, job.roadSamples);
@@ -1314,6 +1324,7 @@ ${FOLIAGE_GLSL}`)
       if (warming) budgetMs = Math.max(1, budgetMs - (performance.now() - start));
     }
     this.sceneryCentre.value.set(camX, camZ);
+    this.motion.track(camX, camZ, performance.now(), this.cameraKnown ? this.horizonYaw : undefined);
     this.water.move(camX, camZ);
     const road = this.land.road;
     const before = road.samples;
@@ -1371,8 +1382,7 @@ ${FOLIAGE_GLSL}`)
         activeTiles[i] = activeTiles[activeTiles.length - 1];
         activeTiles.pop();
         this.staleTiles.delete(key);
-        this.cancelFar();
-        this.farCentre = "";
+        this.relayFar();
         this.plantsDirty = true;
         this.distantDirty = true;
         prunedTile = true;
@@ -1395,14 +1405,19 @@ ${FOLIAGE_GLSL}`)
       }
       if ((this.tiles.has(tile.key) && !this.staleTiles.has(tile.key)) || this.tileClosed(x, z)) continue;
       if (this.tileWork?.key === tile.key) keepWork = true;
+      tile.cost = warming ? tile.distance : aheadCost(tile.dx, tile.dz, this.motion.hx, this.motion.hz);
       want[count++] = tile;
     }
     want.length = count;
+    want.sort(this.byCost);
+    if (!warming && Number.isFinite(budgetMs)) budgetMs = streamBudget(budgetMs, this.motion.speed, this.fallingBehind());
     const t0 = performance.now();
     // a worker that stops answering would leave its tiles unbuilt for good: build them here instead
     if (this.workerWaiting() && t0 - this.workerHeard > WORKER_STALL_MS) this.dropTileWorker();
     const centre = `${tx},${tz}`;
-    if (this.farWork && this.farWork.centre !== centre) this.cancelFar();
+    // a lay one tile out of date still beats none: only a jump, or a loading pass, drops it
+    const far = this.farWork;
+    if (far && (warming ? far.centre !== centre || this.farDirty : Math.max(Math.abs(far.tx - tx), Math.abs(far.tz - tz)) > 2)) this.cancelFar();
     if (this.tileWork && !keepWork) this.cancelTile();
     let built = 0;
     this.advanceFar(centre, warming, built, budgetMs, t0);
@@ -1413,22 +1428,22 @@ ${FOLIAGE_GLSL}`)
       this.tileQueue.retain(this.keepJob);
       for (const [key, { job }] of this.tileGround) if (!this.keepJob(job)) this.tileGround.delete(key);
     }
+    // queued before any building, so the worker stays busy while a tile is being finished here
+    if (offload) for (const { x: ix, z: iz, distance, key } of want) {
+      if (distance > UNDERFOOT && this.tileWork?.key !== key && !this.tileGround.has(key) && !this.saved.has(key)) this.tileQueue.add(tileJob(this.land.seed, road.samples, ix, iz));
+    }
     for (const { x: ix, z: iz, distance, key } of want) {
       if (this.tiles.has(key) && !this.staleTiles.has(key)) continue;
       if (!this.tileWork) {
         const ground = this.tileGround.get(key);
-        if (!ground && offload && distance > 1.5 && !this.saved.has(key)) {
-          this.tileQueue.add(tileJob(this.land.seed, road.samples, ix, iz));
-          continue;
-        }
+        if (!ground && offload && distance > UNDERFOOT && !this.saved.has(key)) continue;
         this.tileGround.delete(key);
         this.tileWork = { key, work: this.buildTileSteps(ix, iz, ground) };
       }
       if (!runSlice(this.tileWork.work, budgetMs - (performance.now() - t0))) break;
       this.cancelTile();
-      // a far ground half laid would miss ducking under this tile; the points it sampled stay cached
-      this.cancelFar();
-      this.farCentre = "";
+      // the far ground has to duck under this tile too
+      this.relayFar();
       built++;
       this.plantsDirty = true;
       this.distantDirty = true;
@@ -1442,7 +1457,8 @@ ${FOLIAGE_GLSL}`)
     }
     if (this.tileWorker) {
       if (!this.workerWaiting()) this.workerHeard = t0;
-      for (let r = this.tileQueue.next(this.tileCost); r; r = this.tileQueue.next(this.tileCost)) this.tileWorker.postMessage(r);
+      const pad = horizonPad(this.ambientTier);
+      for (let r = this.tileQueue.next(this.tileCost); r; r = this.tileQueue.next(this.tileCost)) this.tileWorker.postMessage({ ...r, pad });
     }
     const left = want.length - built + (centre !== this.farCentre ? 1 : 0);
     this.applyHorizonOcclusion();
@@ -1454,18 +1470,39 @@ ${FOLIAGE_GLSL}`)
   private advanceFar(centre: string, warming: boolean, built: number, budgetMs: number, start: number): void {
     const pending = this.wanted.length > built;
     if (this.farCentre === centre || (warming && pending)) return;
-    if (!warming) for (const tile of this.wanted) {
-      if (tile.distance > 2.5) break;
-      if (!this.tiles.has(tile.key)) return;
-    }
     const { x, z } = this.camTile;
+    // two tiles out of date: it can't wait for the ground underfoot any longer (never true while unlaid)
+    const lagging = Math.max(Math.abs(x - this.farTx), Math.abs(z - this.farTz)) >= 2;
+    if (!warming && !lagging) for (const tile of this.wanted) {
+      if (tile.distance <= 2.5 && !this.tiles.has(tile.key)) return;
+    }
     if (!this.farWork && !warming && this.tileWorker && this.askFar(x, z)) return;
-    this.farWork ??= { centre, work: this.buildFarSteps(x, z) };
-    const budget = Math.min(warming || !pending ? budgetMs : 0.4, budgetMs - (performance.now() - start));
-    if (runSlice(this.farWork.work, budget)) {
-      this.farCentre = centre;
+    if (!this.farWork) {
+      this.farWork = { centre, tx: x, tz: z, work: this.buildFarSteps(x, z) };
+      this.farDirty = false;
+    }
+    const work = this.farWork;
+    const budget = Math.min(warming || !pending ? budgetMs : lagging ? 1 : 0.4, budgetMs - (performance.now() - start));
+    if (runSlice(work.work, budget)) {
+      this.farTx = work.tx;
+      this.farTz = work.tz;
+      this.farCentre = this.farDirty ? "" : work.centre;
       this.cancelFar();
     }
+  }
+
+  private relayFar(): void {
+    this.farDirty = true;
+    this.farCentre = "";
+  }
+
+  /** Is ground missing that the camera is heading into, more than just the newest rim of it? */
+  private fallingBehind(): boolean {
+    const { hx, hz } = this.motion;
+    for (const tile of this.wanted) {
+      if (tile.distance <= this.range.ring - 0.75 && tile.dx * hx + tile.dz * hz > 0) return true;
+    }
+    return false;
   }
 
   /**
@@ -1488,8 +1525,11 @@ ${FOLIAGE_GLSL}`)
    * ground was shaped without it: build it again.
    */
   private roadGrew(from: number) {
-    this.cancelTile();
-    this.cancelFar();
+    // work in hand carries on unless the new road comes near enough to shape it
+    if (this.tileWork) {
+      const [ix, iz] = this.tileWork.key.split(",").map(Number);
+      if (this.roadNear(ix, iz, from)) this.cancelTile();
+    }
     const road = this.land.road;
     let stale = false;
     for (const [key, tile] of this.tiles) {
@@ -1515,6 +1555,11 @@ ${FOLIAGE_GLSL}`)
       if (x < x0 - reach || x > x1 + reach || z < z0 - reach || z > z1 + reach) continue;
       this.farSlot.delete(key);
       farStale = true;
+    }
+    if (this.farWork) {
+      const half = this.range.far * FAR_STEP + TILE;
+      const cx = (this.farWork.tx + 0.5) * TILE, cz = (this.farWork.tz + 0.5) * TILE;
+      if (farStale || (cx + half > x0 - reach && cx - half < x1 + reach && cz + half > z0 - reach && cz - half < z1 + reach)) this.cancelFar();
     }
     this.fresh = this.fresh.filter(({ key }) => {
       const [ix, iz] = key.split(",").map(Number);
@@ -1589,6 +1634,8 @@ ${FOLIAGE_GLSL}`)
       if (!other) continue;
       for (const kind of ["pine","broad","rock","bush"] as const) {
         for (const band of other.ready![kind]) {
+          const bx = band.x - x, bz = band.z - z;
+          if (bx < -CONTACT_MARGIN || bz < -CONTACT_MARGIN || bx > TILE + CONTACT_MARGIN || bz > TILE + CONTACT_MARGIN) continue;
           const m = band.mats;
           const drawn = drawnCount(band.cols.length/3, this.range.density, band.fraction);
           for (let k = 0; k < drawn*16; k += 16) {
@@ -1664,19 +1711,12 @@ ${FOLIAGE_GLSL}`)
     const tier = this.ambientTier;
     const pad = horizonPad(tier);
     const stride = N + 2 * pad;
-    const horizon = pad === 1 ? hs : new Float32Array(stride * stride);
-    if (pad > 1) {
+    const halo = sampled?.data.halo?.length === stride * stride ? sampled.data.halo : undefined;
+    const horizon = pad === 1 ? hs : halo ?? new Float32Array(stride * stride);
+    if (pad > 1 && !halo) {
       // The existing road query covers WILD_M beyond the tile, including this halo.
       for (let j = 0; j < stride; j++) {
-        for (let i = 0; i < stride; i++) {
-          if (i >= pad - 1 && i <= stride - pad && j >= pad - 1 && j <= stride - pad) {
-            horizon[j * stride + i] = hs[(j - pad + 1) * B + i - pad + 1];
-            continue;
-          }
-          const x = x0 + (i - pad) * step, z = z0 + (j - pad) * step;
-          dist.terrainQuery(x, z, q);
-          horizon[j * stride + i] = this.land.height(x, z, q[0], q[1], step, dist.lastS);
-        }
+        sampleHaloRow(this.land, dist, x0, z0, step, N, pad, j, hs, horizon, q);
         yield;
       }
     }
@@ -2443,8 +2483,11 @@ ${FOLIAGE_GLSL}`)
 
   /** The next piece of road to build: a missing one, else one in reach that lacks this tier's decoration. */
   private nextChunk(first: number, last: number, carS: number, tier: number): number | null {
-    for (let c = first; c <= last; c++) if (!this.chunks.has(c)) return c;
     const length = CHUNK * STEP;
+    // the road from the car onward first, then what is behind it
+    const here = Math.min(last, Math.max(first, Math.floor(carS / length)));
+    for (let c = here; c <= last; c++) if (!this.chunks.has(c)) return c;
+    for (let c = here - 1; c >= first; c--) if (!this.chunks.has(c)) return c;
     for (let c = first; c <= last; c++) {
       if (this.chunks.get(c)!.userData.decorTier >= tier) continue;
       if (Math.max(c * length - carS, carS - (c + 1) * length) <= DECOR_RADIUS[tier]) return c;

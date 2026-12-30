@@ -29,6 +29,23 @@ export function sampleFarPoint(
 }
 
 /**
+ * One row of the wider height halo the fine sky shading reads: `pad` cells beyond the tile each
+ * side. The middle is copied from `hs` (the tile's heights with their one-cell border).
+ */
+export function sampleHaloRow(land: Landscape, dist: RoadDistance, x0: number, z0: number, step: number, n: number, pad: number, j: number, hs: Float32Array, out: Float32Array, q: [number, number]): void {
+  const stride = n + 2 * pad;
+  for (let i = 0; i < stride; i++) {
+    if (i >= pad - 1 && i <= stride - pad && j >= pad - 1 && j <= stride - pad) {
+      out[j * stride + i] = hs[(j - pad + 1) * (n + 2) + i - pad + 1];
+      continue;
+    }
+    const x = x0 + (i - pad) * step, z = z0 + (j - pad) * step;
+    dist.terrainQuery(x, z, q);
+    out[j * stride + i] = land.height(x, z, q[0], q[1], step, dist.lastS);
+  }
+}
+
+/**
  * Samples row `j` (0 .. N+1) of a tile whose corner is (x0, z0): `hs` is (N+2)² with its border,
  * `cols` and `verge` are N² (colours three per vertex). `dist` must be prepared for the tile.
  */

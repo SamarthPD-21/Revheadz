@@ -6,7 +6,7 @@
 import { GRID_M } from "./ground";
 import { STEP } from "./road";
 import { Landscape, RoadDistance, WILD_M } from "./terrain";
-import { sampleFarPoint, sampleTileRow } from "./tileSample";
+import { sampleFarPoint, sampleHaloRow, sampleTileRow } from "./tileSample";
 import { tileJobCurrent, tileJobKey, type TileJob } from "./tileJob";
 
 const TILE = 160;
@@ -15,6 +15,8 @@ const RES = TILE / GRID_M;
 export interface TileRequest {
   id: number;
   job: TileJob;
+  /** Width of the height halo to sample too, cells beyond the tile (none when 1 or absent). */
+  pad?: number;
 }
 
 /** A tile's heights (with their border), colours and distances from the road edge. */
@@ -24,10 +26,14 @@ export interface TileResponse {
   hs: Float32Array;
   cols: Float32Array;
   verge: Float32Array;
+  halo?: Float32Array;
 }
 
-export const tileResponseTransferables = (r: TileResponse): ArrayBuffer[] =>
-  [r.hs.buffer as ArrayBuffer, r.cols.buffer as ArrayBuffer, r.verge.buffer as ArrayBuffer];
+export const tileResponseTransferables = (r: TileResponse): ArrayBuffer[] => {
+  const out = [r.hs.buffer as ArrayBuffer, r.cols.buffer as ArrayBuffer, r.verge.buffer as ArrayBuffer];
+  if (r.halo) out.push(r.halo.buffer as ArrayBuffer);
+  return out;
+};
 
 /**
  * Far-ground lattice points to sample: `job.ix, job.iz` is the window's corner lattice point,
@@ -85,7 +91,7 @@ export class TileBuilder {
     return this.land;
   }
 
-  build({ id, job }: TileRequest): TileResponse | null {
+  build({ id, job, pad = 1 }: TileRequest): TileResponse | null {
     const land = this.landFor(job);
     if (!land) return null;
     const dist = new RoadDistance(land.road);
@@ -94,6 +100,9 @@ export class TileBuilder {
     const hs = new Float32Array(B * B), cols = new Float32Array(N * N * 3), verge = new Float32Array(N * N);
     const q: [number, number] = [0, 0];
     for (let j = 0; j < B; j++) sampleTileRow(land, dist, x0, z0, step, N, j, hs, cols, verge, q);
-    return { id, key: tileJobKey(job), hs, cols, verge };
+    if (pad <= 1) return { id, key: tileJobKey(job), hs, cols, verge };
+    const stride = N + 2 * pad, halo = new Float32Array(stride * stride);
+    for (let j = 0; j < stride; j++) sampleHaloRow(land, dist, x0, z0, step, N, pad, j, hs, halo, q);
+    return { id, key: tileJobKey(job), hs, cols, verge, halo };
   }
 }
