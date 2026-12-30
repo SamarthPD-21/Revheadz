@@ -69,7 +69,11 @@ describe("terrain shader grain", () => {
     const src = compile(build()).fragmentShader;
     const branch = src.indexOf("if (dist < uSurface.y) {");
     expect(branch).toBeGreaterThan(0);
-    expect(src.slice(0, branch).replace(/uniform[^\n]*/g, "")).not.toMatch(/uSurfaceTile/);
+    // the only earlier reads are the parallax march, itself inside its own short reach
+    const march = src.indexOf("if (uSurface.x > 0.5 && dist < uRelief.z) {");
+    expect(march).toBeGreaterThan(0);
+    expect(src.slice(0, march).replace(/uniform[^\n]*/g, "")).not.toMatch(/uSurfaceTile/);
+    expect(src.slice(march, branch).replace(/reliefMarch\(uSurfaceTile/g, "")).not.toMatch(/uSurfaceTile/);
     expect(src.slice(branch)).not.toMatch(/dFdx|dFdy|fwidth|texture2D/);
     expect(src).toMatch(/textureGrad\(\s*uSurfaceTile/);
   });

@@ -6,7 +6,7 @@
  *   R = tangent-space normal X (towards +u), 0.5 is flat
  *   G = tangent-space normal Y (towards +v), 0.5 is flat
  *   B = dry roughness
- *   A = unused, 255
+ *   A = height, 0..1 over the kind's HEIGHT_RANGE (1 is the top; a flat map is all 1)
  * Normal Z is not stored: it is sqrt(1 - x² - y²).
  *
  * Row j of every buffer is v = (j + 0.5) / height. All fields repeat in v, the prop tiles in u too.
@@ -15,14 +15,19 @@ import { clamp, hash2, lerp, smoothstep } from "./noise";
 
 export const SURFACE_SEED = 1907;
 
-export type DetailKind = "road" | "concrete" | "metal" | "timber";
-export const DETAIL_KINDS: DetailKind[] = ["road", "concrete", "metal", "timber"];
+export type DetailKind = "road" | "concrete" | "metal" | "timber" | "cobble";
+export const DETAIL_KINDS: DetailKind[] = ["road", "concrete", "metal", "timber", "cobble"];
+
+/** Lowest and highest height each field is stored between, m. */
+export const HEIGHT_RANGE: Record<DetailKind, readonly [number, number]> = {
+  road: [-0.013, 0.015], concrete: [-0.007, 0.003], metal: [-0.002, 0.002], timber: [-0.006, 0.004], cobble: [-0.014, 0.006],
+};
 
 /** The roughness each map is centred on; a material's own roughness is scaled by map / nominal. */
-export const NOMINAL_ROUGHNESS: Record<DetailKind, number> = { road: 0.88, concrete: 0.88, metal: 0.48, timber: 0.88 };
+export const NOMINAL_ROUGHNESS: Record<DetailKind, number> = { road: 0.88, concrete: 0.88, metal: 0.48, timber: 0.88, cobble: 0.78 };
 
 /** Metres covered by one tile, across and along. The road's u runs about 10.5 m, its v one 12 m dash period. */
-const TILE_M: Record<DetailKind, [number, number]> = { road: [10.5, 12], concrete: [0.6, 0.6], metal: [0.8, 0.8], timber: [1.2, 1.2] };
+const TILE_M: Record<DetailKind, [number, number]> = { road: [10.5, 12], concrete: [0.6, 0.6], metal: [0.8, 0.8], timber: [1.2, 1.2], cobble: [1.2, 1.2] };
 
 /** Value noise in 0..1 over lattice coordinates, repeating every `px` by `py` cells. */
 export function periodicNoise(seed: number): (x: number, y: number, px: number, py: number) => number {
@@ -145,8 +150,10 @@ const concreteField: Field = (u, v, out) => {
   const grain = coarse(u * 40, v * 40, 40, 40) - 0.5;
   const speck = fine(u * 96, v * 96, 96, 96) - 0.5;
   const pit = smoothstep(0.72, 0.88, streaks(u * 24, v * 24, 24, 24));
-  out[0] = grain * 0.003 + speck * 0.0015 - pit * 0.003;
-  out[1] = 0.87 + grain * 0.12 + speck * 0.06 + pit * 0.07;
+  // flakes broken out of the face, with a ragged outline
+  const chip = smoothstep(0.66, 0.72, cellJitter(u * 9, v * 9, 9, 9) + speck * 0.12);
+  out[0] = grain * 0.003 + speck * 0.0015 - pit * 0.003 - chip * 0.004;
+  out[1] = 0.87 + grain * 0.12 + speck * 0.06 + pit * 0.07 + chip * 0.06;
 };
 
 const SPANGLES = 11;
@@ -182,7 +189,22 @@ const timberField: Field = (u, v, out) => {
   out[1] = 0.86 + ring * 0.12 + fibre * 0.04 + check * 0.08;
 };
 
-const FIELDS: Record<DetailKind, Field> = { road: roadField, concrete: concreteField, metal: metalField, timber: timberField };
+/** Stone setts in staggered courses: an even number of courses so the stagger repeats. */
+const SETTS = [6, 8] as const;
+const cobbleField: Field = (u, v, out) => {
+  const [columns, rows] = SETTS;
+  const y = v * rows, row = Math.floor(y);
+  const x = u * columns + (row % 2) * 0.5, column = Math.floor(x) % columns;
+  const wobble = (fine(u * 32, v * 32, 32, 32) - 0.5) * 0.005;
+  const edge = Math.min(Math.min(x % 1, 1 - (x % 1)) * (1.2 / columns), Math.min(y - row, row + 1 - y) * (1.2 / rows)) + wobble;
+  const stone = smoothstep(0.004, 0.035, edge);
+  const tone = cellJitter(column, row, columns, rows) - 0.5;
+  const grain = coarse(u * 64, v * 64, 64, 64) - 0.5;
+  out[0] = -0.012 + stone * (0.014 + tone * 0.005) + grain * 0.002;
+  out[1] = 0.96 - stone * (0.22 + tone * 0.14) + grain * 0.06;
+};
+
+const FIELDS: Record<DetailKind, Field> = { road: roadField, concrete: concreteField, metal: metalField, timber: timberField, cobble: cobbleField };
 
 /** Rows worked between two yields: about a millisecond at the largest size. */
 const SLICE_ROWS = 8;
@@ -205,6 +227,7 @@ export function* buildDetail(kind: DetailKind, width: number, height: number): G
     }
     if (j % SLICE_ROWS === SLICE_ROWS - 1 || j === height - 1) yield;
   }
+  const [low, high] = HEIGHT_RANGE[kind];
   const runU = (2 * TILE_M[kind][0]) / width, runV = (2 * TILE_M[kind][1]) / height;
   for (let j = 0; j < height; j++) {
     const below = ((j + height - 1) % height) * width, above = ((j + 1) % height) * width;
@@ -217,7 +240,7 @@ export function* buildDetail(kind: DetailKind, width: number, height: number): G
       const k = (j * width + i) * 4;
       data[k] = Math.round((-du / length) * 127.5 + 127.5);
       data[k + 1] = Math.round((-dv / length) * 127.5 + 127.5);
-      data[k + 3] = 255;
+      data[k + 3] = Math.round(clamp((heights[j * width + i] - low) / (high - low), 0, 1) * 255);
     }
     if (j % SLICE_ROWS === SLICE_ROWS - 1 || j === height - 1) yield;
   }
@@ -303,11 +326,33 @@ const GRAIN = [[9, 0.5], [21, 0.34], [47, 0.22], [64, 0.12]] as const;
 const grain = GRAIN.map((_, k) => periodicNoise(SURFACE_SEED + 10 + k));
 const gritBroad = periodicNoise(SURFACE_SEED + 14);
 const gritFine = periodicNoise(SURFACE_SEED + 15);
+const stoneX = periodicNoise(SURFACE_SEED + 16);
+const stoneY = periodicNoise(SURFACE_SEED + 17);
+
+/** Distances to the nearest and next jittered cell centres, repeating every `cells`. */
+function cellDistances(x: number, y: number, cells: number, out: [number, number]): void {
+  const xi = Math.floor(x), yi = Math.floor(y);
+  let near = 9, next = 9;
+  for (let j = yi - 1; j <= yi + 1; j++) {
+    for (let i = xi - 1; i <= xi + 1; i++) {
+      const dx = x - i - stoneX(i, j, cells, cells), dy = y - j - stoneY(i, j, cells, cells);
+      const d = dx * dx + dy * dy;
+      if (d < near) {
+        next = near;
+        near = d;
+      } else if (d < next) next = d;
+    }
+  }
+  out[0] = Math.sqrt(near);
+  out[1] = Math.sqrt(next);
+}
 
 /** The packed ground tile, `size` texels square. */
 export function* buildGround(size: number): Generator<void, Uint8Array<ArrayBuffer>> {
   const height = new Float32Array(size * size);
   const data = new Uint8Array(size * size * 4);
+  const cell: [number, number] = [0, 0];
+  let lowest = Infinity, highest = -Infinity;
   for (let j = 0; j < size; j++) {
     const v = j / size;
     for (let i = 0; i < size; i++) {
@@ -317,7 +362,14 @@ export function* buildGround(size: number): Generator<void, Uint8Array<ArrayBuff
         const [f, amp] = GRAIN[k];
         h += grain[k](u * f, v * f, f, f) * amp;
       }
+      // pebbles stand proud, and broken cracks run between the larger blocks
+      cellDistances(u * 32, v * 32, 32, cell);
+      h += 0.16 * (1 - smoothstep(0.15, 0.6, cell[0]));
+      cellDistances(u * 9, v * 9, 9, cell);
+      h -= 0.3 * (1 - smoothstep(0, 0.14, cell[1] - cell[0])) * smoothstep(0.3, 0.6, gritBroad(u * 7, v * 7, 7, 7));
       height[j * size + i] = h;
+      lowest = Math.min(lowest, h);
+      highest = Math.max(highest, h);
       data[(j * size + i) * 4 + 2] = Math.round((gritBroad(u * 13, v * 13, 13, 13) * 0.6 + gritFine(u * 53, v * 53, 53, 53) * 0.4) * 255);
     }
     if (j % SLICE_ROWS === SLICE_ROWS - 1 || j === size - 1) yield;
@@ -341,7 +393,7 @@ export function* buildGround(size: number): Generator<void, Uint8Array<ArrayBuff
       const limit = Math.min(1, 1 / Math.max(1e-6, Math.hypot(x, y)));
       data[at * 4] = Math.round((x * limit + 1) * 127.5);
       data[at * 4 + 1] = Math.round((y * limit + 1) * 127.5);
-      data[at * 4 + 3] = 255;
+      data[at * 4 + 3] = Math.round(((height[at] - lowest) / (highest - lowest)) * 255);
     }
     if (j % SLICE_ROWS === SLICE_ROWS - 1 || j === size - 1) yield;
   }

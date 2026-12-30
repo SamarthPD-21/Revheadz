@@ -1,8 +1,10 @@
 import * as THREE from "three";
 import {
   DETAIL_KINDS, FADE_FROM, NOMINAL_ROUGHNESS, RELIEF, ROUGHNESS, SNOW_BURIES, SURFACE_TIERS,
-  albedoSlices, buildDetail, buildGround, buildRoadAlbedo, detailSlices, type DetailKind,
+  albedoSlices, buildDetail, buildGround, buildRoadAlbedo, detailSlices, type DetailKind, type SurfaceTier,
 } from "../../lib/cruise/surfaceNoise";
+import { COBBLE_TILE_M, RELIEF_TIERS } from "../../lib/cruise/surfaceRelief";
+import { PARALLAX_DECLARATIONS, roadReliefBlock } from "./surfaceParallax";
 
 /** 0: baked albedo only (no extra texture fetch). 1: 256×512 road, 128² props. 2: 512×1024, 256². */
 export type DetailTier = 0 | 1 | 2;
@@ -18,9 +20,11 @@ const SIZE: Record<1 | 2, { road: [number, number]; prop: [number, number]; grou
 };
 
 /** Albedo change per unit of roughness away from nominal: pits and checks are darker, bright spangles smoother. */
-const PROP_TINT: Record<Exclude<DetailKind, "road">, number> = { concrete: -0.9, metal: -0.6, timber: -0.8 };
+const PROP_TINT: Record<Exclude<DetailKind, "road">, number> = { concrete: -0.9, metal: -0.6, timber: -0.8, cobble: -0.8 };
 
 export interface DetailOptions {
+  /** Road: wetness 0..1; standing water flattens the relief. */
+  wet?: { value: number };
   /** Props: tiles a metre. Meshes carry uv in metres; instanced boxes are measured from their size. */
   scale?: number;
   /** Road: index into SEASONS; snow lies over the detail. */
@@ -34,6 +38,10 @@ const KERB_U = [0.075, 0.098] as const;
 const KERB_COLOUR = new THREE.Color().setRGB(134 / 255, 132 / 255, 122 / 255, THREE.SRGBColorSpace);
 /** Concrete tiles across a unit of road u (20 m of shoulder) and along a unit of v (12 m), 0.6 m each. */
 const KERB_TILES = [20 / 0.6, 12 / 0.6] as const;
+/** Cobble tiles across a unit of road u and along a unit of v. */
+const COBBLE_TILES = [10.5 / COBBLE_TILE_M, 12 / COBBLE_TILE_M] as const;
+const COBBLE_COLOUR = new THREE.Color().setRGB(118 / 255, 112 / 255, 102 / 255, THREE.SRGBColorSpace);
+const glsl = (c: THREE.Color) => `vec3(${c.toArray().map((v) => v.toFixed(4)).join(", ")})`;
 
 const FRAME = `
   uniform sampler2D uSurfaceDetail;
@@ -85,6 +93,9 @@ export class SurfaceDetail {
   private albedoLeft = 0;
   private detailWork: Generator<void, void> | null = null;
   private detailLeft = 0;
+  /** Fewest and most parallax steps, and their reach (m). A zero reach turns the march off. */
+  readonly relief = { value: new THREE.Vector3() };
+  private reliefReach = 0;
 
   /** `repaint`: each lays the road's generated base colour under its own markings. */
   constructor(private readonly anisotropy: number, repaint: ((base: Uint8ClampedArray) => void)[] = []) {
@@ -136,6 +147,17 @@ export class SurfaceDetail {
     if (tier > 0 !== wasOn) for (const material of this.materials) material.needsUpdate = true;
   }
 
+  setRelief(tier: SurfaceTier): void {
+    const { min, max, reach } = RELIEF_TIERS[tier];
+    this.reliefReach = reach;
+    this.relief.value.set(min, max, reach);
+  }
+
+  /** Flattens the relief while a mirrored pass draws, without a recompile. */
+  holdRelief(held: boolean): void {
+    this.relief.value.z = held ? 0 : this.reliefReach;
+  }
+
   apply(material: THREE.MeshStandardMaterial, kind: DetailKind, options: DetailOptions = {}): void {
     this.materials.add(material);
     const compile = material.onBeforeCompile;
@@ -169,10 +191,10 @@ export class SurfaceDetail {
     shader.uniforms.uBankSeason = options.season ?? { value: 1 };
     const [from, to] = KERB_U;
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nattribute float kerbBlend; attribute float bankBlend; varying float vBank;\nvarying float vKerb;")
-      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvKerb = kerbBlend; vBank = bankBlend;");
+      .replace("#include <common>", "#include <common>\nattribute float kerbBlend; attribute float bankBlend; varying float vBank;\nvarying float vKerb;\nattribute float cobbleBlend; varying float vCobble;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvKerb = kerbBlend; vBank = bankBlend; vCobble = cobbleBlend;");
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", "#include <common>\nvarying float vKerb; varying float vBank; uniform float uBankSeason;")
+      .replace("#include <common>", "#include <common>\nvarying float vKerb; varying float vBank; uniform float uBankSeason; varying float vCobble;")
       .replace("#include <map_fragment>", `#include <map_fragment>
         float shoulderSide = min(vMapUv.x, 1.0 - vMapUv.x);
         float bandEdge = max(fwidth(shoulderSide), 1e-5);
@@ -190,36 +212,57 @@ export class SurfaceDetail {
         float kerbAlong = vMapUv.y * 12.0;
         float alongEdge = max(fwidth(kerbAlong), 1e-4);
         float joint = clamp((0.012 - abs(fract(kerbAlong * 0.5 + 0.5) - 0.5) * 2.0) / alongEdge + 0.5, 0.0, 1.0) * min(1.0, 0.024 / alongEdge);
-        diffuseColor.rgb = mix(diffuseColor.rgb, diffuse * vec3(${KERB_COLOUR.toArray().map((c) => c.toFixed(4)).join(", ")}) * (1.0 - 0.55 * joint), 0.82 * kerb);`);
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuse * vec3(${KERB_COLOUR.toArray().map((c) => c.toFixed(4)).join(", ")}) * (1.0 - 0.55 * joint), 0.82 * kerb);
+        // the cobbled drainage strip, in the kerb's band where there is no kerb
+        float cobble = vCobble * (1.0 - vKerb) * clamp((shoulderSide - ${from}) / bandEdge + 0.5, 0.0, 1.0) * clamp((${to} - shoulderSide) / bandEdge + 0.5, 0.0, 1.0);
+        ${this.tier === 0 ? `vec2 sett = vMapUv * vec2(${(10.5 / 0.2).toFixed(2)}, ${(12 / 0.15).toFixed(2)});
+        float settResolved = 1.0 - smoothstep(0.2, 0.7, max(fwidth(sett.x), fwidth(sett.y)));
+        if (cobble > 0.0) {
+          sett.x += mod(floor(sett.y), 2.0) * 0.5;
+          float settTone = fract(sin(dot(floor(sett), vec2(12.9898, 78.233))) * 43758.5453);
+          vec2 settEdge = min(fract(sett), 1.0 - fract(sett));
+          float settStone = mix(0.85, smoothstep(0.02, 0.14, min(settEdge.x, settEdge.y)), settResolved);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuse * ${glsl(COBBLE_COLOUR)} * (0.55 + 0.45 * settStone) * (1.0 + (settTone - 0.5) * 0.35 * settResolved), cobble);
+        }` : `if (cobble > 0.0) {
+          vec4 sett = textureGrad(uSurfaceCobble, cobbleUv, cobbleDx, cobbleDy);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuse * ${glsl(COBBLE_COLOUR)} * (0.5 + 0.5 * smoothstep(0.15, 0.6, sett.a)) * (1.0 - (sett.b - 0.78) * 0.9), cobble);
+        }`}`);
   }
 
-  private hookRoad(shader: THREE.WebGLProgramParametersWithUniforms, { season, markings }: DetailOptions): void {
+  private hookRoad(shader: THREE.WebGLProgramParametersWithUniforms, { season, markings, wet }: DetailOptions): void {
     shader.uniforms.uSurfaceSeason = season ?? { value: 0 };
     shader.uniforms.uSurfaceKerb = this.uniforms.concrete;
+    shader.uniforms.uSurfaceCobble = this.uniforms.cobble;
+    shader.uniforms.uRelief = this.relief;
+    shader.uniforms.uReliefWet = wet ?? { value: 0 };
     if (markings) shader.uniforms.uSurfaceMarkings = { value: markings };
     const nominal = NOMINAL_ROUGHNESS.road.toFixed(2);
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", `#include <common>
         uniform float uSurfaceSeason;
-        uniform sampler2D uSurfaceKerb;${markings ? "\n        uniform sampler2D uSurfaceMarkings;" : ""}${FRAME}`)
+        uniform sampler2D uSurfaceKerb, uSurfaceCobble;
+        uniform float uReliefWet;${markings ? "\n        uniform sampler2D uSurfaceMarkings;" : ""}${FRAME}${PARALLAX_DECLARATIONS}`)
+      // albedo, normal and roughness all read the one displaced coordinate
+      .replace("#include <map_fragment>", roadReliefBlock({ markings: !!markings, kerbTiles: KERB_TILES, cobbleTiles: COBBLE_TILES, band: KERB_U }))
       .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-        vec4 roadDetail = texture2D(uSurfaceDetail, vMapUv);
-        vec2 kerbUv = vMapUv * vec2(${KERB_TILES[0].toFixed(4)}, ${KERB_TILES[1].toFixed(4)});
-        vec2 kerbDx = dFdx(kerbUv), kerbDy = dFdy(kerbUv);
+        vec4 roadDetail = textureGrad(uSurfaceDetail, roadUv, roadDx, roadDy);
         vec4 kerbDetail = vec4(0.5, 0.5, ${nominal}, 1.0);
         // explicit gradients keep the mip level right inside the branch
         if (kerb > 0.0) kerbDetail = textureGrad(uSurfaceKerb, kerbUv, kerbDx, kerbDy);
         float snowed = step(2.5, uSurfaceSeason);
-        float roadPaint = ${markings ? "smoothstep(0.0, 0.08, texture2D(uSurfaceMarkings, vMapUv).r)" : "0.0"};
         float detailKeep = (1.0 - roadPaint) * (1.0 - 0.7 * snowed);
-        float grain = mix(roadDetail.b, kerbDetail.b, kerb);
+        vec4 cobbleDetail = vec4(0.5, 0.5, ${NOMINAL_ROUGHNESS.cobble.toFixed(2)}, 1.0);
+        if (cobble > 0.0) cobbleDetail = textureGrad(uSurfaceCobble, cobbleUv, cobbleDx, cobbleDy);
+        float grain = mix(mix(roadDetail.b, kerbDetail.b, kerb), cobbleDetail.b, cobble);
         diffuseColor.rgb *= 1.0 + (kerbDetail.b - ${nominal}) * ${PROP_TINT.concrete.toFixed(2)} * kerb * detailKeep;
         roughnessFactor = clamp(mix(roughnessFactor, roughnessFactor * grain / ${nominal}, detailKeep), 0.05, 1.0);`)
       .replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>"
         + bend("roadDetail", "vMapUv",
-          "detailKeep * (1.0 - kerb) * (1.0 - smoothstep(12.0, 70.0, length(vViewPosition))) * smoothstep(0.09, 0.7, roughnessFactor)")
+          "detailKeep * (1.0 - kerb) * (1.0 - cobble) * (1.0 - smoothstep(12.0, 70.0, length(vViewPosition))) * smoothstep(0.09, 0.7, roughnessFactor)")
         + bend("kerbDetail", "kerbUv",
-          "kerb * detailKeep * (1.0 - smoothstep(10.0, 55.0, length(vViewPosition))) * smoothstep(0.09, 0.7, roughnessFactor)"));
+          "kerb * detailKeep * (1.0 - smoothstep(10.0, 55.0, length(vViewPosition))) * smoothstep(0.09, 0.7, roughnessFactor)")
+        + bend("cobbleDetail", "cobbleUv",
+          "cobble * detailKeep * (1.0 - smoothstep(14.0, 60.0, length(vViewPosition))) * smoothstep(0.09, 0.7, roughnessFactor)"));
   }
 
   private hookProp(shader: THREE.WebGLProgramParametersWithUniforms, kind: Exclude<DetailKind, "road">, scale: number): void {
@@ -254,7 +297,7 @@ export class SurfaceDetail {
       return;
     }
     this.detailWork = this.buildMaps(tier);
-    this.detailLeft = detailSlices(SIZE[tier].road[1]) + 3 * detailSlices(SIZE[tier].prop[1]) + detailSlices(SIZE[tier].ground);
+    this.detailLeft = detailSlices(SIZE[tier].road[1]) + (DETAIL_KINDS.length - 1) * detailSlices(SIZE[tier].prop[1]) + detailSlices(SIZE[tier].ground);
   }
 
   private *buildAlbedo(repaint: ((base: Uint8ClampedArray) => void)[]): Generator<void, void> {
@@ -319,7 +362,7 @@ if (uSurface.x > 0.5) {
     vec3 tilt = vec3(0.0);
     float grit = 0.0;
     if (rockW < 0.99) {
-      vec4 ground = textureGrad(uSurfaceTile, vGround.xz / 3.1, gx.xz / 3.1, gy.xz / 3.1);
+      vec4 ground = textureGrad(uSurfaceTile, reliefGround.xz / 3.1, gx.xz / 3.1, gy.xz / 3.1);
       vec2 slopeXZ = ground.rg * 2.0 - 1.0;
       tilt = vec3(slopeXZ.x, 0.0, slopeXZ.y) * (soilW * ${f(RELIEF.soil)} + grassW * ${f(RELIEF.grass)});
       tilt *= 1.0 + 0.55 * verge;
@@ -328,13 +371,13 @@ if (uSurface.x > 0.5) {
     if (rockW > 0.01) {
       vec3 planes = pow(abs(n), vec3(4.0));
       planes /= max(0.001, planes.x + planes.y + planes.z);
-      vec4 top = textureGrad(uSurfaceTile, vGround.xz / 5.5, gx.xz / 5.5, gy.xz / 5.5);
+      vec4 top = textureGrad(uSurfaceTile, reliefGround.xz / 5.5, gx.xz / 5.5, gy.xz / 5.5);
       vec2 s = top.rg * 2.0 - 1.0;
       vec3 face = vec3(s.x, 0.0, s.y) * planes.y;
       float pit = top.b * planes.y;
       if (planes.y < 0.95) {
-        vec4 alongX = textureGrad(uSurfaceTile, vGround.zy / 5.5, gx.zy / 5.5, gy.zy / 5.5);
-        vec4 alongZ = textureGrad(uSurfaceTile, vGround.xy / 5.5, gx.xy / 5.5, gy.xy / 5.5);
+        vec4 alongX = textureGrad(uSurfaceTile, reliefGround.zy / 5.5, gx.zy / 5.5, gy.zy / 5.5);
+        vec4 alongZ = textureGrad(uSurfaceTile, reliefGround.xy / 5.5, gx.xy / 5.5, gy.xy / 5.5);
         s = alongX.rg * 2.0 - 1.0;
         face += vec3(0.0, s.y, s.x) * planes.x;
         s = alongZ.rg * 2.0 - 1.0;
@@ -342,9 +385,9 @@ if (uSurface.x > 0.5) {
         pit += alongX.b * planes.x + alongZ.b * planes.z;
         if (uSurface.z > 0.5) {
           vec2 ledge = vec2(17.0, 4.5);
-          s = textureGrad(uSurfaceTile, vGround.zy / ledge, gx.zy / ledge, gy.zy / ledge).rg * 2.0 - 1.0;
+          s = textureGrad(uSurfaceTile, reliefGround.zy / ledge, gx.zy / ledge, gy.zy / ledge).rg * 2.0 - 1.0;
           face += vec3(0.0, s.y, s.x * 0.3) * planes.x * 0.8;
-          s = textureGrad(uSurfaceTile, vGround.xy / ledge, gx.xy / ledge, gy.xy / ledge).rg * 2.0 - 1.0;
+          s = textureGrad(uSurfaceTile, reliefGround.xy / ledge, gx.xy / ledge, gy.xy / ledge).rg * 2.0 - 1.0;
           face += vec3(s.x * 0.3, s.y, 0.0) * planes.z * 0.8;
         }
       } else {

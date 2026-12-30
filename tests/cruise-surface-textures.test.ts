@@ -109,9 +109,9 @@ describe("surface detail textures", () => {
     for (const [tier, road, prop, ground] of [[1, 256, 128, 256], [2, 512, 256, 512]] as const) {
       const surface = ready(tier);
       const textures = surface.textures() as THREE.DataTexture[];
-      expect(textures).toHaveLength(5);
-      expect([textures[4].image.width, textures[4].image.height, textures[4].wrapS]).toEqual([ground, ground, THREE.RepeatWrapping]);
-      expect(surface.ground.value).toBe(textures[4]);
+      expect(textures).toHaveLength(6);
+      expect([textures[5].image.width, textures[5].image.height, textures[5].wrapS]).toEqual([ground, ground, THREE.RepeatWrapping]);
+      expect(surface.ground.value).toBe(textures[5]);
       expect([textures[0].image.width, textures[0].image.height]).toEqual([road, road * 2]);
       for (const t of textures) {
         expect(t.colorSpace).toBe(THREE.NoColorSpace);
@@ -122,7 +122,7 @@ describe("surface detail textures", () => {
       }
       expect(textures[0].wrapS).toBe(THREE.ClampToEdgeWrapping);
       expect(textures[0].anisotropy).toBe(8);
-      for (const t of textures.slice(1, 4)) expect([t.image.width, t.image.height, t.wrapS]).toEqual([prop, prop, THREE.RepeatWrapping]);
+      for (const t of textures.slice(1, 5)) expect([t.image.width, t.image.height, t.wrapS]).toEqual([prop, prop, THREE.RepeatWrapping]);
       expect(textures.reduce((sum, t) => sum + (t.image.width * t.image.height * 4 * 4) / 3, 0)).toBeLessThan(6 * 1024 * 1024);
       surface.dispose();
     }
@@ -163,10 +163,10 @@ describe("surface detail textures", () => {
     surface.apply(material, "road", { markings });
     const shader = compile(material);
     const src = shader.fragmentShader;
-    expect(src.indexOf("texture2D(uSurfaceDetail")).toBeGreaterThan(0);
+    expect(src.indexOf("textureGrad(uSurfaceDetail")).toBeGreaterThan(0);
     expect(src.indexOf("roughnessFactor * grain")).toBeGreaterThan(0);
     expect(src.indexOf("roughnessFactor * grain")).toBeLessThan(src.indexOf("0.09, puddle"));
-    expect(src.match(/texture2D\(uSurfaceDetail/g)).toHaveLength(1);
+    expect(src.match(/textureGrad\(uSurfaceDetail/g)).toHaveLength(1);
     // paint comes from the marking mask, not from how bright the lit or wet surface is
     expect(shader.uniforms.uSurfaceMarkings.value).toBe(markings);
     expect(src).toContain("float roadPaint = smoothstep(0.0, 0.08, texture2D(uSurfaceMarkings, vMapUv).r);");
@@ -209,7 +209,7 @@ describe("surface detail textures", () => {
     expect(shader.uniforms.uSurfaceKerb.value).toBe(surface.textures()[1]);
     expect(shader.vertexShader).toContain("vKerb = kerbBlend;");
     expect(src).toContain("textureGrad(uSurfaceKerb, kerbUv");
-    expect(src).toContain("float grain = mix(roadDetail.b, kerbDetail.b, kerb);");
+    expect(src).toContain("float grain = mix(mix(roadDetail.b, kerbDetail.b, kerb), cobbleDetail.b, cobble);");
     expect(src).toMatch(/vec2 bent = \(kerbDetail\.rg \* 2\.0 - 1\.0\) \* \(kerb \*/);
     surface.setTier(0);
     const low = compile(road);

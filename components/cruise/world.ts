@@ -18,6 +18,8 @@ import { FOLIAGE_GLSL, NOON_SUN_INTENSITY } from "../../lib/cruise/foliage";
 import { treeGeometry, treeMaterial, treeShape, type Tree } from "./trees";
 import { barrierMaterial } from "./barrierMaterials";
 import { ALBEDO_HEIGHT, ALBEDO_WIDTH, SurfaceDetail, detailTier } from "./surfaceTextures";
+import { PARALLAX_DECLARATIONS, TERRAIN_RELIEF } from "./surfaceParallax";
+import { cobbleAt } from "../../lib/cruise/surfaceRelief";
 import { SURFACE_BLOCK, SURFACE_DECLARATIONS, SURFACE_NORMAL, SURFACE_ROUGHNESS } from "./surfaceTextures";
 import { SURFACE_TIERS, surfaceTier } from "../../lib/cruise/surfaceNoise";
 import { IMPOSTOR_SIZE, impostorMaterial, sceneryLod, sceneryTexture, sceneryTransition } from "./impostors";
@@ -632,7 +634,7 @@ export class World {
     this.roadReflection.apply(this.roadMatSolid, 3, this.roadMarkings[1]);
     this.roadReflection.apply(this.highwayMat, 3, this.roadMarkings[2]);
     this.roadMaterials.forEach((mat, i) => {
-      this.surfaceDetail.apply(mat, "road", { season: this.season, markings: this.roadMarkings[i] });
+      this.surfaceDetail.apply(mat, "road", { season: this.season, markings: this.roadMarkings[i], wet: this.roadWet });
       applyPlanar(mat, this.planar, "road");
     });
     for (const mat of this.roadMaterials) installDecodeMaterial(mat);
@@ -845,12 +847,13 @@ export class World {
       shader.uniforms.uSurface = this.surface;
       shader.uniforms.uSurfaceTile = this.surfaceDetail.ground;
       shader.uniforms.uRoadWet = this.roadWet;
+      shader.uniforms.uRelief = this.surfaceDetail.relief;
       shader.vertexShader = shader.vertexShader
         .replace("#include <common>", "#include <common>\nattribute vec3 decodeOffset; attribute vec3 decodeScale;\nattribute vec3 bakedLight; varying vec3 vBake; attribute float verge; varying vec3 vGround; varying vec3 vSlope; varying float vVerge;")
         .replace("#include <begin_vertex>", "#include <begin_vertex>\ntransformed = transformed * decodeScale + decodeOffset;")
         .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvGround = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz; vSlope = normalize(mat3(modelMatrix) * normal); vVerge = verge; vBake = bakedLight;");
       shader.fragmentShader = shader.fragmentShader
-        .replace("#include <common>", "#include <common>\nvarying vec3 vBake; uniform sampler2D uDetail, uGrass, uDirt, uRock; uniform float uGroundQuality; uniform float uSeason;\nvarying vec3 vGround; varying vec3 vSlope; varying float vVerge; uniform float uFineShading;\n" + SURFACE_DECLARATIONS)
+        .replace("#include <common>", "#include <common>\nvarying vec3 vBake; uniform sampler2D uDetail, uGrass, uDirt, uRock; uniform float uGroundQuality; uniform float uSeason;\nvarying vec3 vGround; varying vec3 vSlope; varying float vVerge; uniform float uFineShading;\n" + SURFACE_DECLARATIONS + PARALLAX_DECLARATIONS)
         .replace("#include <aomap_fragment>", `#include <aomap_fragment>
           float contact = smoothstep(0.008, mix(0.31, 0.27, uFineShading), vBake.z) * smoothstep(0.5, 3.0, vVerge) * smoothstep(${WATER_Y.toFixed(2)}, ${(WATER_Y+1).toFixed(2)}, vGround.y);
           // Far plants are thinned out as cards, so their marks fade with them.
@@ -897,6 +900,7 @@ export class World {
             float scree = smoothstep(0.075, 0.155, exposure) * (1.0 - bedrock);
             float stone = bedrock + 0.55 * scree;
             float verge = (1.0 - smoothstep(1.0, 6.5, vVerge + (fine - 0.5) * 2.2 + (clump - 0.5) * 3.0)) * smoothstep(-1.0, 1.0, vVerge);
+            ${TERRAIN_RELIEF}
             c = mix(c, vec3(0.17, 0.116, 0.063), green * bare * 0.58);
             green *= 1.0 - bare;
             float turf = green * (1.0 - stone) * smoothstep(1.2, 3.8, vVerge + 4.0 * (tussock - 0.5));
@@ -908,20 +912,20 @@ export class World {
             float layerFade = 1.0 - smoothstep(0.7, 2.5, fwidth(bedding));
             // the grain only counts while near > 0 (inside 480 m); explicit gradients keep the mips identical
             if (near > 0.0) {
-              vec2 uv = vGround.xz / 9.0;
+              vec2 uv = reliefGround.xz / 9.0;
               vec2 uvx = gx.xz / 9.0, uvy = gy.xz / 9.0;
               mat2 rot = mat2(0.8, -0.6, 0.6, 0.8) * 4.3;
               vec2 turn = rot * uv + vec2(7.3, 2.1);
               vec3 blades = textureGrad(uGrass, turn * 1.85, rot * uvx * 1.85, rot * uvy * 1.85).rgb;
               vec3 meadow = mix(textureGrad(uGrass, uv, uvx, uvy).rgb, blades, 0.35 + 0.45 * smoothstep(0.25, 0.75, mottled));
               vec3 soil = textureGrad( uDirt, uv * 0.73, uvx * 0.73, uvy * 0.73 ).rgb;
-              vec3 rock = textureGrad( uRock, vGround.xz / 18.0, gx.xz / 18.0, gy.xz / 18.0 ).rgb;
+              vec3 rock = textureGrad( uRock, reliefGround.xz / 18.0, gx.xz / 18.0, gy.xz / 18.0 ).rgb;
               vec3 weights = pow( abs( normalize(vSlope) ), vec3(4.0) );
               weights /= max(0.001, weights.x + weights.y + weights.z);
               if (weights.y < 0.95) {
                 rock = rock * weights.y
-                  + textureGrad( uRock, vGround.zy / 18.0, gx.zy / 18.0, gy.zy / 18.0 ).rgb * weights.x
-                  + textureGrad( uRock, vGround.xy / 18.0, gx.xy / 18.0, gy.xy / 18.0 ).rgb * weights.z;
+                  + textureGrad( uRock, reliefGround.zy / 18.0, gx.zy / 18.0, gy.zy / 18.0 ).rgb * weights.x
+                  + textureGrad( uRock, reliefGround.xy / 18.0, gx.xy / 18.0, gy.xy / 18.0 ).rgb * weights.z;
               }
               rock *= 1.0 + 0.055 * sin(bedding) * layerFade * bedrock * smoothstep(0.28, 0.7, mottled);
               float closeGrain = 1.0 - smoothstep(22.0, 85.0, dist);
@@ -972,11 +976,17 @@ export class World {
     this.updateSurface();
   }
 
+  /** Flattens the parallax relief for the length of a mirrored pass. */
+  holdRelief(held: boolean): void {
+    this.surfaceDetail.holdRelief(held);
+  }
+
   private updateSurface(): void {
     const tier = surfaceTier(this.range.ring);
     const on = this.groundRelief;
     this.surface.value.set(on ? 1 : 0, on ? SURFACE_TIERS[tier].reach : 0, on && tier === "ultra" ? 1 : 0);
     this.surfaceDetail.setTier(on ? detailTier(this.range.ring) : 0);
+    this.surfaceDetail.setRelief(on ? tier : "low");
   }
 
   /** The far ground's mesh at the current reach: positions and colours filled in when it's centred. */
@@ -2443,7 +2453,7 @@ ${FOLIAGE_GLSL}`)
     for (const m of [posts, signPosts, poles, ...boards, details.joints, details.strips, details.frames]) m.userData.horizonOccludable = true;
     details.labelMesh.userData.horizonOccludable = true;
     const cols = SECTION.length;
-    const geo = streamGeometry((CHUNK + 1) * cols, { position: 3, normal: 3, uv: 2, color: 3, bankBlend: 1, kerbBlend: 1 });
+    const geo = streamGeometry((CHUNK + 1) * cols, { position: 3, normal: 3, uv: 2, color: 3, bankBlend: 1, kerbBlend: 1, cobbleBlend: 1 });
     const idx: number[] = [];
     for (let i = 0; i < CHUNK; i++) {
       for (let k = 0; k < cols - 1; k++) {
@@ -2547,7 +2557,7 @@ ${FOLIAGE_GLSL}`)
     const clear = (x: number, z: number, radius: number) => dist.terrainQuery(x, z)[0] >= roadsideClearance(dist.halfWidth, radius);
     const cols = SECTION.length;
     const geo = mesh.geometry;
-    const { position, uv, color: roadColors, kerbBlend, bankBlend } = geo.attributes;
+    const { position, uv, color: roadColors, kerbBlend, bankBlend, cobbleBlend } = geo.attributes;
     let vertex = 0;
     for (let i = 0; i <= CHUNK; i++) {
       const s = (i0 + i) * STEP;
@@ -2561,6 +2571,7 @@ ${FOLIAGE_GLSL}`)
         uv.setXY(vertex, u, s / DASH_PERIOD);
         kerbBlend.setX(vertex, highwayAt(s));
         bankBlend.setX(vertex, surface === "bridge" ? 0 : 1);
+        cobbleBlend.setX(vertex, surface === "bridge" ? 0 : cobbleAt(s));
         const phase = s / 37;
         const patch = 1 - 0.09 * Math.pow(Math.max(0, Math.sin(phase) * Math.sin(phase * 0.71 + u * 9)), 4);
         const tint = surface === "fresh" ? 0.82 : surface === "concrete" ? 1.4 : surface === "bridge" ? 1.18 : 1;

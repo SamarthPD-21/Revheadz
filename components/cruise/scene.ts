@@ -428,7 +428,9 @@ export class CruiseScene {
     view.s = this.body.s;
     view.wet = this.mirrorWetRoad ? this.atmo.light.wet : 0;
     view.signature = this.world.shadowEpoch * 100 + this.shownHour;
+    this.world.holdRelief(true);
     this.planar.update(this.scene, this.camera, view);
+    this.world.holdRelief(false);
     const src = this.planar.reflectionFrustum.planes;
     const dst = this.viewMasks.reflection.planes;
     for (let i = 0; i < 6; i++) { const p = src[i], q = dst[i]; q.nx = p.nx; q.ny = p.ny; q.nz = p.nz; q.d = p.d; }
