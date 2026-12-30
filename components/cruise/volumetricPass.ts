@@ -2,6 +2,16 @@ import * as THREE from "three";
 import { FullScreenQuad, Pass } from "three/examples/jsm/postprocessing/Pass.js";
 import { BEAM_ANGLE, BEAM_PROFILES, type Beam } from "../../lib/cruise/headlights";
 import { SCATTER_FOOTPRINT, SCATTER_SAMPLES, beamBounds, sunScreenFade, type BeamBounds, type ScatterQuality } from "../../lib/cruise/scattering";
+import { FOG_CELL, FOG_GRID, FOG_HEIGHT_MIN, FOG_HEIGHT_SPAN, FOG_SAMPLES, HEIGHT_FOG, MARCH_STEP_AT, NEGLIGIBLE_MIST } from "../../lib/cruise/heightFog";
+import { WATER_Y } from "../../lib/cruise/road";
+
+/** The ground under the mist, as the world keeps it. */
+export interface FogField {
+  readonly texture: THREE.Texture;
+  /** Lattice index of the texture's first texel, x and z. */
+  readonly origin: THREE.Vector2;
+  ready: boolean;
+}
 
 /** What lights the air this frame. The scene writes it; all of it is in world space. */
 export class ScatterInputs {
@@ -17,6 +27,12 @@ export class ScatterInputs {
   /** How much the air shows the beam, 0..1; 0 with the lamps off or in clear air. */
   beamDensity = 0;
   fogDensity = 0;
+  /** How much low mist the air holds, 0..1. */
+  mist = 0;
+  terrain: FogField | null = null;
+  /** The mist's colour away from the sun and towards it, linear. */
+  readonly mistColor = new THREE.Color(0.5, 0.6, 0.7);
+  readonly mistSunColor = new THREE.Color(0.7, 0.6, 0.5);
 }
 
 /** Below this a contribution cannot be seen, and is not drawn. */
@@ -26,7 +42,64 @@ const BEAM_GAIN = 0.065;
 const BOUNDS: Record<Beam, BeamBounds> = { low: beamBounds("low"), high: beamBounds("high") };
 const UP = new THREE.Vector3(0, 1, 0);
 
-const VERTEX = "varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }";
+const VERTEX = `out vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+
+const f = (n: number) => n.toFixed(5);
+
+// the mist: the density and march steps of lib/cruise/heightFog
+const MIST = `
+uniform sampler2D tGround;
+uniform vec2 uGroundOrigin;
+uniform mat4 uCameraWorld;
+uniform vec3 uSunView;
+uniform float uMist;
+uniform int uFogSamples;
+layout(location = 1) out highp vec4 outMist;
+
+float hash(vec2 p) {
+  vec3 q = fract(vec3(p.xyx) * 0.1031);
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
+// patches anchored to the world, so they stay put as the car drives through
+float patches(vec2 p) {
+  vec2 i = floor(p);
+  vec2 g = fract(p);
+  g = g * g * (3.0 - 2.0 * g);
+  float a = hash(mod(i, 289.0)), b = hash(mod(i + vec2(1.0, 0.0), 289.0));
+  float c = hash(mod(i + vec2(0.0, 1.0), 289.0)), d = hash(mod(i + vec2(1.0, 1.0), 289.0));
+  return mix(mix(a, b, g.x), mix(c, d, g.x), g.y);
+}
+float mistDensity(vec3 p) {
+  vec3 ground = texture(tGround, (p.xz / ${f(FOG_CELL)} - uGroundOrigin + 0.5) / ${f(FOG_GRID)}).rgb;
+  float above = p.y - max(ground.r * ${f(FOG_HEIGHT_SPAN)} + ${f(FOG_HEIGHT_MIN)}, ${f(WATER_Y)});
+  float here = min(1.0, ${f(HEIGHT_FOG.base)} + ${f(HEIGHT_FOG.valley)} * ground.g + ${f(HEIGHT_FOG.water)} * ground.b);
+  float n = patches(p.xz / 70.0);
+  if (uFogSamples > 6) n = mix(n, patches(p.xz / 23.0 + 17.0), 0.35);
+  return ${f(HEIGHT_FOG.peak)} * uMist * here * exp(-max(above, 0.0) / ${f(HEIGHT_FOG.scale)}) * (0.45 + 1.1 * n);
+}
+// the share of light left at the nearest and the farthest depth under this texel
+vec2 mistThrough(vec3 dir, float nearDist, float farDist) {
+  vec3 eye = uCameraWorld[3].xyz;
+  vec3 ray = mat3(uCameraWorld) * dir;
+  float len = min(farDist, ${f(HEIGHT_FOG.max)}) - ${f(HEIGHT_FOG.start)};
+  if (len <= 0.0) return vec2(1.0);
+  float stopNear = min(nearDist, ${f(HEIGHT_FOG.max)});
+  vec2 depth = vec2(0.0);
+  float from = 0.0;
+  for (int k = 0; k < 10; k++) {
+    if (k >= uFogSamples) break;
+    float s = float(k + 1) / float(uFogSamples);
+    float to = len * s * (0.35 + 0.65 * s);
+    float stride = to - from;
+    float a = ${f(HEIGHT_FOG.start)} + from;
+    // the same place in every texel's step: a per-pixel offset shows as a weave once upsampled
+    float density = mistDensity(eye + ray * (a + stride * ${f(MARCH_STEP_AT)}));
+    depth += density * vec2(clamp(stopNear - a, 0.0, stride), stride);
+    from = to;
+  }
+  return exp(-depth);
+}`;
 
 const FRAGMENT = `
 uniform sampler2D tDepth, tLamp;
@@ -36,18 +109,23 @@ uniform vec3 uSunDir, uSunColor, uLampEye, uLampColor, uWedge;
 uniform mat3 uViewToLamp;
 uniform float uSunStrength, uBeam, uReach, uTanAngle, uFog;
 uniform int uSunSamples, uConeSamples;
-varying vec2 vUv;
+in vec2 vUv;
+layout(location = 0) out highp vec4 outScatter;
+${MIST}
 
-float nearestDepth() {
-  float depth = 1.0;
+// nearest and farthest
+vec2 footprintDepth() {
+  vec2 depth = vec2(1.0, 0.0);
   for (int x = 0; x < ${SCATTER_FOOTPRINT.length}; x++) {
     for (int y = 0; y < ${SCATTER_FOOTPRINT.length}; y++) {
-      depth = min(depth, texture2D(tDepth, vUv + uTexel * (vec2(x, y) + ${SCATTER_FOOTPRINT[0].toFixed(1)})).r);
+      float d = texture(tDepth, vUv + uTexel * (vec2(x, y) + ${SCATTER_FOOTPRINT[0].toFixed(1)})).r;
+      depth = vec2(min(depth.x, d), max(depth.y, d));
     }
   }
   return depth;
 }
-float sky(vec2 uv) { return step(0.999999, texture2D(tDepth, uv).r); }
+float viewZ(float depth) { return uClip.x * uClip.y / (uClip.y - depth * (uClip.y - uClip.x)); }
+float sky(vec2 uv) { return step(0.999999, texture(tDepth, uv).r); }
 
 // keeps the part of the span where c0 + c1 t <= 0
 void clipSpan(inout vec2 span, float c0, float c1) {
@@ -58,8 +136,8 @@ void clipSpan(inout vec2 span, float c0, float c1) {
 
 void main() {
   // the nearest depth under this texel, so the car, posts and ridges keep their outlines
-  float depth = nearestDepth();
-  float z = uClip.x * uClip.y / (uClip.y - depth * (uClip.y - uClip.x));
+  vec2 depth = footprintDepth();
+  float z = viewZ(depth.x);
   vec4 corner = uProjectionInverse * vec4(vUv * 2.0 - 1.0, 1.0, 1.0);
   vec3 ray = corner.xyz / corner.w;
   ray /= -ray.z;
@@ -120,7 +198,7 @@ void main() {
         float s = (float(i) + 0.5) / float(uConeSamples);
         float t = span.x + len * s * s;
         vec3 p = o + v * t;
-        float lit = texture2D(tLamp, p.xy / max(p.z, 0.3) / uTanAngle * 0.5 + 0.5).r;
+        float lit = texture(tLamp, p.xy / max(p.z, 0.3) / uTanAngle * 0.5 + 0.5).r;
         float r = length(p);
         float fall = (1.0 - smoothstep(0.5, 1.0, r / uReach)) / (1.0 + 0.008 * r * r);
         float fogged = uFog * (t + r);
@@ -130,7 +208,10 @@ void main() {
     }
   }
 
-  gl_FragColor = vec4(color, z);
+  outScatter = vec4(color, z);
+  float farZ = viewZ(depth.y);
+  vec2 through = uMist > 0.0 ? mistThrough(dir, dist, farZ * stretch) : vec2(1.0);
+  outMist = vec4(through, farZ, pow(max(dot(dir, uSunView), 0.0), 6.0));
 }`;
 
 /**
@@ -139,7 +220,7 @@ void main() {
  * dimming), into its own target; the output pass lays it over the frame using the scene's depth.
  */
 export class VolumetricPass extends Pass {
-  readonly target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
+  readonly target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false, count: 2 });
   quality: ScatterQuality = "off";
   /** Set while loading, to link the program with a frame that draws it. */
   warming = false;
@@ -147,6 +228,7 @@ export class VolumetricPass extends Pass {
   active = false;
   readonly material = new THREE.ShaderMaterial({
     name: "Volumetric",
+    glslVersion: THREE.GLSL3,
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,
     blending: THREE.NoBlending,
@@ -172,6 +254,12 @@ export class VolumetricPass extends Pass {
       uFog: { value: 0 },
       uSunSamples: { value: 0 },
       uConeSamples: { value: 0 },
+      tGround: { value: null as THREE.Texture | null },
+      uGroundOrigin: { value: new THREE.Vector2() },
+      uCameraWorld: { value: new THREE.Matrix4() },
+      uSunView: { value: new THREE.Vector3(0, 1, 0) },
+      uMist: { value: 0 },
+      uFogSamples: { value: 0 },
     },
   });
   private readonly quad = new FullScreenQuad(this.material);
@@ -207,15 +295,26 @@ export class VolumetricPass extends Pass {
     const on = this.quality !== "off";
     const sun = on && inputs.sunStrength > NEGLIGIBLE;
     const beam = on && inputs.beamDensity > NEGLIGIBLE && inputs.lampMap !== null;
-    this.enabled = on && (sun || beam || this.warming);
+    const terrain = inputs.terrain;
+    const mist = on && inputs.mist >= NEGLIGIBLE_MIST && terrain !== null && terrain.ready;
+    this.enabled = on && (sun || beam || mist || this.warming);
     this.active = false;
     u.uSunStrength.value = 0;
     u.uBeam.value = 0;
+    u.uMist.value = 0;
     if (!this.enabled) return;
     camera.updateMatrixWorld();
     if (sun) this.aimSun();
     if (beam) this.aimLamp();
-    this.active = this.warming || u.uSunStrength.value > 0 || u.uBeam.value > 0;
+    if (mist) {
+      u.uMist.value = inputs.mist;
+      u.tGround.value = terrain.texture;
+      u.uGroundOrigin.value.copy(terrain.origin);
+      u.uCameraWorld.value.copy(camera.matrixWorld);
+      u.uSunView.value.copy(inputs.sunDirection).transformDirection(camera.matrixWorldInverse);
+    }
+    u.uFogSamples.value = FOG_SAMPLES[this.quality];
+    this.active = this.warming || mist || u.uSunStrength.value > 0 || u.uBeam.value > 0;
     const samples = SCATTER_SAMPLES[this.quality];
     u.uSunSamples.value = samples.sun;
     u.uConeSamples.value = samples.cone;
@@ -261,6 +360,11 @@ export class VolumetricPass extends Pass {
     u.uBeam.value = inputs.beamDensity * BEAM_GAIN * (inputs.lampPower / BEAM_PROFILES.low.intensity);
     u.uLampColor.value.copy(inputs.lampColor);
     u.tLamp.value = inputs.lampMap;
+  }
+
+  /** Whether this frame's second attachment holds mist to lay over the scene. */
+  get misty(): boolean {
+    return this.active && this.material.uniforms.uMist.value > 0;
   }
 
   render(renderer: THREE.WebGLRenderer): void {

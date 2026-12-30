@@ -5,6 +5,8 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { compileInSceneTarget, depthResolveSupported, dropPostDepth, pinSceneTarget, sceneSampleCount, setSceneDepth, setSceneSamples } from "./composerTargets";
 import { ScatterInputs, VolumetricPass } from "./volumetricPass";
 import { FlareOverlay, type Flare } from "./flareOverlay";
+import { DepthConsumers, type DepthConsumer } from "../../lib/cruise/depthConsumers";
+import { fogMode } from "../../lib/cruise/heightFog";
 import { BLOOM_SIGNAL, EmissiveBloom } from "./emissiveBloom";
 import { primeOutput, speedBlurOutputPass } from "./speedBlur";
 import { bloomLevels } from "../../lib/cruise/bloom";
@@ -67,6 +69,8 @@ export class PostPipeline {
   /** Built the first time the settings ask for it, on a device that can resolve the scene's depth. */
   private volumetric: VolumetricPass | null = null;
   private depthResolves: boolean | null = null;
+  /** Everything that reads the scene's resolved depth claims it here. */
+  private readonly depth = new DepthConsumers();
   private warmed = false;
   private gradeAllowed = false;
   private glowAllowed = true;
@@ -142,6 +146,24 @@ export class PostPipeline {
       this.composer.setSize(x, y);
       this.spare?.setSize(x, y);
     }
+  }
+
+  /**
+   * Gives or takes back one effect's claim on the scene's depth. False where the device cannot
+   * resolve it; the depth texture goes once nobody holds a claim.
+   */
+  claimDepth(consumer: DepthConsumer, on: boolean): boolean {
+    if (on) this.depthResolves ??= depthResolveSupported(this.renderer, this.samples);
+    const granted = on && this.depthResolves === true;
+    if (granted) this.depth.claim(consumer);
+    else this.depth.release(consumer);
+    setSceneDepth(this.composer, this.depth.held);
+    return granted;
+  }
+
+  /** Whether low mist is raymarched over composed frames, rather than left to the analytic fog. */
+  get marches(): boolean {
+    return !this.linking && (this.volumetric?.quality ?? "off") !== "off";
   }
 
   addCapture(capture: Capture): void {
@@ -256,12 +278,18 @@ export class PostPipeline {
   private prepareScattering(composed: boolean, flare = false): void {
     const volumetric = this.volumetric;
     const active = composed && Boolean(volumetric?.active);
-    this.composer.renderTarget2.resolveDepthBuffer = active || flare;
-    const { scatter, tScatter, tDepth, uClip, uScatterSize } = this.output.uniforms;
+    this.depth.read("scattering", active);
+    this.depth.read("flare", flare);
+    this.composer.renderTarget2.resolveDepthBuffer = this.depth.resolves;
+    const { scatter, tScatter, tDepth, uClip, uScatterSize, mist, tMist, uMistColor, uMistSunColor } = this.output.uniforms;
     scatter.value = active ? 1 : 0;
+    mist.value = active && volumetric!.misty ? 1 : 0;
     if (!active) return;
     const { target } = volumetric!;
     tScatter.value = target.texture;
+    tMist.value = target.textures[1];
+    uMistColor.value.copy(this.air.mistColor);
+    uMistSunColor.value.copy(this.air.mistSunColor);
     tDepth.value = this.composer.renderTarget2.depthTexture;
     const { near, far } = this.camera as THREE.PerspectiveCamera;
     uClip.value.set(near, far);
@@ -269,15 +297,18 @@ export class PostPipeline {
   }
 
   private setVolumetrics(quality: QualityFeatures["volumetrics"]): void {
-    if (quality !== "off") this.depthResolves ??= depthResolveSupported(this.renderer, this.samples);
-    const on = quality !== "off" && this.depthResolves === true;
-    setSceneDepth(this.composer, on);
-    if (!on) {
+    const resolves = this.claimDepth("scattering", quality !== "off");
+    // the flare overlay reads the same depth whenever the scattering may own it
+    this.claimDepth("flare", resolves);
+    if (fogMode(quality, resolves) === "analytic") {
+      // the materials' own fog carries the mist then: nothing here reads depth or needs the composer
       if (!this.volumetric) return;
       this.volumetric.quality = "off";
       this.volumetric.enabled = this.volumetric.active = false;
       this.volumetric.target.dispose();
-      this.output.uniforms.tScatter.value = this.output.uniforms.tDepth.value = null;
+      const { tScatter, tMist, tDepth, scatter, mist } = this.output.uniforms;
+      tScatter.value = tMist.value = tDepth.value = null;
+      scatter.value = mist.value = 0;
       return;
     }
     const added = !this.volumetric;

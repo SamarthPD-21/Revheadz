@@ -537,6 +537,32 @@ describe("volumetric lighting", () => {
     post.dispose();
   });
 
+  it("leaves the flare and the mist to the canvas where volumetric lighting is off", () => {
+    const { post, path } = build({ depthResolves: true });
+    post.configure({ bloom: true, motionBlur: true, volumetrics: "off" });
+    const lens = new THREE.Object3D();
+    lens.position.set(0, 100, -1000);
+    post.flare = { lens, elements: [] };
+    post.air.mist = 1;
+    post.bloom.strength = 0;
+    expect(path()).toBe("direct");
+    expect(post.composer.renderTarget2.depthTexture).toBeNull();
+    post.dispose();
+  });
+
+  it("keeps the depth for another holder and frees the scattering target when switched off", () => {
+    const { post } = lit();
+    const freed = vi.fn();
+    (post as unknown as { volumetric: { target: THREE.WebGLRenderTarget } }).volumetric.target.addEventListener("dispose", freed);
+    expect(post.claimDepth("occlusion", true)).toBe(true);
+    post.configure({ bloom: false, volumetrics: "off" });
+    expect(freed).toHaveBeenCalledOnce();
+    expect(scene(post).depthTexture).not.toBeNull();
+    post.claimDepth("occlusion", false);
+    expect(scene(post).depthTexture).toBeNull();
+    post.dispose();
+  });
+
   it("keeps the flare the same whether or not there is light to scatter", () => {
     const stub = stubRenderer({ depthResolves: true });
     const camera = new THREE.PerspectiveCamera();

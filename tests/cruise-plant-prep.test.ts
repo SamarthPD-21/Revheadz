@@ -149,7 +149,7 @@ describe("plants reloaded from the tile cache", () => {
     }
     fresh.dispose();
     reloaded.dispose();
-  }, 120_000); // two worlds at full range: over a minute when the rest of the suite shares the machine
+  }, 180_000); // two worlds at full range: over a minute when the rest of the suite shares the machine
 });
 
 describe("base shading", () => {

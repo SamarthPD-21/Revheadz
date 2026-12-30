@@ -10,8 +10,14 @@ describe("speed blur fused into the output pass", () => {
     // five taps of the frame, each with its glow, through the one helper (its own declaration aside)
     expect(src.match(/(?<!vec4 )\blit\(/g)).toHaveLength(5);
     expect(src.match(/texture2D\(tDiffuse/g)).toHaveLength(1);
-    // the glow, and the scattering's own depth and colour
-    expect(src.match(/texture2D\(/g)).toHaveLength(4);
+    // besides the frame: the glow, then depth and quarter-size texels for the scattering and the mist
+    expect(src.match(/texture2D\(tBloom/g)).toHaveLength(1);
+    expect(src.match(/texture2D\(tDepth/g)).toHaveLength(2);
+    expect(src.match(/texture2D\(tScatter/g)).toHaveLength(2);
+    expect(src.match(/texture2D\(tMist/g)).toHaveLength(1);
+    expect(src.match(/texture2D\(/g)).toHaveLength(7);
+    expect(src.indexOf("color.rgb = misted(color.rgb)")).toBeGreaterThan(-1);
+    expect(src.indexOf("color.rgb = misted(color.rgb)")).toBeLessThan(src.indexOf("color.rgb += scattered()"));
     expect(src.indexOf("color.rgb += scattered()")).toBeLessThan(src.indexOf("sRGBTransferOETF( gl_FragColor )"));
   });
 

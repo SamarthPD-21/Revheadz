@@ -45,6 +45,7 @@ import { crownFor, readyPlants, shadeBase, type PlantBand } from "../../lib/crui
 import { createInstanceBounds, refreshInstanceBounds, type InstanceBounds } from "../../lib/cruise/instanceBounds";
 import { VIEW_KEY_SIZE, viewChanged } from "../../lib/cruise/visibility";
 import { createHorizon, ensureHorizon, clearHorizon, invalidateHorizon, horizonNeedsReset, insertOccluder, occluderFromAABB, queryOcclusion, horizonBinsForTier, type OccluderBlock, type OcclusionQuery } from "../../lib/cruise/horizon";
+import { FogTerrain, FOG_GRID } from "../../lib/cruise/heightFog";
 
 /** Near ground comes in square tiles this wide, m, with this many quads a side (4 m apart). */
 const TILE = 160;
@@ -593,6 +594,18 @@ export class World {
   private farNext = 0;
   private farCentre = "";
   private readonly water = new LakeWater(this.planar, TILE);
+  private readonly fogTerrain = new FogTerrain();
+  /** The coarse ground the low mist lies on, filled as the far ground is laid. */
+  readonly fogField = {
+    texture: new THREE.DataTexture(this.fogTerrain.data, FOG_GRID, FOG_GRID),
+    origin: new THREE.Vector2(),
+    ready: false,
+  };
+
+  /** Ground height and mist concentration under a world point, from the coarse fog field. */
+  sampleFogTerrain(x: number, z: number): { groundY: number; concentration: number } {
+    return this.fogTerrain.sample(x, z);
+  }
   private camTile = { x: 0, z: 0 };
   private readonly pt: RoadPoint = { x: 0, y: 0, z: 0, heading: 0, curvature: 0, grade: 0 };
 
@@ -2335,6 +2348,11 @@ ${FOLIAGE_GLSL}`)
       yield;
     }
     if (geo !== this.far.geometry) return;
+    this.fogTerrain.load(heights, F, cx - FAR_HALF, cz - FAR_HALF);
+    this.fogField.origin.set(this.fogTerrain.gx0, this.fogTerrain.gz0);
+    this.fogField.texture.magFilter = this.fogField.texture.minFilter = THREE.LinearFilter;
+    this.fogField.texture.needsUpdate = true;
+    this.fogField.ready = true;
     const size = F * F * 3;
     geo.attributes.position.array.set(pos.array.subarray(0, size));
     geo.attributes.color.array.set(col.array.subarray(0, size));
@@ -3087,6 +3105,7 @@ ${FOLIAGE_GLSL}`)
       mat.dispose();
     }
     this.water.dispose();
+    this.fogField.texture.dispose();
     this.detail.dispose();
     this.surfaces.forEach((t) => t.dispose());
   }

@@ -5,6 +5,7 @@ import { CruiseScene } from "../components/cruise/scene";
 import { PostPipeline } from "../components/cruise/postPipeline";
 import { sceneStub } from "./sceneStub";
 import { Landscape } from "../lib/cruise/terrain";
+import { DepthConsumers } from "../lib/cruise/depthConsumers";
 
 describe("shader warm-up", () => {
   let world: World;
@@ -113,8 +114,8 @@ describe("shader warm-up", () => {
     const scene = Object.assign(Object.create(CruiseScene.prototype), {
       renderer,
       post: Object.assign(Object.create(PostPipeline.prototype), {
-        renderer, composer, samples: 4, glowAllowed: true, scattering: [], bloom: { enabled: false },
-        output: { uniforms: { amount: { value: 0 }, glow: { value: 0 }, scatter: { value: 0 }, tScatter: { value: null }, tDepth: { value: null } } },
+        renderer, composer, samples: 4, glowAllowed: true, scattering: [], bloom: { enabled: false }, depth: new DepthConsumers(),
+        output: { uniforms: { amount: { value: 0 }, glow: { value: 0 }, scatter: { value: 0 }, tScatter: { value: null }, tDepth: { value: null }, mist: { value: 0 } } },
       }),
       camera: new THREE.PerspectiveCamera(),
       carRoot: { position: new THREE.Vector3() },

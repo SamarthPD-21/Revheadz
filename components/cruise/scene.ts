@@ -9,6 +9,8 @@ import { speedBlurAmount, windBuffet, type RoadFeedback } from "../../lib/cruise
 import type { AcousticSample } from "../../lib/cruise/acoustics";
 import { headlampProjection } from "./carLighting";
 import { airScatter } from "../../lib/cruise/scattering";
+import { NEGLIGIBLE_MIST, fogDensity, fogMist, overlapDepth } from "../../lib/cruise/heightFog";
+import { setMistAir } from "./altitudeFog";
 import { BEAM_ANGLE, BEAM_DECAY, BEAM_PENUMBRA, BEAM_PROFILES, adaptGlare, headlightsOn, type Headlights, type Beam } from "../../lib/cruise/headlights";
 import { NightRoad } from "./nightRoad";
 import { DistantLights } from "./distantLights";
@@ -1376,6 +1378,7 @@ export class CruiseScene {
     air.sunColor.copy(shafts.color);
     air.sunStrength = shafts.strength;
     this.post.flare = this.atmo.lensFlare;
+    this.updateMist(air);
     air.beamDensity = 0;
     if (!projects) {
       this.world.roadReflection.turnOff();
@@ -1401,8 +1404,31 @@ export class CruiseScene {
     air.lampMap = beam.map;
     air.lampPower = beam.intensity;
     air.beam = this.beam;
-    air.beamDensity = airScatter(this.weather);
+    // damp low air shows the beams a little even without rain or fog
+    air.beamDensity = Math.max(airScatter(this.weather), 0.3 * air.mist);
     air.fogDensity = this.scene.fog instanceof THREE.FogExp2 ? this.scene.fog.density : 0;
+  }
+
+  /** The low mist for this frame, and the distance fog it takes over from. */
+  private updateMist(air: PostPipeline["air"]): void {
+    const terrain = this.world.fogField ?? null;
+    air.terrain = terrain;
+    const mist = terrain?.ready ? fogMist(this.weather, this.atmo.light.elevation, this.shownHour) : 0;
+    air.mist = mist;
+    // marched or laid on by the materials, the mist takes over its share of the near distance fog
+    this.atmo.shareFog?.(this.scene, overlapDepth(mist));
+    if (!this.post.marches && terrain?.ready && mist >= NEGLIGIBLE_MIST) {
+      const ground = this.world.sampleFogTerrain(this.camera.position.x, this.camera.position.z);
+      setMistAir(fogDensity(0, ground.concentration, mist), ground.groundY);
+    } else setMistAir(0, 0);
+    const fog = this.scene.fog;
+    if (!(fog instanceof THREE.FogExp2)) return;
+    air.mistColor.copy(fog.color).multiplyScalar(1.08);
+    // warmer and brighter looking towards a sun that is up
+    const day = THREE.MathUtils.smoothstep(this.atmo.light.elevation, -4, 8) * (1 - this.weather.cloud * 0.8);
+    const sunColor = (this.atmo as unknown as { sun?: { color: THREE.Color } }).sun?.color;
+    if (sunColor) air.mistSunColor.copy(air.mistColor).lerp(sunColor, 0.45 * day);
+    else air.mistSunColor.copy(air.mistColor);
   }
 
   private applyLook(look: Look, force: boolean) {
@@ -1837,6 +1863,7 @@ export class CruiseScene {
   }
 
   dispose(): void {
+    setMistAir(0, 0);
     this.tyreContacts?.dispose();
     this.carLod?.dispose();
     this.car.dispose();

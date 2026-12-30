@@ -13,6 +13,8 @@ import { BLOOM_SIGNAL } from "./emissiveBloom";
 import { sunBloomWeight } from "../../lib/cruise/bloom";
 import { displayExposure, createGrade, resolveGrade, type Rgb } from "../../lib/cruise/colorGrade";
 import { sunShaftStrength } from "../../lib/cruise/scattering";
+import { installAltitudeFog } from "./altitudeFog";
+import { reducedFogDensity } from "../../lib/cruise/heightFog";
 import type { Flare } from "./flareOverlay";
 import type { CloudQuality } from "../../lib/cruise/graphicsQuality";
 import { NOON_SUN_INTENSITY } from "../../lib/cruise/foliage";
@@ -46,6 +48,8 @@ const ENV_NIGHT = new THREE.Color(0.01, 0.015, 0.035);
 const WEATHER = { clear: 0, haze: 1, fog: 2, rain: 3 };
 const DENSITY = { clear: 0.00036, haze: 0.0007, fog: 0.0045, rain: 0.0022 };
 const CLOUD_MOON = new THREE.Color(0.09, 0.12, 0.19);
+installAltitudeFog();
+
 export function sunElevation(hour: number, season: Season): number {
   const dayFrac = (hour - 6) / 13.5;
   const nightFrac = (((hour - 19.5) % 24) + 24) % 24 / 10.5;
@@ -334,6 +338,12 @@ export class Atmosphere {
   }
 
   private exposureBase = 1;
+  private fogDensity = 0;
+
+  /** Hands the raymarched mist its part of the distance fog: `overlap` is the optical depth it covers. */
+  shareFog(scene: THREE.Scene, overlap: number): void {
+    if (scene.fog instanceof THREE.FogExp2) scene.fog.density = reducedFogDensity(this.fogDensity, overlap);
+  }
   private glare = 0;
 
   /** Street-lamp light in the eyes (0..1): trims exposure a little, so leaving a lit stretch opens it back up. */
@@ -418,6 +428,7 @@ export class Atmosphere {
       scene.fog.color.copy(air);
       scene.fog.density = density;
     } else scene.fog = new THREE.FogExp2(air, density);
+    this.fogDensity = density;
 
     const hu = this.haze.material.uniforms;
     (hu.uColor.value as THREE.Color).copy(air);

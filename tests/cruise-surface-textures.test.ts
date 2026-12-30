@@ -90,7 +90,8 @@ describe("periodic surface noise", () => {
   });
 });
 
-describe("surface detail textures", () => {
+// these build whole texture sets, which is slow on a busy machine
+describe("surface detail textures", { timeout: 60_000 }, () => {
   const ready = (tier: 0 | 1 | 2) => {
     const surface = new SurfaceDetail(8);
     surface.setTier(tier);
@@ -224,7 +225,7 @@ describe("surface detail textures", () => {
     expect(low.uniforms.uSurfaceKerb).toBeUndefined();
     surface.dispose();
   });
-}, 60_000); // these build whole texture sets, which is slow on a busy machine
+});
 
 describe("world surface textures", () => {
   type Rect = [number, number, number, number];
