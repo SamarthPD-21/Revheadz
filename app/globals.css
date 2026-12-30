@@ -1116,6 +1116,17 @@ a.mode-card:hover, a.mode-card:focus-visible { border-color: #a1a1aa; }
   --cruise-start-top: 40%;
   background: #05060a;
 }
+/* used by the drive and by its loading screen, which sits outside .cruise */
+.cruise-back {
+  position: absolute; top: calc(env(safe-area-inset-top) + 8px); left: calc(env(safe-area-inset-left) + 8px); z-index: 42;
+  display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / 22%); background: rgb(9 12 18 / 72%); color: #f4f4f5;
+  transition: background-color 120ms ease, transform 120ms ease;
+}
+.cruise-back:hover { background: rgb(39 42 52 / 92%); }
+.cruise-back:active { transform: scale(0.94); }
+.cruise-back:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.cruise[data-hidden="1"] > .cruise-back { opacity: 0; pointer-events: none; }
 .cruise-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
 .cruise-canvas:active { cursor: grabbing; }
 .cruise-overlay {
@@ -1626,7 +1637,7 @@ a.mode-card:hover, a.mode-card:focus-visible { border-color: #a1a1aa; }
 .cruise-menu .track-toggle::before { display: none; }
 .cruise-menu .track-toggle[aria-pressed="true"]::after { content: "✓"; margin-left: 8px; color: var(--menu-accent-text); }
 .cruise:not([data-idle="1"]):not([data-hidden="1"]) > .drive-header { z-index: 40; pointer-events: auto; }
-.cruise > .drive-header { padding-top: var(--top-edge); padding-right: max(236px, calc(env(safe-area-inset-right) + 222px)); }
+.cruise > .drive-header { padding-top: var(--top-edge); padding-left: calc(var(--edge) + 3.25rem); padding-right: max(236px, calc(env(safe-area-inset-right) + 222px)); }
 .cruise[data-hidden="1"] > .cruise-quick-actions { opacity: 0; pointer-events: none; }
 @media (max-width: 520px) {
   /* a narrow phone stacks them down the right edge so the car's name keeps the top bar */

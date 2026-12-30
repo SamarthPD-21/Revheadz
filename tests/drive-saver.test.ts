@@ -1,3 +1,4 @@
+import type { ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DriveSaver, SAVE_MS, WORLD_KEY, loadWorld, saveWorld, type DriveSaverOptions } from "../components/cruise/driveSaver";
 import { FrameTimings } from "../components/cruise/frameTimings";
@@ -14,6 +15,9 @@ const fake = vi.hoisted(() => ({
   stateIndex: 0,
   sceneEffect: undefined as (() => (() => void) | undefined) | undefined,
   vehicle: null as unknown,
+  refs: [] as { current: unknown }[],
+  refIndex: 0,
+  push: vi.fn(),
 }));
 
 vi.mock("../lib/cruise/tileCache", () => ({
@@ -30,20 +34,21 @@ vi.mock("react", async (importOriginal) => ({
       fake.states[index] = typeof value === "function" ? value(fake.states[index]) : value;
     }];
   },
-  useRef: (current: unknown) => ({ current }),
+  useRef: (current: unknown) => fake.refs[fake.refIndex++] ??= { current },
   useEffect: (effect: typeof fake.sceneEffect, deps?: unknown[]) => {
     if (deps?.includes(fake.vehicle)) fake.sceneEffect = effect;
   },
   useLayoutEffect: () => {},
   useSyncExternalStore: (_: unknown, snapshot: () => unknown) => snapshot(),
 }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({}) }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: fake.push }) }));
 vi.mock("../components/cruise/scene", () => ({ CruiseScene: class { constructor() { return fake.scene as object; } } }));
 vi.mock("../components/cruise/carGltf", () => ({ hasAuthoredModel: () => false, loadCarModel: () => Promise.resolve(null) }));
 
 const PLACE = { roadVersion: 1, x: 5, z: 6, yaw: 0.5, s: 700, lane: 2, reached: 900 };
 const ALL = ["journey", "world", "tiles"];
 let data: Map<string, string>;
+type ScreenProps = { children: ReactNode; onClickCapture: (event: unknown) => void };
 /** Every write of a drive, in order. */
 let writes: string[];
 
@@ -187,6 +192,9 @@ describe("when the cruise screen saves", () => {
     const vehicle = vehicles[0];
     fake.states = [];
     fake.stateIndex = 0;
+    fake.refs = [];
+    fake.refIndex = 0;
+    fake.push.mockReset();
     fake.sceneEffect = undefined;
     fake.vehicle = vehicle;
     data.set(WORLD_KEY, JSON.stringify({ seed: 42, place: PLACE, tripM: 100, tripS: 9 }));
@@ -219,7 +227,12 @@ describe("when the cruise screen saves", () => {
     const { Children } = await import("react");
     const { useCruiseLoading } = await import("../components/LoadingStage");
     const Screen = () => CruiseView({ vehicle, prev: vehicle, next: vehicle, maxKmh: 300, garage: [], loadControls: useCruiseLoading().controls });
-    const [canvas] = Children.toArray(Screen().props.children);
+    const render = () => {
+      fake.stateIndex = 0;
+      fake.refIndex = 0;
+      return Screen();
+    };
+    const [canvas] = Children.toArray(render().props.children);
     (canvas as unknown as { props: { ref: { current: EventTarget } } }).props.ref.current = new EventTarget();
     const unmount = fake.sceneEffect!()!;
     const settle = () => vi.advanceTimersByTimeAsync(0);
@@ -230,7 +243,14 @@ describe("when the cruise screen saves", () => {
     };
     const see = (hidden: boolean) => { page.hidden = hidden; page.dispatchEvent(new Event("visibilitychange")); };
     return {
-      refresh, unmount,
+      render, refresh, unmount,
+      /** The loading screen has faded, so the drive takes presses. */
+      clear: () => {
+        refresh(performance.now());
+        const phase = fake.states.indexOf("leaving");
+        if (phase < 0) throw new Error("The first driving frame was not drawn");
+        fake.states[phase] = "ready";
+      },
       load: async () => { await settle(); refresh(performance.now()); await settle(); },
       hide: () => see(true),
       show: () => see(false),
@@ -284,6 +304,63 @@ describe("when the cruise screen saves", () => {
     expect(view.written()).toEqual([]);
     view.unmount();
     expect(view.written()).toEqual([]);
+  }, 60_000);
+
+  /** A press on the top-left back control, as the screen's own click handler sees it. */
+  async function pressBack(screen: ReactElement<ScreenProps>) {
+    const { Children } = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { CruiseBack } = await import("../components/cruise/CruiseBack");
+    const back = Children.toArray(screen.props.children).find((el) => (el as ReactElement).type === CruiseBack) as ReactElement;
+    const href = renderToStaticMarkup(back).match(/href="([^"]*)"/)![1];
+    const event = {
+      target: { closest: () => ({ getAttribute: () => href, target: "" }) },
+      defaultPrevented: false, preventDefault: vi.fn(), stopPropagation: vi.fn(),
+    };
+    screen.props.onClickCapture(event);
+    return { href, held: event.preventDefault.mock.calls.length > 0 };
+  }
+
+  it("saves a short drive on the way back to the car selection", async () => {
+    const view = await open();
+    await view.load();
+    view.clear();
+    view.written();
+    expect(await pressBack(view.render())).toEqual({ href: "/cruise", held: false });
+    expect(view.written()).toEqual(ALL);
+    view.unmount();
+  }, 60_000);
+
+  it("saves and asks first after a long drive, then goes to the car selection", async () => {
+    const journeys = await import("../lib/cruise/journey");
+    const made = vi.spyOn(journeys, "newDrive");
+    const view = await open();
+    await view.load();
+    view.clear();
+    for (const result of made.mock.results) (result.value as { metres: number }).metres = 6000;
+    view.written();
+    expect(await pressBack(view.render())).toEqual({ href: "/cruise", held: true });
+    expect(view.written()).toEqual(ALL);
+    expect(fake.push).not.toHaveBeenCalled();
+    const { Children, isValidElement } = await import("react");
+    const { SettingsPanel } = await import("../components/cruise/SettingsPanel");
+    const { DriveSummary } = await import("../components/cruise/JourneyPanel");
+    const panel = Children.toArray(view.render().props.children)
+      .find((el) => isValidElement(el) && el.type === SettingsPanel) as ReactElement<{ driveSummary: ReactElement<{ children: ReactNode }> }>;
+    const summary = Children.toArray(panel.props.driveSummary.props.children)
+      .find((el) => isValidElement(el) && el.type === DriveSummary) as ReactElement<{ onLeave: () => void }>;
+    summary.props.onLeave();
+    expect(fake.push).toHaveBeenCalledWith("/cruise");
+    view.unmount();
+  }, 60_000);
+
+  it("offers the way back while the road is still loading", async () => {
+    const { createElement } = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { CruiseLoadOverlay } = await import("../components/LoadingStage");
+    const html = renderToStaticMarkup(createElement(CruiseLoadOverlay, { share: 0.2, stage: "Laying the road" }));
+    expect(html).toContain('aria-label="Back to car selection"');
+    expect(html).toContain('href="/cruise"');
   }, 60_000);
 
   it("keeps the road you were on through a benchmark", async () => {

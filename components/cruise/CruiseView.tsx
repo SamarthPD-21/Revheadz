@@ -1,9 +1,9 @@
 "use client";
 import { toggleHeadlights } from "../../lib/cruise/headlights";
 
-import Link from "next/link";
 import { ACCENTS, loadJourney, migrateJourney, newDrive, totalKm, type Journey } from "../../lib/cruise/journey";
 import { DriveSummary, JourneyPanel } from "./JourneyPanel";
+import { CruiseBack } from "./CruiseBack";
 import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useEngineState } from "../../hooks/useEngineState";
@@ -28,7 +28,6 @@ import { PhoneDash } from "./PhoneDash";
 import { useTiltSteer } from "./tiltSteer";
 import { IgnitionButton } from "../IgnitionButton";
 import { CruiseLoadFailure, type CruiseLoadControls } from "../LoadingStage";
-import { LogoMark } from "../Logo";
 import { SaveNotice } from "../SaveNotice";
 import { ShiftButtons } from "../ShiftButtons";
 import { ShiftLights } from "../ShiftLights";
@@ -701,7 +700,9 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage, loadCo
   return (
     <main inert={!driveReady && !failed} onClickCapture={(e) => {
       const link = (e.target as HTMLElement).closest<HTMLAnchorElement>("a[href]");
-      if (!link || failed || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || link.target === "_blank" || driveRef.current.metres < 5000) return;
+      if (!link || failed || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || link.target === "_blank") return;
+      // a short drive leaves straight away, saved first; a long one is confirmed in the menu
+      if (driveRef.current.metres < 5000) { if (driveReady) sessionRef.current?.save(); return; }
       e.preventDefault(); e.stopPropagation();
       requestLeave(() => router.push(link.getAttribute("href")!));
     }} ref={mainRef} className={`drive cruise ${hintStyles.stack}`} onContextMenu={blockTouchMenu} data-controller={controllerUsed ? "1" : undefined} data-night={nightHud ? "1" : undefined} data-idle={idle && !settingsOpen ? "1" : undefined} data-live={clusterLive ? "1" : undefined} data-hidden={hidden ? "1" : undefined} data-paused={settingsOpen ? "1" : undefined} style={accentVars(accent, "cruise") as React.CSSProperties}>
@@ -717,9 +718,6 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage, loadCo
 
       <header className="drive-header cruise-fade flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1 sm:gap-2">
-          <Link href="/cruise" className="group mr-1 flex shrink-0 items-center gap-2 rounded-xl p-0.5 transition active:scale-95" aria-label="Back to the cruise garage" title="Cruise">
-            <LogoMark className="h-9 w-9 transition group-hover:brightness-125" />
-          </Link>
           <VehiclePicker
             base="/cruise"
             current={{ id: vehicle.id, name: vehicle.name, make: vehicle.ui.make, year: vehicle.ui.year, layout: vehicle.ui.layout, accent }}
@@ -731,6 +729,8 @@ export default function CruiseView({ vehicle, prev, next, maxKmh, garage, loadCo
           <IgnitionButton store={sim.store} onPress={startPress} pending={pending} disabled={ignition === "off" && startBlocked} subscribe={subscribe} state={sim.state} compact />
         )}
       </header>
+
+      <CruiseBack />
 
       <div className="cruise-quick-actions" role="group" aria-label="Quick controls">
         <button type="button" className={quickBtn} onClick={cycleCamera} aria-label="Cycle camera" title="Cycle camera (C)">

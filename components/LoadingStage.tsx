@@ -7,6 +7,7 @@ import { MODELS } from "../lib/cruise/models";
 import type { Silhouette as Kind, VehicleConfig } from "../lib/vehicles/types";
 import { VehicleArtImage } from "./CarArt";
 import { Silhouette } from "./Silhouette";
+import { CruiseBack } from "./cruise/CruiseBack";
 import { loadView, type LoadFailure, type LoadView } from "./cruise/loadProgress";
 
 /** The car being opened, for the screens shown while the drive or cruise code and assets load. */
@@ -138,6 +139,7 @@ export function CruiseLoadOverlay({ name, share, stage, out, slow, onClear }: {
       if (out && event.target === event.currentTarget) onClear?.();
     }}>
       <LoadingScene name={name} share={share} stage={stage} slow={slow && !out} />
+      <CruiseBack />
     </div>
   );
 }
