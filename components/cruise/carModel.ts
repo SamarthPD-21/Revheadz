@@ -1,6 +1,5 @@
 import * as THREE from "three";
 import { fitHeadlamps, headlampMaterial } from "./carHeadlamps";
-import { packRigidObject } from "../../lib/cruise/meshPacking";
 import type { ExhaustOutlet } from "./effects";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
@@ -738,8 +737,6 @@ export function buildCar(cfg: VehicleConfig): CarModel {
     const projectors = fitHeadlamps(body, head, headlights, length);
     if (projectors) own.push(projectors);
   }
-
-  packRigidObject(root, { maxPositionError: 0.0005, maxNormalAngle: Math.PI / 360 });
 
   return {
     root,

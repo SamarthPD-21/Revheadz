@@ -1,6 +1,8 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import { fitHeadlamps, headlampMaterial } from "../components/cruise/carHeadlamps";
+import { vehicles } from "../lib/vehicles";
+import { carOf } from "./driveRig";
 
 function car(lensSize: number, single = false) {
   const body = new THREE.Group();
@@ -81,5 +83,19 @@ describe("headlamp lenses", () => {
     const markers: THREE.Vector3[] = [];
     expect(fitHeadlamps(body, headlampMaterial(), markers, 5)).toBeNull();
     expect(body.children).toHaveLength(0);
+  });
+
+  // Parts share materials and the lamp cores have their own shader, so neither can unpack
+  // compressed positions: the cores end up behind the car and the tail lamps vanish.
+  it("keeps every car part's positions in real units", () => {
+    const car = carOf(vehicles[0]);
+    let lamps = 0;
+    car.root.traverse((part) => {
+      if (!(part instanceof THREE.Mesh)) return;
+      expect(part.geometry.getAttribute("position").array).toBeInstanceOf(Float32Array);
+      if (part.name === "headlamp_projectors") lamps++;
+    });
+    expect(lamps).toBe(1);
+    car.dispose();
   });
 });

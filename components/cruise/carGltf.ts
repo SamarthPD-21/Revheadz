@@ -11,7 +11,6 @@ import type { VehicleConfig } from "../../lib/vehicles/types";
 import { fitHeadlamps, headlampMaterial } from "./carHeadlamps";
 import { finishBody } from "./carFinish";
 import { mountWheel, type CarModel } from "./carModel";
-import { packRigidObject } from "../../lib/cruise/meshPacking";
 
 interface OutletCalibration {
   position: number[];
@@ -325,8 +324,6 @@ function fromScene(scene: THREE.Group, cfg: VehicleConfig, entry: ModelEntry): C
   blob.renderOrder = -1;
   blob.castShadow = false;
   root.add(blob);
-
-  packRigidObject(root, { maxPositionError: 0.0005, maxNormalAngle: Math.PI / 360 });
 
   return {
     root,
