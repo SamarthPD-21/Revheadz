@@ -48,6 +48,7 @@ function neutral() {
     envWatch: null,
     watchFrame: 0,
     viewMasks: makeViewMasks(),
+    _camDir: new Vector3(),
     projView: new Matrix4(),
     carRoot: new Group(),
     car: { length: 4.5, width: 1.9, wheelbaseMid: 0.33, body: new Group(), wheels: [], exhausts: [] },

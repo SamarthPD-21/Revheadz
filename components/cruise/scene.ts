@@ -155,6 +155,7 @@ export class CruiseScene {
   private foliageLight: { sunDir: THREE.Vector3; sunColor: THREE.Color; sunIntensity: number; hemisphere: THREE.Color; ground: THREE.Color; night: number; rain: number } | null = null;
   private readonly shadowInputs = new Float64Array(24);
   private readonly viewMasks = makeViewMasks();
+  private readonly _camDir = new THREE.Vector3();
   private readonly sunView = new THREE.OrthographicCamera();
   private readonly projView = new THREE.Matrix4();
   /** Set only with ?debug: asynchronous GPU frame timing, and renderer counters that survive composer passes. */
@@ -298,6 +299,7 @@ export class CruiseScene {
   constructor(canvas: HTMLCanvasElement, cfg: VehicleConfig, seed: number) {
     this.weatherCycle = forecastCycle(seed);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+    this.camera.userData.mainCamera = true;
     // the resolution governor needs real GPU timings in normal play, not only in ?debug
     this.gpuTimer = GpuTimer.create(this.renderer.getContext() as WebGL2RenderingContext);
     // Shader diagnostics can stall the driver on first use.
@@ -839,6 +841,8 @@ export class CruiseScene {
     this.diagnostics.enabled = this.timings.enabled;
     const worldAt = this.timings.start();
     this.world.setViewMask?.(this.viewMasks);
+    this.camera.getWorldDirection(this._camDir);
+    this.world.setCamera?.(this.camera.position.x, this.camera.position.y, this.camera.position.z, Math.atan2(this._camDir.z, this._camDir.x));
     this.world.update(this.camera.position.x, this.camera.position.z, this.body.s);
     this.timings.end("world", worldAt);
     if (this.timings.enabled) this.diagnostics.add("streamingMs", performance.now() - worldAt);
@@ -884,6 +888,8 @@ export class CruiseScene {
     this.syncReflectionMask();
     const worldAt = this.timings.start();
     this.world.setViewMask?.(this.viewMasks);
+    this.camera.getWorldDirection(this._camDir);
+    this.world.setCamera?.(this.camera.position.x, this.camera.position.y, this.camera.position.z, Math.atan2(this._camDir.z, this._camDir.x));
     this.world.update(this.camera.position.x, this.camera.position.z, this.body.s);
     this.timings.end("world", worldAt);
     if (this.timings.enabled) this.diagnostics.add("streamingMs", performance.now() - worldAt);

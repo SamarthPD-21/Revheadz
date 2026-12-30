@@ -131,15 +131,32 @@ export class RoadDetails {
     joints.count = nj; strips.count = nr; frames.count = nf;
     joints.name = "expansion joints"; strips.name = "bend rumble strips"; frames.name = "distance markers and gantries";
     for (const mesh of [joints, strips, frames]) {
-      if (mesh.count) { mesh.receiveShadow = true; group.add(mesh); }
+      if (mesh.count) { mesh.receiveShadow = true; mesh.userData.horizonOccludable = true; mesh.computeBoundingSphere(); group.add(mesh); }
       else if (!pooled) mesh.dispose();
     }
     if (vertices) {
       publishGeometry(labelMesh.geometry, vertices, 0, { pack: true, maxPositionError: 0.002, positionStep: [1 / 256, 1 / 256, 1 / 256], origin: [group.position.x, group.position.y, group.position.z] });
       const signMat = labelMesh.material as THREE.Material;
       installDecodeMaterial(signMat);
-      labelMesh.onBeforeRender = (_r, _s, _c, _g, mat) => { syncMeshDecode(labelMesh, mat as THREE.Material); };
+      labelMesh.onBeforeRender = (_r, _s, c, g, mat) => {
+        syncMeshDecode(labelMesh, mat as THREE.Material);
+        if (!(c as unknown as { userData?: { mainCamera?: boolean } }).userData?.mainCamera) return;
+        const ud = labelMesh.userData as { horizonOccluded?: boolean; _drStart?: number; _drCount?: number };
+        if (!ud.horizonOccluded) return;
+        ud._drStart = (g as THREE.BufferGeometry).drawRange.start;
+        ud._drCount = (g as THREE.BufferGeometry).drawRange.count;
+        (g as THREE.BufferGeometry).setDrawRange(0, 0);
+      };
+      labelMesh.onAfterRender = (_r, _s, c, g) => {
+        if (!(c as unknown as { userData?: { mainCamera?: boolean } }).userData?.mainCamera) return;
+        const ud = labelMesh.userData as { horizonOccluded?: boolean; _drStart?: number; _drCount?: number };
+        if (ud._drCount === undefined) return;
+        (g as THREE.BufferGeometry).setDrawRange(ud._drStart ?? 0, ud._drCount);
+        ud._drCount = undefined;
+      };
       labelMesh.name = "kilometre signs";
+      labelMesh.userData.horizonOccludable = true;
+      (labelMesh.userData as { _horizonHooked?: boolean })._horizonHooked = true;
       group.add(labelMesh);
     } else if (!pooled) labelMesh.geometry.dispose();
   }
@@ -334,6 +351,8 @@ export class RoadsideDecor {
       (far.boundingSphere ??= new THREE.Sphere()).copy(near.boundingSphere!);
       near.count = far.count = 0;
       near.visible = far.visible = false;
+      near.userData.horizonOccludable = true;
+      far.userData.horizonOccludable = true;
       group.add(near, far);
       this.lent.set(near, buffers);
       batches.push(decorBatch(kind, mine.map((p) => p.s), matrices, colors, near, far));

@@ -50,3 +50,64 @@ export function sampleTileRow(
     } else hs[j * B + i] = land.height(x, z, q[0], q[1], step, dist.lastS);
   }
 }
+
+export interface HeightBlocks {
+  minX: number; minZ: number; maxX: number; maxZ: number;
+  minY: number; maxY: number;
+  /** How far the bounds are padded past the sampled ground on every side. */
+  margin: number;
+  cols: number;
+  rows: number;
+  min: Float32Array;
+  max: Float32Array;
+}
+
+export function createHeightBlocks(cols: number, rows: number): HeightBlocks {
+  return { minX: 0, minZ: 0, maxX: 0, maxZ: 0, minY: Infinity, maxY: -Infinity, margin: 0, cols, rows, min: new Float32Array(cols * rows), max: new Float32Array(cols * rows) };
+}
+
+export function resetHeightBlocks(b: HeightBlocks, minX: number, minZ: number, maxX: number, maxZ: number): void {
+  b.minX = minX; b.minZ = minZ; b.maxX = maxX; b.maxZ = maxZ;
+  b.margin = 0;
+  b.minY = Infinity; b.maxY = -Infinity;
+  b.min.fill(Infinity);
+  b.max.fill(-Infinity);
+}
+
+export function addHeightSample(b: HeightBlocks, x: number, z: number, y: number): void {
+  if (y < b.minY) b.minY = y;
+  if (y > b.maxY) b.maxY = y;
+  const u = (x - b.minX) / Math.max(1e-6, b.maxX - b.minX);
+  const v = (z - b.minZ) / Math.max(1e-6, b.maxZ - b.minZ);
+  const col = Math.min(b.cols - 1, Math.max(0, Math.floor(u * b.cols)));
+  const row = Math.min(b.rows - 1, Math.max(0, Math.floor(v * b.rows)));
+  const i = row * b.cols + col;
+  if (y < b.min[i]) b.min[i] = y;
+  if (y > b.max[i]) b.max[i] = y;
+}
+
+/** Fill blocks from a tile height grid (hs has border of 1, size BxB where B=N+2). */
+export function fillHeightBlocksFromGrid(
+  b: HeightBlocks, hs: Float32Array, N: number, x0: number, z0: number, step: number, margin = 16,
+): void {
+  const B = N + 2;
+  const size = (N - 1) * step;
+  resetHeightBlocks(b, x0 - margin, z0 - margin, x0 + size + margin, z0 + size + margin);
+  b.margin = margin;
+  for (let j = 0; j < N; j++) {
+    const z = z0 + j * step;
+    for (let i = 0; i < N; i++) {
+      const y = hs[(j + 1) * B + i + 1];
+      addHeightSample(b, x0 + i * step, z, y);
+    }
+  }
+}
+
+export function finishHeightBlocks(b: HeightBlocks): void {
+  if (b.minY === Infinity) { b.minY = 0; b.maxY = 0; }
+  for (let i = 0; i < b.min.length; i++) {
+    if (b.min[i] === Infinity) { b.min[i] = b.minY; b.max[i] = b.maxY; }
+    if (b.max[i] === -Infinity) { b.min[i] = b.minY; b.max[i] = b.maxY; }
+  }
+}
+

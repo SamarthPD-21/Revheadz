@@ -35,9 +35,11 @@ import { Landscape, RoadDistance, WILD_M, TERRAIN_VERSION, roadsideClearance } f
 import { tileJob, type TileData, type TileJob } from "../../lib/cruise/tileJob";
 import { TileQueue } from "../../lib/cruise/tileQueue";
 import type { FarRequest, TileResponse, WorkerResponse } from "../../lib/cruise/tileWorker";
-import { lin, sampleFarPoint, sampleTileRow, tileHeight } from "../../lib/cruise/tileSample";
+import { lin, sampleFarPoint, sampleTileRow, tileHeight, createHeightBlocks, fillHeightBlocksFromGrid, finishHeightBlocks, addHeightSample, type HeightBlocks } from "../../lib/cruise/tileSample";
 import { crownFor, readyPlants, type PlantBand } from "../../lib/cruise/plantPrep";
+import { createInstanceBounds, refreshInstanceBounds, type InstanceBounds } from "../../lib/cruise/instanceBounds";
 import { VIEW_KEY_SIZE, viewChanged } from "../../lib/cruise/visibility";
+import { createHorizon, ensureHorizon, clearHorizon, invalidateHorizon, horizonNeedsReset, insertOccluder, occluderFromAABB, queryOcclusion, horizonBinsForTier, type OccluderBlock, type OcclusionQuery } from "../../lib/cruise/horizon";
 
 /** Near ground comes in square tiles this wide, m, with this many quads a side (4 m apart). */
 const TILE = 160;
@@ -49,6 +51,33 @@ const FAR_MAX = 110;
 /** Far lattice points kept (a few screens' worth); past that the cache starts again. */
 const FAR_SLOTS = (FAR_MAX * 2 + 1) ** 2 * 2;
 const farKey = (gx: number, gz: number) => (gx + 100000) * 200003 + (gz + 100000);
+function hideHorizonOccluded(this: THREE.Object3D, _r: THREE.WebGLRenderer, _s: THREE.Scene, cam: THREE.Camera, geo: THREE.BufferGeometry): void {
+  if (!(cam.userData as { mainCamera?: boolean } | undefined)?.mainCamera) return;
+  const ud = this.userData as { horizonOccluded?: boolean; _drStart?: number; _drCount?: number; _savedCount?: number };
+  if (!ud.horizonOccluded) return;
+  const inst = this as unknown as { isInstancedMesh?: boolean; count?: number };
+  if (inst.isInstancedMesh) {
+    ud._savedCount = inst.count ?? 0;
+    inst.count = 0;
+    return;
+  }
+  ud._drStart = geo.drawRange.start;
+  ud._drCount = geo.drawRange.count;
+  geo.setDrawRange(0, 0);
+}
+function restoreHorizonOccluded(this: THREE.Object3D, _r: THREE.WebGLRenderer, _s: THREE.Scene, cam: THREE.Camera, geo: THREE.BufferGeometry): void {
+  if (!(cam.userData as { mainCamera?: boolean } | undefined)?.mainCamera) return;
+  const ud = this.userData as { horizonOccluded?: boolean; _drStart?: number; _drCount?: number; _savedCount?: number };
+  const inst = this as unknown as { isInstancedMesh?: boolean; count?: number };
+  if (ud._savedCount !== undefined) {
+    inst.count = ud._savedCount;
+    ud._savedCount = undefined;
+    return;
+  }
+  if (ud._drCount === undefined) return;
+  geo.setDrawRange(ud._drStart ?? 0, ud._drCount);
+  ud._drCount = undefined;
+}
 /** How long the tile worker may sit on work (its first load included) before the main thread takes over. */
 export const WORKER_STALL_MS = 5000;
 
@@ -151,6 +180,7 @@ interface Tile {
   plants: Record<TreeKind, number[]>;
   /** The same, ready to copy straight into the instanced meshes: 16-float matrices and linear colours. */
   ready?: Record<TreeKind, PlantBand[]>;
+  bounds: HeightBlocks;
 }
 
 /** Lays the road's colour and markings: the generated base once it is ready, flat gravel and asphalt until then. */
@@ -415,8 +445,40 @@ export class World {
   private viewMask: ViewMasks | null = null;
   private readonly lastViewKey = new Float64Array(VIEW_KEY_SIZE);
   private viewDirty = true;
+  private readonly horizon = createHorizon(128);
+  private readonly occluderBlock: OccluderBlock = { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0, nearDist: 0, farDist: 0 };
+  private readonly occlusionQuery: OcclusionQuery = { elevation: 0, nearDist: 0, minAngle: 0, maxAngle: 0, occluded: false, uncertain: true };
+  private horizonDirty = true;
+  private horizonStableFrames = 0;
+  private horizonCamX = 0; private horizonCamY = 0; private horizonCamZ = 0; private horizonYaw = 0;
+  private horizonExcludeRadius = 60;
+  /** The graphics preset, 0 (low) to 3 (ultra): sets the horizon's bins and what it may reject. */
+  private horizonTier = 1;
+  private cameraKnown = false;
+  private readonly hiddenHorizon = new Map<object, number>();
+  private readonly horizonTiles: Tile[] = [];
   private readonly plantCache = new Map<TreeKind, { near: PlantBatch<SlabCell>[]; nearTakes: number[]; nearShadowPrefix: number; far: PlantBatch<SlabCell>[]; farTakes: number[]; nearReady: boolean; farReady: boolean }>();
   setViewMask(mask: ViewMasks | null) { this.viewMask = mask; }
+  setCamera(x: number, y: number, z: number, yaw: number): void {
+    this.horizonCamX = x; this.horizonCamY = y; this.horizonCamZ = z; this.horizonYaw = yaw;
+    this.cameraKnown = true;
+    const h = this.horizon;
+    // a cut drops the two-frame history; any smaller move rebuilds the horizon from where the camera
+    // now is, so nothing is ever judged from where it used to be
+    if (horizonNeedsReset(h, x, y, z, yaw)) this.invalidateHorizonState();
+    else if (x !== h.camX || y !== h.camY || z !== h.camZ) {
+      this.horizonDirty = true;
+      this.viewDirty = true;
+    }
+  }
+  private invalidateHorizonState(): void {
+    this.horizonDirty = true;
+    this.horizonStableFrames = 0;
+    this.hiddenHorizon.clear();
+    invalidateHorizon(this.horizon);
+    // cull the cached plant batches again; what is planted has not changed
+    this.viewDirty = true;
+  }
   private readonly _nearCull: PlantCull = { main: undefined, shadow: undefined, reflection: undefined, perInstance: false, shadowPrefix: 0 };
   private readonly _farCull: PlantCull = { main: undefined, reflection: undefined, perInstance: false, shadowPrefix: 0 };
   private readonly plants = {} as Record<TreeKind, THREE.InstancedMesh>;
@@ -611,10 +673,14 @@ export class World {
       const mesh = new THREE.Mesh(geometry, this.terrainMat);
       mesh.layers.enable(REFLECTION_LAYER);
       mesh.receiveShadow = true;
-      mesh.onBeforeRender = (_r, _s, _c, _g, mat) => {
+      mesh.onBeforeRender = (_r, _s, camera, geometry, mat) => {
         syncMeshDecode(mesh, mat as THREE.Material);
         const depth = (mesh as unknown as { customDepthMaterial?: THREE.Material }).customDepthMaterial;
         if (depth) syncMeshDecode(mesh, depth);
+        hideHorizonOccluded.call(mesh, _r as THREE.WebGLRenderer, _s as THREE.Scene, camera, geometry as THREE.BufferGeometry);
+      };
+      mesh.onAfterRender = (_r, _s, camera, geometry) => {
+        restoreHorizonOccluded.call(mesh, _r as THREE.WebGLRenderer, _s as THREE.Scene, camera, geometry as THREE.BufferGeometry);
       };
       return mesh;
     }, mesh => mesh.geometry.dispose(), tileCapacity(RANGES.extreme.ring));
@@ -922,10 +988,14 @@ export class World {
     const far = new THREE.Mesh(fg, this.terrainMat);
     far.frustumCulled = false;
     far.layers.enable(REFLECTION_LAYER);
-    far.onBeforeRender = (_r, _s, _c, _g, mat) => {
+    far.onBeforeRender = (_r, _s, camera, geometry, mat) => {
       syncMeshDecode(far, mat as THREE.Material);
       const depth = (far as unknown as { customDepthMaterial?: THREE.Material }).customDepthMaterial;
       if (depth) syncMeshDecode(far, depth);
+      hideHorizonOccluded.call(far, _r as THREE.WebGLRenderer, _s as THREE.Scene, camera, geometry as THREE.BufferGeometry);
+    };
+    far.onAfterRender = (_r, _s, camera, geometry) => {
+      restoreHorizonOccluded.call(far, _r as THREE.WebGLRenderer, _s as THREE.Scene, camera, geometry as THREE.BufferGeometry);
     };
     this.group.add(far);
     return far;
@@ -937,7 +1007,9 @@ export class World {
    */
   setRange(range: Range, tier: Tier = "medium"): void {
     this.water.setTier(tier);
-    this.wind.uFoliageQuality.value = tier === "low" ? 0 : tier === "medium" ? 1 : tier === "high" ? 2 : 3;
+    this.horizonTier = tier === "low" ? 0 : tier === "medium" ? 1 : tier === "high" ? 2 : 3;
+    this.wind.uFoliageQuality.value = this.horizonTier;
+    this.horizonDirty = true;
     if (typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches) {
       range = { ...range, ring: Math.min(range.ring, 3), trees: Math.min(range.trees, 2), grass: Math.min(range.grass, 1), far: Math.min(range.far, 44), density: Math.min(range.density, 0.55) };
     }
@@ -958,6 +1030,7 @@ export class World {
     if (old.far !== range.far) {
       if (!this.previousFar) this.previousFar = this.far;
       else {
+        this.hiddenHorizon.delete(this.far);
         this.group.remove(this.far);
         this.far.geometry.dispose();
       }
@@ -1189,7 +1262,8 @@ ${FOLIAGE_GLSL}`)
     }
     if (this.viewMask && viewChanged(this.viewMask, this.lastViewKey)) this.viewDirty = true;
     if (tx === this.camTile.x && tz === this.camTile.z && !this.plantsDirty && !this.tilesPending) {
-      if (this.viewDirty) this.fillPlants();
+      this.applyHorizonOcclusion();
+      if (this.plantsDirty || this.viewDirty) this.fillPlants();
       return 0;
     }
     this.shadowEpoch++;
@@ -1202,19 +1276,28 @@ ${FOLIAGE_GLSL}`)
     this.camTile.z = tz;
 
     // drop tiles that have fallen behind
-    for (const [key, tile] of this.tiles) {
+    let prunedTile = false;
+    const activeTiles = this.horizonTiles;
+    for (let i = activeTiles.length - 1; i >= 0; i--) {
+      const tile = activeTiles[i];
       const { ix, iz } = tile;
       if (Math.hypot(ix - tx, iz - tz) > this.range.ring + 1.2 || this.tileClosed(ix, iz)) {
+        const key = `${ix},${iz}`;
+        this.hiddenHorizon.delete(tile.mesh);
         this.group.remove(tile.mesh);
         this.tilePool.release(tile.mesh);
         this.tiles.delete(key);
+        activeTiles[i] = activeTiles[activeTiles.length - 1];
+        activeTiles.pop();
         this.staleTiles.delete(key);
         this.cancelFar();
         this.farCentre = "";
         this.plantsDirty = true;
         this.distantDirty = true;
+        prunedTile = true;
       } else if (moved) this.water.addTile(ix, iz, tile.mesh.geometry.getAttribute("position").array);
     }
+    if (prunedTile) this.invalidateHorizonState();
     // build the missing ones, nearest first
     const want = this.wanted;
     let count = 0;
@@ -1278,6 +1361,7 @@ ${FOLIAGE_GLSL}`)
       for (let r = this.tileQueue.next(this.tileCost); r; r = this.tileQueue.next(this.tileCost)) this.tileWorker.postMessage(r);
     }
     const left = want.length - built + (centre !== this.farCentre ? 1 : 0);
+    this.applyHorizonOcclusion();
     if ((this.plantsDirty || this.viewDirty) && !(warming && left > 0)) this.fillPlants();
     this.tilesPending = left > 0;
     return left;
@@ -1353,6 +1437,7 @@ ${FOLIAGE_GLSL}`)
       return !this.roadNear(ix, iz, from);
     });
     if (farStale) this.farCentre = "";
+    if (stale || farStale) this.invalidateHorizonState();
     if (stale) {
       this.plantsDirty = true;
       this.distantDirty = true;
@@ -1406,6 +1491,8 @@ ${FOLIAGE_GLSL}`)
   /** `ground` is the tile's sampling already done by the worker (the same numbers as done here). */
   private *buildTileSteps(ix: number, iz: number, ground?: { job: TileJob; data: TileResponse }): Generator<void> {
     const mesh = this.tilePool.acquire();
+    mesh.visible = true;
+    mesh.layers.enable(0);
     try {
       yield* this.fillTile(mesh, ix, iz, ground);
     } finally {
@@ -1464,6 +1551,8 @@ ${FOLIAGE_GLSL}`)
       }
       yield;
     }
+    const blocks = ((mesh.userData.heightBlocks as HeightBlocks | undefined) ??= createHeightBlocks(4, 4));
+    fillHeightBlocksFromGrid(blocks, hs, N, x0, z0, step, 16);
     // Sloped collars meet the coarse terrain; neighbouring tiles cover their inner joins.
     const coarse = this.coarse;
     coarse.clear();
@@ -1493,8 +1582,10 @@ ${FOLIAGE_GLSL}`)
       // Collar points lie on the footing lattice, so no interpolation or new road lookup is needed.
       dist.terrainQuery(x0 + bx, z0 + bz, q);
       const groundY = this.land.height(x0 + bx, z0 + bz, q[0], q[1], 4, dist.lastS);
-      pos[bottom * 3 + 1] = Math.min(groundY, coarseY(x0 + bx, z0 + bz)) - 0.08;
+      const by = Math.min(groundY, coarseY(x0 + bx, z0 + bz)) - 0.08;
+      pos[bottom * 3 + 1] = by;
       pos[bottom * 3 + 2] = bz;
+      addHeightSample(blocks, x0 + bx, z0 + bz, by);
       nor.copyWithin(bottom * 3, top * 3, top * 3 + 3);
       colors.copyWithin(bottom * 3, top * 3, top * 3 + 3);
       verge[bottom] = verge[top];
@@ -1620,12 +1711,22 @@ ${FOLIAGE_GLSL}`)
     }
     const previous = this.tiles.get(key);
     if (previous) {
+      this.hiddenHorizon.delete(previous.mesh);
       this.group.remove(previous.mesh);
       this.tilePool.release(previous.mesh);
     }
     this.staleTiles.delete(key);
     this.group.add(mesh);
-    this.tiles.set(key, { ix, iz, mesh, plants, ready });
+    finishHeightBlocks((mesh.userData.heightBlocks as HeightBlocks));
+    const tile: Tile = { ix, iz, mesh, plants, ready, bounds: mesh.userData.heightBlocks as HeightBlocks };
+    if (previous) {
+      const list = this.horizonTiles;
+      for (let i = 0; i < list.length; i++) { if (list[i] === previous) { list[i] = tile; break; } }
+    } else {
+      this.horizonTiles.push(tile);
+    }
+    this.tiles.set(key, tile);
+    this.invalidateHorizonState();
     this.water.addTile(ix, iz, pos);
     if (!saved) {
       this.fresh.push({
@@ -1711,6 +1812,182 @@ ${FOLIAGE_GLSL}`)
     return entry;
   }
 
+  private rebuildHorizon(): void {
+    const bins = horizonBinsForTier(this.horizonTier);
+    ensureHorizon(this.horizon, bins);
+    clearHorizon(this.horizon, this.horizonCamX, this.horizonCamY, this.horizonCamZ, this.horizonYaw);
+    this.horizonDirty = false;
+
+    const tiles = this.horizonTiles;
+    const cx = this.horizonCamX;
+    const cz = this.horizonCamZ;
+    for (let i = 1; i < tiles.length; i++) {
+      const t = tiles[i];
+      const dx = (t.ix + 0.5) * TILE - cx;
+      const dz = (t.iz + 0.5) * TILE - cz;
+      const d = dx * dx + dz * dz;
+      let j = i - 1;
+      while (j >= 0) {
+        const o = tiles[j];
+        const ox = (o.ix + 0.5) * TILE - cx;
+        const oz = (o.iz + 0.5) * TILE - cz;
+        if (ox * ox + oz * oz <= d) break;
+        tiles[j + 1] = o;
+        j--;
+      }
+      tiles[j + 1] = t;
+    }
+
+    const block = this.occluderBlock;
+    for (let i = 0; i < tiles.length; i++) {
+      const b = tiles[i].bounds;
+      // only the ground the tile really has hides anything: its padding would claim cover over gaps
+      const m = b.margin;
+      if (!occluderFromAABB(block, cx, this.horizonCamY, cz, b.minX + m, b.minY, b.minZ + m, b.maxX - m, b.maxY, b.maxZ - m)) continue;
+      if (block.nearDist < this.horizonExcludeRadius) continue;
+      insertOccluder(this.horizon, block);
+    }
+  }
+
+  private horizonOccluded(obj: object, minX: number, minY: number, minZ: number, maxX: number, maxY: number, maxZ: number): boolean {
+    if (!this.horizon.valid) {
+      this.hiddenHorizon.delete(obj);
+      return false;
+    }
+    const h = this.horizon;
+    const dx = Math.max(minX - h.camX, 0, h.camX - maxX);
+    const dz = Math.max(minZ - h.camZ, 0, h.camZ - maxZ);
+    const nearDist = Math.hypot(dx, dz);
+    if (nearDist < this.horizonExcludeRadius) {
+      this.hiddenHorizon.delete(obj);
+      return false;
+    }
+    const q = queryOcclusion(h, h.camX, h.camY, h.camZ, minX, minY, minZ, maxX, maxY, maxZ, this.occlusionQuery);
+    if (q.uncertain || !q.occluded) {
+      this.hiddenHorizon.delete(obj);
+      return false;
+    }
+    const n = (this.hiddenHorizon.get(obj) ?? 0) + 1;
+    this.hiddenHorizon.set(obj, n);
+    return n >= 2;
+  }
+
+  private horizonOccludedPlant(minX: number, minY: number, minZ: number, maxX: number, maxY: number, maxZ: number): boolean {
+    if (this.horizonStableFrames < 2 || !this.horizon.valid) return false;
+    const h = this.horizon;
+    const dx = Math.max(minX - h.camX, 0, h.camX - maxX);
+    const dz = Math.max(minZ - h.camZ, 0, h.camZ - maxZ);
+    const nearDist = Math.hypot(dx, dz);
+    if (nearDist < this.horizonExcludeRadius) return false;
+    const q = queryOcclusion(h, h.camX, h.camY, h.camZ, minX, minY, minZ, maxX, maxY, maxZ, this.occlusionQuery);
+    return !q.uncertain && q.occluded;
+  }
+  private readonly occludePlant = (minX: number, minY: number, minZ: number, maxX: number, maxY: number, maxZ: number): boolean => this.horizonOccludedPlant(minX, minY, minZ, maxX, maxY, maxZ);
+
+  private readonly propBounds = { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
+  private ensureHorizonHook(mesh: THREE.Object3D): void {
+    const m = mesh as THREE.Object3D & {
+      onBeforeRender?: (renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, geometry: THREE.BufferGeometry, material: THREE.Material, group: THREE.Group) => void;
+      onAfterRender?: (renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, geometry: THREE.BufferGeometry, material: THREE.Material, group: THREE.Group) => void;
+    };
+    const ud = m.userData as { _horizonHooked?: boolean };
+    if (ud._horizonHooked) return;
+    ud._horizonHooked = true;
+    const prev = m.onBeforeRender?.bind(m);
+    const prevAfter = m.onAfterRender?.bind(m);
+    m.onBeforeRender = (r, s, cam, g, mat, grp) => {
+      prev?.(r, s, cam, g, mat, grp);
+      hideHorizonOccluded.call(m, r, s, cam, g);
+    };
+    m.onAfterRender = (r, s, cam, g, mat, grp) => {
+      restoreHorizonOccluded.call(m, r, s, cam, g);
+      prevAfter?.(r, s, cam, g, mat, grp);
+    };
+  }
+  private meshWorldBounds(mesh: THREE.Object3D, gx: number, gy: number, gz: number): { minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number } | null {
+    if (mesh instanceof THREE.InstancedMesh) {
+      if (mesh.count <= 0) return null;
+      const model = mesh.geometry;
+      if (!model.boundingSphere) model.computeBoundingSphere();
+      const cache = ((mesh.userData.horizonBounds as InstanceBounds | undefined) ??= createInstanceBounds());
+      refreshInstanceBounds(cache, mesh.instanceMatrix.array, mesh.count, mesh.instanceMatrix.version, model.boundingSphere!);
+      const b = this.propBounds;
+      b.minX = gx + cache.minX; b.minY = gy + cache.minY; b.minZ = gz + cache.minZ;
+      b.maxX = gx + cache.maxX; b.maxY = gy + cache.maxY; b.maxZ = gz + cache.maxZ;
+      return b;
+    }
+    const geo = (mesh as THREE.Mesh).geometry as THREE.BufferGeometry | undefined;
+    if (!geo) return null;
+    if (!geo.boundingSphere && geo.boundingBox === null) geo.computeBoundingSphere();
+    if (!geo.boundingSphere) geo.computeBoundingSphere();
+    const bs = geo.boundingSphere;
+    if (bs && bs.radius > 0) {
+      const r = bs.radius;
+      const b = this.propBounds;
+      b.minX = gx + bs.center.x - r; b.maxX = gx + bs.center.x + r;
+      b.minY = gy + bs.center.y - r; b.maxY = gy + bs.center.y + r;
+      b.minZ = gz + bs.center.z - r; b.maxZ = gz + bs.center.z + r;
+      return b;
+    }
+    if (!geo.boundingBox) geo.computeBoundingBox();
+    const box = geo.boundingBox;
+    if (!box) return null;
+    const b = this.propBounds;
+    b.minX = gx + box.min.x; b.maxX = gx + box.max.x;
+    b.minY = gy + box.min.y; b.maxY = gy + box.max.y;
+    b.minZ = gz + box.min.z; b.maxZ = gz + box.max.z;
+    return b;
+  }
+
+  private propsOccluded = false;
+  private readonly occludeChunk = (group: THREE.Group): void => {
+    const children = group.children;
+    const gx = group.position.x, gy = group.position.y, gz = group.position.z;
+    for (let i = 0; i < children.length; i++) {
+      const child = children[i];
+      const ud = child.userData as { horizonOccludable?: boolean; horizonOccluded?: boolean };
+      if (!ud.horizonOccludable) continue;
+      this.ensureHorizonHook(child);
+      const b = this.propsOccluded && child.visible ? this.meshWorldBounds(child, gx, gy, gz) : null;
+      if (!b) {
+        ud.horizonOccluded = false;
+        this.hiddenHorizon.delete(child);
+        continue;
+      }
+      ud.horizonOccluded = this.horizonOccluded(child, b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ);
+    }
+  };
+
+  private applyHorizonOcclusion(): void {
+    if (!this.cameraKnown) return;
+    if (this.horizonDirty) this.rebuildHorizon();
+    this.horizonStableFrames++;
+    if (this.horizonStableFrames === 2) this.viewDirty = true;
+    const terrainOcclusion = this.horizonTier >= 1;
+    const tiles = this.horizonTiles;
+    for (let i = 0; i < tiles.length; i++) {
+      const tile = tiles[i];
+      const b = tile.bounds;
+      const occluded = terrainOcclusion && this.horizonOccluded(tile.mesh, b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ);
+      tile.mesh.visible = true;
+      (tile.mesh.userData as { horizonOccluded?: boolean }).horizonOccluded = occluded;
+    }
+    if (this.far) {
+      const far = this.far;
+      const box = (far.userData.horizonBounds as { minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number } | undefined);
+      let occluded = false;
+      if (box && terrainOcclusion) {
+        occluded = this.horizonOccluded(far, box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ);
+      } else {
+        this.hiddenHorizon.delete(far);
+      }
+      far.visible = true;
+      (far.userData as { horizonOccluded?: boolean }).horizonOccluded = occluded;
+    }
+    this.propsOccluded = terrainOcclusion;
+    this.chunks.forEach(this.occludeChunk);
+  }
+
   private fillPlants() {
     const viewDirty = this.viewDirty;
     const contentDirty = this.plantsDirty;
@@ -1758,6 +2035,7 @@ ${FOLIAGE_GLSL}`)
       if (main) {
         const c = this._nearCull;
         c.main = main; c.shadow = shadow; c.reflection = reflection; c.perInstance = perInstance; c.shadowPrefix = mesh.castShadow ? cache.nearShadowPrefix : 0;
+        c.occluded = this.horizonTier >= 1 ? this.occludePlant : undefined;
         nearCull = c;
       }
       let cullAt = diag ? performance.now() : 0;
@@ -1781,6 +2059,7 @@ ${FOLIAGE_GLSL}`)
       if (main) {
         const c = this._farCull;
         c.main = main; c.reflection = reflection; c.perInstance = false; c.shadowPrefix = 0;
+        c.occluded = this.occludePlant;
         farCull = c;
       }
       cullAt = diag ? performance.now() : 0;
@@ -1908,9 +2187,20 @@ ${FOLIAGE_GLSL}`)
     geo.attributes.normal.array.set(normals.subarray(0, size));
     geo.attributes.position.needsUpdate = geo.attributes.color.needsUpdate = geo.attributes.normal.needsUpdate = true;
     geo.computeBoundingSphere();
+    let minY = Infinity, maxY = -Infinity;
+    const pa = geo.attributes.position.array as Float32Array;
+    for (let i = 0; i < F * F; i++) {
+      const y = pa[i * 3 + 1];
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+    this.far.userData.horizonBounds = { minX: ox, minY, minZ: oz, maxX: ox + (F - 1) * FAR_STEP, maxY, maxZ: oz + (F - 1) * FAR_STEP };
     this.far.position.set(ox, 0, oz);
     this.far.visible = true;
+    this.far.layers.enable(0);
+    this.hiddenHorizon.delete(this.far);
     if (this.previousFar) {
+      this.hiddenHorizon.delete(this.previousFar);
       this.group.remove(this.previousFar);
       this.previousFar.geometry.dispose();
       this.previousFar = null;
@@ -2032,6 +2322,8 @@ ${FOLIAGE_GLSL}`)
     posts.setColorAt(0, tint);
     poles.setColorAt(0, tint);
     const instances = [piers, timberPosts, railPosts, railRefl, signPosts, poles, posts, refl, ...boards, details.joints, details.strips, details.frames];
+    for (const m of [posts, signPosts, poles, ...boards, details.joints, details.strips, details.frames]) m.userData.horizonOccludable = true;
+    details.labelMesh.userData.horizonOccludable = true;
     const cols = SECTION.length;
     const geo = streamGeometry((CHUNK + 1) * cols, { position: 3, normal: 3, uv: 2, color: 3, bankBlend: 1, kerbBlend: 1 });
     const idx: number[] = [];
@@ -2089,10 +2381,24 @@ ${FOLIAGE_GLSL}`)
     group.userData.distant = false;
     group.userData.acoustics = group.userData.reflected = group.userData.decor = undefined;
     for (const mesh of slot.instances) {
+      this.hiddenHorizon.delete(mesh);
+      const ud = mesh.userData as { horizonOccluded?: boolean; _savedCount?: number; _drStart?: number; _drCount?: number; horizonBounds?: unknown };
+      ud.horizonOccluded = false;
+      ud._savedCount = undefined;
+      ud._drStart = undefined;
+      ud._drCount = undefined;
+      ud.horizonBounds = undefined;
       mesh.count = 0;
       mesh.visible = true;
     }
     for (const mesh of slot.surfaces) {
+      this.hiddenHorizon.delete(mesh);
+      const ud = mesh.userData as { horizonOccluded?: boolean; _savedCount?: number; _drStart?: number; _drCount?: number; horizonBounds?: unknown };
+      ud.horizonOccluded = false;
+      ud._savedCount = undefined;
+      ud._drStart = undefined;
+      ud._drCount = undefined;
+      ud.horizonBounds = undefined;
       mesh.geometry.setDrawRange(0, 0);
       mesh.visible = true;
     }
@@ -2578,6 +2884,8 @@ ${FOLIAGE_GLSL}`)
       this.tilePool.release(tile.mesh);
     }
     this.tiles.clear();
+    this.horizonTiles.length = 0;
+    this.hiddenHorizon.clear();
     this.tilePool.dispose();
     this.group.remove(this.water.mesh);
     this.group.traverse((o) => {

@@ -31,6 +31,7 @@ export interface PlantCull {
   reflection?: readonly Plane[];
   perInstance?: boolean;
   shadowPrefix?: number;
+  occluded?: (minX: number, minY: number, minZ: number, maxX: number, maxY: number, maxZ: number) => boolean;
 }
 
 /**
@@ -207,6 +208,10 @@ export class PlantSlab {
       const take = takes[b];
       this.fillBox(b, src, take);
       hits[b * 3] = main ? this.classifySlot(main, b) : INSIDE;
+      if (hits[b * 3] !== OUTSIDE && cull.occluded) {
+        const at = b * 6;
+        if (cull.occluded(this.box[at], this.box[at + 1], this.box[at + 2], this.box[at + 3], this.box[at + 4], this.box[at + 5])) hits[b * 3] = OUTSIDE;
+      }
       hits[b * 3 + 1] = shadow ? this.classifySlot(shadow, b) : INSIDE;
       hits[b * 3 + 2] = reflection ? this.classifySlot(reflection, b) : OUTSIDE;
       const casters = Math.max(0, Math.min(take, prefix - before));
