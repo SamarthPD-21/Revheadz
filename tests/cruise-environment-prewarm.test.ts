@@ -49,7 +49,28 @@ function harness() {
 }
 
 describe("reflection prewarm", () => {
-  it("prepares the same capture and convolution in slices and promotes only an exact match", () => {
+  it("finishes a night refresh in bounded slices even without spare frames", () => {
+    const { atmosphere, scene, draws } = harness();
+    const start = performance.now();
+    atmosphere.set(12, "clear", scene, "summer");
+    const day = scene.environment;
+    draws.length = 0;
+    atmosphere.set(0, "rain", scene, "summer");
+    atmosphere.refresh(scene, start + 4800, 0, false);
+    atmosphere.refresh(scene, start + 5300, 0, false);
+    expect(draws).toHaveLength(0);
+    for (let frame = 0; frame < 30; frame++) {
+      const before = draws.length;
+      atmosphere.refresh(scene, start + 6000 + frame * 33, 0, false);
+      expect(draws.length - before).toBeLessThanOrEqual(2);
+      if (frame < 6) expect(scene.environment).toBe(day);
+    }
+    expect(scene.environment).not.toBe(day);
+    expect(scene.environment).toBeInstanceOf(THREE.Texture);
+    atmosphere.dispose();
+  }, 60_000);
+
+  it("prepares the same capture and convolution in slices and promotes only a complete matching sky", () => {
     const warm = harness();
     const cold = harness();
     const hour = 5;
@@ -57,16 +78,14 @@ describe("reflection prewarm", () => {
     const season = "winter";
     const forecast = weatherAt(weather, 42, 260, season);
     const elevation = sunElevation(hour, season);
-    const key = environmentKey(elevation, weather, forecast.cloud, season);
+    const key = environmentKey(elevation, weather, forecast.cloud, season, hour, forecast.rain);
 
-    for (const h of [warm, cold]) {
-      h.atmosphere.set(3, "clear", h.scene, season);
-      h.draws.length = 0;
-    }
+    warm.atmosphere.set(3, "clear", warm.scene, season);
+    warm.draws.length = 0;
     const live = warm.scene.environment;
     const light = warm.atmosphere.light.elevation;
     const exposure = warm.renderer.toneMappingExposure;
-    expect(warm.atmosphere.beginPrewarm(key, hour, elevation, forecast.cloud, season)).toBe(true);
+    expect(warm.atmosphere.beginPrewarm(key, hour, elevation, forecast.cloud, season, forecast.rain, Infinity)).toBe(true);
     expect(warm.draws).toHaveLength(2);
     for (let slice = 0; slice < 20; slice++) {
       const start = warm.draws.length;
@@ -83,23 +102,83 @@ describe("reflection prewarm", () => {
     expect(warm.draws).toEqual(cold.draws);
 
     warm.atmosphere.set(hour, weather, warm.scene, season, forecast);
+    const now = performance.now() + 6000;
+    warm.atmosphere.refresh(warm.scene, now, 0);
+    expect(warm.scene.environment).toBe(live);
+    warm.atmosphere.refresh(warm.scene, now + 200, 0);
     expect(warm.draws).toEqual(cold.draws);
     expect(warm.scene.environment).not.toBe(live);
     expect(warm.atmosphere.envWatch?.hits).toBe(1);
 
-    const laterHour = 10;
-    const laterElevation = sunElevation(laterHour, season);
-    const laterKey = environmentKey(laterElevation, weather, forecast.cloud, season);
-    expect(environmentKey(sunElevation(laterHour + 0.01, season), weather, forecast.cloud, season)).toBe(laterKey);
-    warm.atmosphere.beginPrewarm(laterKey, laterHour, laterElevation, forecast.cloud, season);
-    for (let slice = 0; slice < 20; slice++) warm.atmosphere.stepPrewarm();
-
-    warm.draws.length = cold.draws.length = 0;
-    for (const h of [warm, cold]) h.atmosphere.set(laterHour + 0.01, weather, h.scene, season, forecast);
+    const complete = warm.scene.environment;
+    warm.atmosphere.set(10, "rain", warm.scene, season);
+    warm.atmosphere.refresh(warm.scene, now + 400, 0);
+    warm.atmosphere.refresh(warm.scene, now + 5000, 0);
     expect(warm.draws).toEqual(cold.draws);
-    expect(warm.draws.length).toBeGreaterThan(0);
-    expect(warm.atmosphere.envWatch?.misses.map(miss => miss.key)).toContain(laterKey);
+    warm.atmosphere.refresh(warm.scene, now + 5300, 0);
+    expect(warm.draws.length).toBe(cold.draws.length + 2);
+    warm.atmosphere.set(12, "clear", warm.scene, season);
+    warm.atmosphere.refresh(warm.scene, now + 5310, 0);
+    expect(warm.scene.environment).toBe(complete);
+    for (let i = 0; i < 24; i++) warm.atmosphere.refresh(warm.scene, now + 5500 + i * 16, 0);
+    expect(warm.scene.environment).not.toBe(complete);
     warm.atmosphere.dispose();
     cold.atmosphere.dispose();
-  });
+  }, 60_000);
+
+  it("lights the clouds of a sky captured ahead for its own hour, not the current one", () => {
+    const season = "winter";
+    const forecast = weatherAt("changing", 42, 260, season);
+    const names = ["uSunColor", "uAmbient", "uHorizon", "uSunDir", "uLining"] as const;
+    // the cloud dome is the one thing in the captured scene that knows about cloud cover
+    const cloudLight = (atmosphere: Atmosphere) => {
+      const { envScene } = atmosphere as unknown as { envScene: THREE.Scene };
+      const meshes = envScene.children as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>[];
+      const u = meshes.find((mesh) => mesh.material.uniforms?.uCoverage)!.material.uniforms;
+      return names.map((name) => structuredClone(u[name].value));
+    };
+
+    for (const hour of [6.5, 12, 23]) {
+      const ahead = harness();
+      const live = harness();
+      ahead.atmosphere.set(hour === 12 ? 23 : 12, "clear", ahead.scene, season);
+      ahead.atmosphere.beginPrewarm(1, hour, sunElevation(hour, season), forecast.cloud, season, forecast.rain, Infinity);
+      live.atmosphere.set(hour, "changing", live.scene, season, forecast);
+      expect(cloudLight(ahead.atmosphere)).toEqual(cloudLight(live.atmosphere));
+      ahead.atmosphere.dispose();
+      live.atmosphere.dispose();
+    }
+  }, 60_000);
+
+  it("discards a cancelled capture and can start the same sky again", () => {
+    const h = harness();
+    h.atmosphere.set(3, "clear", h.scene, "summer");
+    const live = h.scene.environment;
+    const hour = 5;
+    const weather = "changing";
+    const season = "winter";
+    const forecast = weatherAt(weather, 42, 260, season);
+    const elevation = sunElevation(hour, season);
+    const key = environmentKey(elevation, weather, forecast.cloud, season, hour, forecast.rain);
+
+    expect(h.atmosphere.beginPrewarm(key, hour, elevation, forecast.cloud, season, forecast.rain, Infinity)).toBe(true);
+    h.atmosphere.stepPrewarm();
+    const mid = h.draws.length;
+    expect(mid).toBeGreaterThan(0);
+    h.atmosphere.cancelPrewarm();
+    h.atmosphere.stepPrewarm();
+    expect(h.draws.length).toBe(mid);
+    expect(h.scene.environment).toBe(live);
+
+    expect(h.atmosphere.beginPrewarm(key, hour, elevation, forecast.cloud, season, forecast.rain, Infinity)).toBe(true);
+    expect(h.draws.length).toBeGreaterThan(mid);
+    for (let slice = 0; slice < 20; slice++) h.atmosphere.stepPrewarm();
+    h.atmosphere.set(hour, weather, h.scene, season, forecast);
+    const now = performance.now() + 6000;
+    h.atmosphere.refresh(h.scene, now, 0);
+    expect(h.scene.environment).toBe(live);
+    h.atmosphere.refresh(h.scene, now + 200, 0);
+    expect(h.scene.environment).not.toBe(live);
+    h.atmosphere.dispose();
+  }, 60_000);
 });

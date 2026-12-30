@@ -58,6 +58,7 @@ export interface Graphics {
   adaptiveResolution: boolean;
   range: Range;
   shadows: "off" | "on" | "high";
+  toneMapping?: "neutral" | "aces";
   bloom: boolean;
   /** How wide the glow spreads; the narrowest where not given. */
   bloomTier?: QualityFeatures["bloom"];
@@ -277,12 +278,6 @@ export class CruiseScene {
   private hourAt = 0;
   private readonly weatherCycle: ReturnType<typeof forecastCycle>;
   private environmentSearchAt = 0;
-  private prewarmFrom = NaN;
-  private prewarmHourAt = NaN;
-  private hourJumpAt = NaN;
-  private prewarmSeasonAt = NaN;
-  private prewarmHourCycle = false;
-  private prewarmPaused = false;
   private environmentFrameAt = 0;
   private environmentFrameBudget = 0;
   private environmentFrameCost = Infinity;
@@ -417,7 +412,7 @@ export class CruiseScene {
       if (this.planarGpuMs > FRAME_CEILING_MS) this.planarHeld = true;
       else if (this.planarGpuMs < GPU_BUDGET_MS) this.planarHeld = false;
     }
-    if (!this.planarAllowed || this.planarHeld || this.featureGovernor.isLowered("planarReflections")) {
+    if (!this.planarAllowed) {
       this.planar.off();
       const src = this.viewMasks.main.planes;
       const dst = this.viewMasks.reflection.planes;
@@ -428,10 +423,11 @@ export class CruiseScene {
     view.s = this.body.s;
     view.wet = this.mirrorWetRoad ? this.atmo.light.wet : 0;
     view.signature = this.world.shadowEpoch * 100 + this.shownHour;
+    const throttled = this.planarHeld || this.featureGovernor.isLowered("planarReflections");
     this.world.holdRelief(true);
-    this.planar.update(this.scene, this.camera, view);
+    this.planar.update(this.scene, this.camera, view, throttled);
     this.world.holdRelief(false);
-    const src = this.planar.reflectionFrustum.planes;
+    const src = throttled ? this.viewMasks.main.planes : this.planar.reflectionFrustum.planes;
     const dst = this.viewMasks.reflection.planes;
     for (let i = 0; i < 6; i++) { const p = src[i], q = dst[i]; q.nx = p.nx; q.ny = p.ny; q.nz = p.nz; q.d = p.d; }
   }
@@ -660,6 +656,8 @@ export class CruiseScene {
     this.planarAllowed = g.planarReflections ?? false;
     this.mirrorWetRoad = g.tier === "ultra";
     this.post.configure(g);
+    // the tone operator may have changed, and a settled sky would not otherwise redo the exposure
+    this.atmo.setGlare(this.glare);
     const tier = g.tier ?? "medium";
     const fine = tier === "high" || tier === "ultra";
     if (fine !== this.fineCavity) {
@@ -1373,7 +1371,7 @@ export class CruiseScene {
       const tiny = Math.abs(hourArc(this.requestedHour, look.hour)) < 0.02;
       if (!tiny) {
         this.hourFrom = this.shownHour;
-        this.hourAt = this.hourJumpAt = now;
+        this.hourAt = now;
       } else if (now - this.hourAt >= 2) {
         this.hourFrom = look.hour;
         this.hourAt = now - 2;
@@ -1387,8 +1385,8 @@ export class CruiseScene {
     this.lastWeather = look.weather;
     this.atmo.set(this.shownHour, look.weather, this.scene, season, this.weather);
     const L = this.atmo.light;
-    this.reflections.setLight(L.elevation, this.atmo.hemi.color);
-    this.world.setLight(L.wet);
+    this.reflections.setLight(L.elevation, this.atmo.hemi.color, L.darkness);
+    this.world.setLight(L.wet, L.fog, L.elevation);
     const glow = THREE.MathUtils.smoothstep(L.night, 0, 0.3);
     this.post.bloom.strength = (0.2 + L.night * 0.22) * Math.max(glow, L.wet);
   }
@@ -1398,21 +1396,11 @@ export class CruiseScene {
     if (!Number.isFinite(currentKey)) return;
     const now = this.environmentFrameAt;
     const hourCycle = Boolean(look.hourCycle) && !this.pauseActive;
-    if (!Number.isNaN(this.prewarmFrom) && (this.prewarmFrom !== currentKey || !Object.is(this.prewarmHourAt, this.hourJumpAt)
-      || this.prewarmSeasonAt !== this.seasonAt || this.prewarmHourCycle !== hourCycle || this.prewarmPaused !== this.pauseActive)) {
-      this.atmo.cancelPrewarm();
-      this.prewarmFrom = NaN;
-      this.environmentSearchAt = 0;
-    }
-
     const gpuMs = this.gpuTimer?.latest;
     const budget = this.environmentFrameBudget;
-    if (this.environmentFrameCost + 4 > budget || (gpuMs !== undefined && gpuMs > budget * 0.65)
-      || performance.now() - now > budget * 0.25) return;
-    if (this.prewarmFrom === currentKey) {
-      this.atmo.stepPrewarm();
-      return;
-    }
+    const headroom = this.environmentFrameCost + 4 <= budget && (gpuMs === undefined || gpuMs <= budget * 0.65)
+      && performance.now() - now <= budget * 0.25;
+    if (this.atmo.refresh(this.scene, now, this.time, headroom) || !headroom) return;
     if (dt <= 0 || now < this.environmentSearchAt) return;
     const easing = this.lookTime - this.hourAt < 2;
     const timeAdvances = !this.pauseActive;
@@ -1438,14 +1426,11 @@ export class CruiseScene {
       const season = drivingSeason(this.seasonStart, time - this.seasonAt, this.seasonCycle);
       const cloudy = look.weather === "changing" ? forecastCloud(time, this.weatherCycle.pace) : FIXED_WEATHER[look.weather].cloud;
       const elevation = sunElevation(hour, season);
-      const key = environmentKey(elevation, look.weather, cloudy, season);
+      const key = environmentKey(elevation, look.weather, cloudy, season, hour, this.weather.rain,
+        this.atmo.phase(time), this.atmo.cloudMode);
       if (key === currentKey) continue;
-      if (step > 14 && !this.atmo.hasEnvironment(key) && this.atmo.beginPrewarm(key, hour, elevation, cloudy, season)) {
-        this.prewarmFrom = currentKey;
-        this.prewarmHourAt = this.hourJumpAt;
-        this.prewarmSeasonAt = this.seasonAt;
-        this.prewarmHourCycle = hourCycle;
-        this.prewarmPaused = this.pauseActive;
+      if (step > 14 && !easing && !this.atmo.hasEnvironment(key)) {
+        this.atmo.beginPrewarm(key, hour, elevation, cloudy, season, this.weather.rain, now + 1800);
       }
       return;
     }

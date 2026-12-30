@@ -34,12 +34,12 @@ export function createGrade(): Grade {
 
 // exposure, contrast, saturation, then shadow, highlight, sun and sky tints
 const NOON = [1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
-const GOLDEN = [1, 0.08, 1.08, 0.97, 0.99, 1.05, 1.08, 1, 0.9, 1.08, 0.99, 0.88, 1.03, 0.99, 0.96];
+const GOLDEN = [1, 0.08, 1.05, 0.97, 0.99, 1.05, 1.08, 1, 0.9, 1.08, 0.99, 0.88, 1.03, 0.99, 0.96];
 const BLUE = [1.04, 0.04, 1.02, 0.91, 0.99, 1.11, 0.98, 0.99, 1.05, 0.96, 0.99, 1.06, 0.91, 0.99, 1.11];
 const NIGHT = [1, 0.06, 0.92, 0.91, 0.99, 1.12, 1.03, 1, 0.96, 1, 1, 1, 0.94, 0.99, 1.09];
 
 const CLEAR = NOON;
-const RAIN = [0.97, -0.02, 0.82, 0.95, 1, 1.06, 0.97, 1, 1.03, 0.97, 1, 1.03, 0.96, 1, 1.05];
+const RAIN = [0.97, -0.02, 0.87, 0.95, 1, 1.06, 0.97, 1, 1.03, 0.97, 1, 1.03, 0.96, 1, 1.05];
 const FOG = [0.98, -0.1, 0.85, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1.01];
 const WINTER = [0.95, 0.03, 0.93, 0.97, 1, 1.03, 1, 1, 1.01, 0.98, 1, 1.02, 0.96, 1, 1.05];
 
@@ -107,7 +107,7 @@ export function applyGrade(color: Rgb, grade: Grade, strength: number): Rgb {
   const r = unit(color.r), g = unit(color.g), b = unit(color.b);
   const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
   const lit = smoothstep(0.02, 0.5, l);
-  const fade = smoothstep(0.7, 1, l);
+  const fade = smoothstep(0.6, 0.96, l);
   const { shadow, highlight, saturation, contrast } = grade;
   const mix = (a: number, z: number, t: number) => a + (z - a) * t;
   let x = r * mix(mix(shadow.r, highlight.r, lit), 1, fade);
@@ -135,7 +135,7 @@ export const GRADE_GLSL = `uniform vec3 uGradeShadow;
         const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
         float l = dot(c, LUMA);
         vec3 tint = mix(uGradeShadow, uGradeHighlight, smoothstep(0.02, 0.5, l));
-        vec3 x = c * mix(tint, vec3(1.0), smoothstep(0.7, 1.0, l));
+        vec3 x = c * mix(tint, vec3(1.0), smoothstep(0.6, 0.96, l));
         x *= l / max(dot(x, LUMA), 1e-5);
         x = max(mix(vec3(l), x, uGrade.y), 0.0);
         x *= (l + uGrade.x * l * (1.0 - l) * (l - 0.18)) / max(l, 1e-5);
@@ -144,3 +144,8 @@ export const GRADE_GLSL = `uniform vec3 uGradeShadow;
         float keep = smoothstep(0.65, 0.95, (top - low) / max(top, 1e-5)) * smoothstep(0.15, 0.4, top);
         return mix(c, clamp(mix(x, c, keep), 0.0, 1.0), uGrade.z);
       }`;
+
+export function displayExposure(base: number, glare: number, aces: boolean): number {
+  const adapted = base * (1 - 0.14 * unit(glare));
+  return clamp(adapted * (aces ? 0.94 : 1), 0.45, 1.45);
+}

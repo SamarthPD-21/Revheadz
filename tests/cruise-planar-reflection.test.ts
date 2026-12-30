@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import { describe, expect, it, vi } from "vitest";
 import { applyPlanar, PlanarReflection, PlanarUniforms, REFLECTION_LAYER, type PlanarView } from "../components/cruise/planarReflection";
-import { RoadReflection } from "../components/cruise/roadReflection";
+import { RoadReflection, WET_SKY_FILL, WET_SKY_FLOOR, WET_SKY_SHARE, wetSkyColor } from "../components/cruise/roadReflection";
+import { skyLevel } from "../lib/cruise/environmentPolicy";
 import { DEFAULTS, graphicsOf, presetPatch, restoreSettings } from "../components/cruise/settings";
 import { chooseReceiver, fitRoadPlane, mirrorCamera, MIRROR_OVERSCAN, obliqueClip, reflectDirection, reflectPoint, ReflectionSchedule } from "../lib/cruise/reflectionPlane";
 import { rightOf, surfaceY, type RoadPoint } from "../lib/cruise/road";
@@ -187,6 +188,33 @@ describe("planar capture", () => {
     reflection.dispose();
   });
 
+  it("shows no reflection under pressure and redraws at once on recovery", () => {
+    const { uniforms, reflection, scene, camera, view } = setup();
+    reflection.update(scene, camera, view);
+    expect(uniforms.strength.value.toArray()).toEqual([0, 1]);
+    // a moving car must never be shown against a picture taken where it used to be
+    for (let i = 0; i < 8; i++) {
+      camera.position.x += 1;
+      view.car.x += 1;
+      view.s += 1;
+      reflection.update(scene, camera, view, true);
+      expect(uniforms.strength.value.toArray()).toEqual([0, 0]);
+    }
+    expect(reflection.captures).toBe(1);
+    reflection.update(scene, camera, view);
+    expect(reflection.captures).toBe(2);
+    expect(uniforms.strength.value.toArray()).toEqual([0, 1]);
+    view.bridge = () => true;
+    view.underwater = () => true;
+    reflection.update(scene, camera, view, true);
+    expect(reflection.captures).toBe(2);
+    expect(uniforms.strength.value.toArray()).toEqual([0, 0]);
+    reflection.update(scene, camera, view);
+    expect(reflection.captures).toBe(3);
+    expect(uniforms.strength.value.toArray()).toEqual([1, 0]);
+    reflection.dispose();
+  });
+
   it("puts the renderer back and shows no reflection when the draw throws", () => {
     const { renderer, uniforms, reflection, scene, camera, view, state } = setup();
     const before = state();
@@ -251,10 +279,57 @@ describe("receiver shaders", () => {
     expect(shader.uniforms.uPlanarStrength).toBe(uniforms.strength);
     expect(shader.uniforms.uTailPool).toBeDefined();
     expect(shader.fragmentShader).toContain("uPlanarStrength.y");
-    expect(shader.fragmentShader).toContain("radiance = mix(radiance");
+    const wetSky = shader.fragmentShader.indexOf("radiance *= mix(1.0, wetLimit");
+    expect(wetSky).toBeGreaterThan(0);
+    expect(shader.fragmentShader.indexOf("radiance = mix(radiance, min(planarSample")).toBeGreaterThan(wetSky);
     expect(shader.fragmentShader).toContain("roadRetroreflection");
     expect(shader.vertexShader).toContain("vPlanarWorld =");
     expect(material.customProgramCacheKey()).toContain("planar:road");
+  });
+
+  it("keeps a neutral grey sheen on a wet road by day and none of it at night", () => {
+    const blueHorizon = new THREE.Color(0.26, 0.31, 0.39);
+    const day = wetSkyColor(blueHorizon, 30, new THREE.Color());
+    expect(day.g).toBeGreaterThan(0.29);
+    // much greyer than the horizon it comes from
+    expect(day.b - day.r).toBeLessThan((blueHorizon.b - blueHorizon.r) * 0.3);
+    const bright = wetSkyColor(new THREE.Color(0.8, 0.8, 0.8), 30, new THREE.Color());
+    expect(bright.g).toBeCloseTo(WET_SKY_FLOOR.limit);
+    expect(wetSkyColor(blueHorizon, -10, new THREE.Color()).getHex()).toBe(0);
+    expect(WET_SKY_FLOOR.grazing).toBeGreaterThan(WET_SKY_FLOOR.near);
+  });
+
+  it("keeps the grey floor strong enough to read as wet without turning the road white", () => {
+    // the road returns only a small part of what goes in: well below these it reads dry, at 3.5 and 6 white
+    expect(WET_SKY_FLOOR.near).toBeGreaterThanOrEqual(1.4);
+    expect(WET_SKY_FLOOR.near).toBeLessThanOrEqual(2.2);
+    expect(WET_SKY_FLOOR.grazing).toBeGreaterThanOrEqual(2);
+    expect(WET_SKY_FLOOR.grazing).toBeLessThanOrEqual(3.2);
+  });
+
+  it("bounds the captured sky to the sky overhead, over the grey floor and before the road mirror", () => {
+    const road = new THREE.MeshStandardMaterial();
+    new RoadReflection().apply(road, 3, new THREE.Texture());
+    applyPlanar(road, new PlanarUniforms(), "road");
+    const { fragmentShader } = compile(road);
+    expect(WET_SKY_SHARE.near).toBeGreaterThan(0);
+    expect(WET_SKY_SHARE.grazing).toBeGreaterThan(WET_SKY_SHARE.near);
+    expect(WET_SKY_SHARE.grazing).toBeLessThan(1);
+    expect(WET_SKY_FILL).toBeCloseTo(skyLevel(40));
+    // the mirrored sky is limited to what is overhead, with the capture's own strength divided out
+    expect(fragmentShader).toContain("float wetOverhead = luminance(iblIrradiance) * RECIPROCAL_PI;");
+    expect(fragmentShader).toContain("float wetLimit = min(1.0, wetOverhead / max(luminance(radiance), 0.0001));");
+    expect(fragmentShader.indexOf("float wetOverhead")).toBeLessThan(fragmentShader.indexOf("iblIrradiance *="));
+    // the bound and then the floor are the only changes to the sky term besides the mirror
+    const bound = "radiance *= mix(1.0, wetLimit * wetShare / max(envMapIntensity, 0.001), uRoadWet);";
+    const floor = "radiance = mix(radiance, max(radiance, wetGrey), uRoadWet);";
+    const writes = fragmentShader.match(/\bradiance\s*[*+]?=[^;]*;/g) ?? [];
+    expect(writes.filter((line) => !line.includes("planar"))).toEqual([bound, floor]);
+    expect(fragmentShader).toContain("uniform vec3 uRoadSky;");
+    expect(fragmentShader.indexOf("float planarWeight")).toBeGreaterThan(fragmentShader.indexOf(floor));
+    const reflector = new THREE.MeshStandardMaterial();
+    new RoadReflection().apply(reflector, 6);
+    expect(compile(reflector).fragmentShader).not.toContain("wetGrazing");
   });
 
   it("keeps following a cache key that changes after it is applied", () => {

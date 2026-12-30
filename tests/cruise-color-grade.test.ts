@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { Atmosphere, sunElevation } from "../components/cruise/atmosphere";
 import { DEFAULTS, PRESETS, graphicsOf, restoreSettings } from "../components/cruise/settings";
 import { fuseSpeedBlur } from "../components/cruise/speedBlur";
-import { applyGrade, createGrade, fusedStrength, resolveGrade, type Grade, type GradeInput } from "../lib/cruise/colorGrade";
+import { applyGrade, displayExposure, createGrade, fusedStrength, resolveGrade, type Grade, type GradeInput } from "../lib/cruise/colorGrade";
 
 vi.mock("three", async (original) => {
   const three = await original<typeof import("three")>();
@@ -219,4 +219,14 @@ describe("lighting grade", () => {
     world.atmosphere.setGlare(0);
     expect(world.renderer.toneMappingExposure).toBeCloseTo(settled, 10);
   }, 60_000);
+});
+
+it("restores legacy tone settings and bounds both exposure curves", () => {
+  expect(restoreSettings({}).toneMapping).toBe("neutral");
+  expect(restoreSettings({ toneMapping: "invalid" }).toneMapping).toBe("neutral");
+  expect(graphicsOf(restoreSettings({ toneMapping: "aces" })).toneMapping).toBe("aces");
+  for (const aces of [true, false]) {
+    expect(displayExposure(0, 1, aces)).toBe(0.45);
+    expect(displayExposure(10, 0, aces)).toBe(1.45);
+  }
 });

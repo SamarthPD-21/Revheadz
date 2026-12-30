@@ -5,7 +5,34 @@ import { BEAM_ANGLE, REFLECTOR_RANGE, type Beam } from "../../lib/cruise/headlig
 
 const PROJECTION_SCALE = 0.5 / Math.tan(BEAM_ANGLE);
 
+/** Share of the sky that a soaked road mirrors, looking down at it and along it. */
+export const WET_SKY_SHARE = { near: 0.35, grazing: 0.55 };
+
+/** Most sky light a soaked road's dark surface takes: the clear-day level, without the overcast fill. */
+export const WET_SKY_FILL = 0.45;
+
+/**
+ * Least a soaked road mirrors by day, as multiples of the horizon's brightness going
+ * into the road, which returns only a small part of it. The capture alone is too dim
+ * under cloud to read as wet. `limit` holds a clear sky's sheen down, and `tint` is how
+ * much of the horizon's colour survives.
+ */
+export const WET_SKY_FLOOR = { near: 1.7, grazing: 2.5, limit: 0.3, tint: 0.25 };
+
+/** The grey a wet road mirrors at the least, in linear space; nothing at night. */
+export function wetSkyColor(horizon: THREE.Color, elevation: number, out: THREE.Color): THREE.Color {
+  const luma = 0.2126 * horizon.r + 0.7152 * horizon.g + 0.0722 * horizon.b;
+  const level = Math.min(1, WET_SKY_FLOOR.limit / Math.max(luma, 0.0001)) * THREE.MathUtils.smoothstep(elevation, -4, 8);
+  const grey = luma * (1 - WET_SKY_FLOOR.tint);
+  return out.setRGB(
+    (grey + horizon.r * WET_SKY_FLOOR.tint) * level,
+    (grey + horizon.g * WET_SKY_FLOOR.tint) * level,
+    (grey + horizon.b * WET_SKY_FLOOR.tint) * level,
+  );
+}
+
 export class RoadReflection {
+  private readonly sky = { value: new THREE.Color(0) };
   private readonly origin = { value: new THREE.Vector3() };
   private readonly forward = { value: new THREE.Vector3() };
   private readonly right = { value: new THREE.Vector3() };
@@ -36,6 +63,10 @@ export class RoadReflection {
     this.power.value = strength;
   }
 
+  setSky(horizon: THREE.Color, elevation: number): void {
+    wetSkyColor(horizon, elevation, this.sky.value);
+  }
+
   turnOff(): void {
     this.power.value = 0;
   }
@@ -54,6 +85,7 @@ export class RoadReflection {
       shader.uniforms.uRetroRange = this.range;
       shader.uniforms.uRetroPower = this.power;
       if (markings) {
+        shader.uniforms.uRoadSky = this.sky;
         shader.uniforms.uRoadMarkings = { value: markings };
         shader.uniforms.uTailPool = this.tailPool;
         shader.uniforms.uTailHeading = this.tailHeading;
@@ -67,6 +99,21 @@ export class RoadReflection {
           #endif
           vRetroWorld = (modelMatrix * retroPosition).xyz;`);
       shader.fragmentShader = shader.fragmentShader
+        .replace("#include <lights_fragment_end>", markings ? `
+          // A wet film mirrors the sky, more strongly down the road. The low sky it
+          // looks into can be far brighter than the cloud overhead, so that bounds it,
+          // over a floor of cloud grey; the planar mirror takes over where it can.
+          #ifdef USE_ENVMAP
+            float wetGrazing = 1.0 - smoothstep(0.08, 0.55, saturate(dot(geometryNormal, geometryViewDir)));
+            float wetOverhead = luminance(iblIrradiance) * RECIPROCAL_PI;
+            float wetLimit = min(1.0, wetOverhead / max(luminance(radiance), 0.0001));
+            float wetShare = mix(${WET_SKY_SHARE.near.toFixed(2)}, ${WET_SKY_SHARE.grazing.toFixed(2)}, wetGrazing);
+            radiance *= mix(1.0, wetLimit * wetShare / max(envMapIntensity, 0.001), uRoadWet);
+            iblIrradiance *= mix(1.0, min(1.0, ${WET_SKY_FILL.toFixed(2)} / max(envMapIntensity, 0.001)), uRoadWet);
+            vec3 wetGrey = uRoadSky * mix(${WET_SKY_FLOOR.near.toFixed(2)}, ${WET_SKY_FLOOR.grazing.toFixed(2)}, wetGrazing);
+            radiance = mix(radiance, max(radiance, wetGrey), uRoadWet);
+          #endif
+          #include <lights_fragment_end>` : "#include <lights_fragment_end>")
         .replace("#include <common>", `#include <common>
           varying vec3 vRetroWorld;
           uniform vec3 uRetroOrigin, uRetroForward, uRetroRight, uRetroUp;
@@ -75,6 +122,7 @@ export class RoadReflection {
           uniform sampler2D uRetroProjection;
           ${markings ? `
           uniform sampler2D uRoadMarkings;
+          uniform vec3 uRoadSky;
           uniform vec4 uTailPool;
           uniform vec2 uTailHeading;
           ` : ""}

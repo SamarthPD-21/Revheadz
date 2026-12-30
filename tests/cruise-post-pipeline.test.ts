@@ -1,3 +1,4 @@
+import { createGrade } from "../lib/cruise/colorGrade";
 import * as THREE from "three";
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 import { CopyShader } from "three/examples/jsm/shaders/CopyShader.js";
@@ -48,6 +49,32 @@ describe("pipeline selection", () => {
 });
 
 describe("post pipeline", () => {
+  it("shares the selected operator across direct and composed draws", () => {
+    const { post, asRenderer, path } = build();
+    post.bloom.strength = 0.3;
+    for (const toneMapping of ["aces", "neutral"] as const) {
+      for (const bloom of [true, false]) {
+        post.configure({ bloom, toneMapping });
+        expect(path()).toBe(bloom ? "composer" : "direct");
+        expect(asRenderer.toneMapping).toBe(toneMapping === "aces" ? THREE.ACESFilmicToneMapping : THREE.NeutralToneMapping);
+      }
+    }
+    post.dispose();
+  });
+
+  it("keeps the fused grade active when glow and motion blur are switched off", () => {
+    const { post, path } = build();
+    post.grade = createGrade();
+    post.bloom.strength = 0.3;
+    for (const bloom of [true, false]) {
+      post.configure({ bloom, colorGrade: "fused", motionBlur: bloom });
+      expect(path()).toBe("composer");
+      const output = post.composer.passes.at(-1) as ShaderPass;
+      expect(output.uniforms.uGrade.value.z).toBe(1);
+    }
+    post.dispose();
+  });
+
   it("stores the scene as multisampled linear half float with depth and no stencil", () => {
     const { post } = build();
     const { renderTarget1: ping, renderTarget2: scene } = post.composer;

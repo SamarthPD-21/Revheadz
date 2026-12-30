@@ -1,7 +1,66 @@
 import * as THREE from "three";
 
-const SIZE = 128;
-const OPTIONS = { size: SIZE };
+// CubeUV uses padded RGBA16F atlases and a depth attachment during capture.
+export function targetBytes(target: THREE.WebGLRenderTarget): number {
+  return target.width * target.height * (8 + (target.depthBuffer ? 4 : 0));
+}
+
+export class EnvironmentCache {
+  private readonly entries = new Map<number, THREE.WebGLRenderTarget>();
+  private bytes = 0;
+  private active: number | null = null;
+  constructor(private readonly limit = 16 * 1024 * 1024) {}
+
+  has(key: number) { return this.entries.has(key); }
+
+  remove(key: number) {
+    const target = this.entries.get(key);
+    if (target) {
+      this.entries.delete(key);
+      this.bytes -= targetBytes(target);
+      if (this.active === key) this.active = null;
+    }
+    return target;
+  }
+
+  recycle(size: number) {
+    const width = 3 * Math.max(size, 112);
+    const needed = width * size * 4 * 12;
+    if (this.bytes + needed <= this.limit || this.entries.size < 2) return;
+    for (const key of this.entries.keys()) {
+      if (key === this.active) continue;
+      if (this.bytes + needed <= this.limit) return;
+      const target = this.remove(key)!;
+      if (target.width === width && target.height === size * 4) return target;
+      target.dispose();
+    }
+  }
+
+  publish(key: number, target: THREE.WebGLRenderTarget) {
+    const previous = this.remove(key);
+    if (previous && previous !== target) previous.dispose();
+    this.entries.set(key, target);
+    this.bytes += targetBytes(target);
+    this.active = key;
+    while (this.bytes > this.limit && this.entries.size > 1) {
+      let evicted = false;
+      for (const oldest of this.entries.keys()) {
+        if (oldest === this.active) continue;
+        this.remove(oldest)!.dispose();
+        evicted = true;
+        break;
+      }
+      if (!evicted) break;
+    }
+  }
+
+  dispose() {
+    this.entries.forEach(target => target.dispose());
+    this.entries.clear();
+    this.bytes = 0;
+    this.active = null;
+  }
+}
 const FACES = 6;
 const UP = [1, -1, 1, 1, 1, 1];
 const FORWARD = [1, 1, 1, -1, -1, -1];
@@ -26,6 +85,8 @@ export class EnvironmentFilter {
   private face = FACES;
   private readonly passes: BlurPass[] = [];
   private target: THREE.WebGLRenderTarget | null = null;
+  size = 128;
+  private passSize = 0;
   private nextPass = 0;
 
   constructor(private readonly renderer: THREE.WebGLRenderer) {
@@ -33,7 +94,7 @@ export class EnvironmentFilter {
   }
 
   generate(scene: THREE.Scene): THREE.WebGLRenderTarget {
-    return this.generator.fromScene(scene, 0, 1, 2000, OPTIONS);
+    return this.generator.fromScene(scene, 0, 1, 2000, { size: this.size });
   }
 
   get capturing(): boolean {
@@ -44,13 +105,23 @@ export class EnvironmentFilter {
     return this.target !== null && !this.capturing && this.nextPass === this.passes.length;
   }
 
-  begin(scene: THREE.Scene): boolean {
+  begin(scene: THREE.Scene, recycled?: THREE.WebGLRenderTarget): boolean {
     const generator = this.generator as unknown as Partial<PMREMPasses>;
-    if (!generator._setSize || !generator._allocateTargets || !generator._applyPMREM || !generator._blur) return false;
+    if (!generator._setSize || !generator._allocateTargets || !generator._applyPMREM || !generator._blur) {
+      recycled?.dispose();
+      return false;
+    }
     const pmrem = generator as PMREMPasses;
     this.cancel();
-    pmrem._setSize(SIZE);
-    const target = pmrem._allocateTargets();
+    pmrem._setSize(this.size);
+    if (this.passSize !== this.size) {
+      this.passes.length = 0;
+      this.passSize = this.size;
+      recycled?.dispose();
+      recycled = undefined;
+    }
+    const target = recycled ?? pmrem._allocateTargets();
+    target.scissorTest = true;
     target.depthBuffer = true;
     this.target = target;
     this.nextPass = 0;
@@ -97,9 +168,10 @@ export class EnvironmentFilter {
     const col = face % 3;
     const background = scene.background;
     renderer.toneMapping = THREE.NoToneMapping;
-    if (face === 0 && renderer.state.buffers.depth.getReversed()) {
+    if (face === 0) {
+      target.scissor.set(0, 0, target.width, target.height);
       renderer.setRenderTarget(target);
-      renderer.clearDepth();
+      if (typeof renderer.clearDepth === "function") renderer.clearDepth();
     }
     if (col === 0) {
       camera.up.set(0, UP[face], 0);
@@ -111,7 +183,7 @@ export class EnvironmentFilter {
       camera.up.set(0, UP[face], 0);
       camera.lookAt(0, 0, FORWARD[face]);
     }
-    target.viewport.set(col * SIZE, face > 2 ? SIZE : 0, SIZE, SIZE);
+    target.viewport.set(col * this.size, face > 2 ? this.size : 0, this.size, this.size);
     target.scissor.copy(target.viewport);
     renderer.setRenderTarget(target);
     scene.background = null;

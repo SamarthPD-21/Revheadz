@@ -283,7 +283,11 @@ const MARCH_FRAGMENT = `
   uniform mat4 uProjectionInverse, uCameraWorld, uPreviousViewProjection;
   uniform vec3 uCamera;
   uniform float uFrame, uBlend;
-  varying vec2 vUv;
+  #ifdef CAPTURE
+    varying vec3 vDir;
+  #else
+    varying vec2 vUv;
+  #endif
 
   float densityAt(vec3 p, bool detailed) {
     float h = (p.y - ${BASE_M.toFixed(1)}) / ${(TOP_M - BASE_M).toFixed(1)};
@@ -301,15 +305,23 @@ const MARCH_FRAGMENT = `
   }
 
   void main() {
+    #ifdef CAPTURE
+    vec3 dir = normalize(vDir);
+    #else
     vec4 far = uProjectionInverse * vec4(vUv * 2.0 - 1.0, 1.0, 1.0);
     vec3 dir = normalize(mat3(uCameraWorld) * (far.xyz / far.w));
+    #endif
     vec4 result = vec4(0.0);
     float seen = 9000.0;
     if (dir.y > 0.004) {
       float enter = max((${BASE_M.toFixed(1)} - uCamera.y) / dir.y, 0.0);
       float leave = min(max((${TOP_M.toFixed(1)} - uCamera.y) / dir.y, 0.0), enter + 4200.0);
       if (enter < 16000.0) {
+        #ifdef CAPTURE
+        float jitter = 0.5;
+        #else
         float jitter = fract(texture2D(uBlue, gl_FragCoord.xy / ${BLUE_SIZE.toFixed(1)}).r + uFrame * 0.6180339887);
+        #endif
         float stride = (leave - enter) / float(VIEW_STEPS);
         float t = enter + stride * jitter;
         float through = 1.0;
@@ -363,6 +375,9 @@ const MARCH_FRAGMENT = `
         * 0.36 * (1.0 - uDarkness) * smoothstep(0.02, 0.15, dir.y);
       result += vec4((uSunColor + uAmbient * 0.35) * streak, streak) * (1.0 - result.a);
     }
+    #ifdef CAPTURE
+    gl_FragColor = vec4(result.rgb / max(result.a, 0.0001), result.a);
+    #else
     vec4 before = uPreviousViewProjection * vec4(uCamera + dir * seen, 1.0);
     if (uBlend < 1.0 && before.w > 0.0) {
       vec2 last = before.xy / before.w * 0.5 + 0.5;
@@ -370,6 +385,7 @@ const MARCH_FRAGMENT = `
         result = mix(texture2D(uHistory, last), result, uBlend);
     }
     gl_FragColor = result;
+    #endif
   }`;
 
 const COMPOSITE_FRAGMENT = `
@@ -433,6 +449,45 @@ export class CloudLayer {
   constructor(private readonly renderer: THREE.WebGLRenderer, mode: CloudMode = "layered") {
     this.map = tiled(new THREE.DataTexture(mapNoise(), MAP_SIZE, MAP_SIZE, THREE.RGFormat));
     this.setMode(mode);
+  }
+
+  private capture?: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+
+  /** `light` is that of the hour being captured, which may be ahead of the live sky. */
+  freezeCapture(scene: THREE.Scene, direction: THREE.Vector3, cover: CloudCover, light?: CloudLight): void {
+    if (this.current === "off") return;
+    if (!this.capture) {
+      const march = this.current === "half" && this.volume;
+      const material = this.flatMaterial(march ? MARCH_FRAGMENT : this.current === "dome" ? STATIC_FRAGMENT : LAYERED_FRAGMENT);
+      Object.assign(material.uniforms, skyUniforms());
+      material.depthTest = false;
+      material.toneMapped = false;
+      if (march) {
+        material.defines = { CAPTURE: 1, VIEW_STEPS: 10, LIGHT_STEPS: 2 };
+        material.uniforms.uShape = march.material.uniforms.uShape;
+        material.uniforms.uCamera = { value: new THREE.Vector3() };
+      }
+      this.capture = new THREE.Mesh(this.dome, material);
+      this.capture.renderOrder = 2;
+      this.capture.frustumCulled = false;
+      scene.add(this.capture);
+    }
+    const u = this.capture.material.uniforms;
+    for (const [name, uniform] of Object.entries(this.uniforms)) {
+      if (typeof uniform.value === "number") u[name].value = uniform.value;
+      else u[name].value.copy(uniform.value);
+    }
+    u.uSunDir.value.copy(direction);
+    if (light) {
+      u.uSunColor.value.copy(light.sun);
+      u.uAmbient.value.copy(light.ambient);
+      u.uHorizon.value.copy(light.horizon);
+      u.uLining.value = light.lining;
+    }
+    u.uCoverage.value = cover.coverage;
+    u.uDensity.value = cover.density;
+    u.uDarkness.value = cover.darkness;
+    u.uCamera?.value.set(u.uOrigin.value.x, this.eye.y, u.uOrigin.value.y);
   }
 
   get mode(): CloudMode {
@@ -594,6 +649,9 @@ export class CloudLayer {
 
   /** Frees everything the current mode owns; the map and the dome stay for the next. */
   private release(): void {
+    this.capture?.removeFromParent();
+    this.capture?.material.dispose();
+    this.capture = undefined;
     for (const mesh of [this.sky, this.mirror]) {
       if (!mesh) continue;
       this.group.remove(mesh);

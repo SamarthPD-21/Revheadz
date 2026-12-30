@@ -34,11 +34,12 @@ export interface PipelineFrame {
   scattering: boolean;
   /** A sun flare that has to be drawn against the scene's depth. */
   flare?: boolean;
+  grading?: boolean;
 }
 
 /** Straight to the antialiased canvas unless an effect needs the composer and it can keep the edges smooth. */
-export function selectPipeline({ samples, width, height, glow, blur, scattering, flare }: PipelineFrame): "direct" | "composer" {
-  return samples > 0 && width > 0 && height > 0 && (glow || blur > 0 || scattering || flare) ? "composer" : "direct";
+export function selectPipeline({ samples, width, height, glow, blur, scattering, flare, grading }: PipelineFrame): "direct" | "composer" {
+  return samples > 0 && width > 0 && height > 0 && (glow || blur > 0 || scattering || flare || grading) ? "composer" : "direct";
 }
 
 /**
@@ -80,6 +81,7 @@ export class PostPipeline {
   private composed = false;
   private linking = false;
   private disposed = false;
+  private toneMapping: THREE.ToneMapping = THREE.NeutralToneMapping;
   /** Optional fixed-size pass timing counters, active only on the debug/profiling path. */
   diagnostics: GraphicsDiagnostics | null = null;
 
@@ -108,11 +110,20 @@ export class PostPipeline {
     dropPostDepth(this.composer);
     this.composer.addPass(this.bloom);
     this.output.uniforms.tBloom.value = this.bloom.texture;
+    const output = this.output;
+    const drawOutput = output.render.bind(output);
+    output.render = (renderer, writeBuffer, readBuffer, deltaTime, maskActive) => {
+      renderer.toneMapping = this.toneMapping;
+      drawOutput(renderer, writeBuffer, readBuffer, deltaTime, maskActive);
+    };
     this.composer.addPass(this.output);
   }
 
   /** What the settings allow; speed blur counts as camera movement, so it goes with the shake. */
-  configure({ bloom, bloomTier, motionBlur, shake, colorGrade, volumetrics }: { bloom: boolean; bloomTier?: QualityFeatures["bloom"]; motionBlur?: boolean; shake?: boolean; colorGrade?: QualityFeatures["colorGrade"]; volumetrics?: QualityFeatures["volumetrics"] }): void {
+  configure({ bloom, bloomTier, motionBlur, shake, colorGrade, volumetrics, toneMapping }: { toneMapping?: "neutral" | "aces"; bloom: boolean; bloomTier?: QualityFeatures["bloom"]; motionBlur?: boolean; shake?: boolean; colorGrade?: QualityFeatures["colorGrade"]; volumetrics?: QualityFeatures["volumetrics"] }): void {
+    // Direct draws and the output pass share one operator; the scene render is forced linear in composed mode.
+    this.toneMapping = toneMapping === "aces" ? THREE.ACESFilmicToneMapping : THREE.NeutralToneMapping;
+    this.renderer.toneMapping = this.toneMapping;
     this.gradeAllowed = colorGrade === "fused";
     this.glowAllowed = bloom;
     this.bloom.levels = bloomLevels(bloomTier);
@@ -178,9 +189,12 @@ export class PostPipeline {
     }
     this.prepareScattering(true);
     pinSceneTarget(this.composer);
+    const toneMapping = this.toneMapping;
+    this.renderer.toneMapping = THREE.NoToneMapping;
     try {
       this.composer.render(0);
     } finally {
+      this.renderer.toneMapping = toneMapping;
       if (volumetric) volumetric.warming = false;
     }
   }
@@ -195,7 +209,7 @@ export class PostPipeline {
     this.output.uniforms.amount.value = amount;
     this.bloom.enabled = glow;
     this.output.uniforms.glow.value = glow ? this.glowAmount() : 0;
-    this.shareGrade(glow);
+    this.shareGrade();
     const volumetric = this.volumetric;
     volumetric?.prepare();
     let scattering = volumetric?.enabled ?? false;
@@ -209,6 +223,7 @@ export class PostPipeline {
     // wherever the scene's depth can be had, the overlay owns the flare, light to scatter or not
     const owned = volumetric && volumetric.quality !== "off" && this.flare?.lens.visible ? this.flare : null;
     frame.flare = owned !== null;
+    frame.grading = this.output.uniforms.uGrade.value.z > 0;
     this.composed = !this.linking && selectPipeline(frame) === "composer";
     const flare = this.composed && owned && this.flareOverlay.aim(owned, this.camera) ? owned : null;
     this.prepareScattering(this.composed, flare !== null);
@@ -217,8 +232,14 @@ export class PostPipeline {
       pinSceneTarget(this.composer);
       BLOOM_SIGNAL.value = glow ? 1 : 0;
       if (flare) flare.lens.visible = false;
-      this.composer.render(dt);
-      BLOOM_SIGNAL.value = 0;
+      const toneMapping = this.toneMapping;
+      this.renderer.toneMapping = THREE.NoToneMapping;
+      try {
+        this.composer.render(dt);
+      } finally {
+        this.renderer.toneMapping = toneMapping;
+        BLOOM_SIGNAL.value = 0;
+      }
       if (flare) {
         flare.lens.visible = true;
         const depth = this.composer.renderTarget2.depthTexture!;
@@ -285,10 +306,10 @@ export class PostPipeline {
   }
 
   /** Tied to the glow, so that speed blur taking a frame into the composer never changes its colour. */
-  private shareGrade(glow: boolean): void {
+  private shareGrade(): void {
     const { uGrade, uGradeShadow, uGradeHighlight } = this.output.uniforms;
     const grade = this.grade;
-    if (!grade || !this.gradeAllowed || !glow) {
+    if (!grade || !this.gradeAllowed) {
       uGrade.value.z = 0;
       return;
     }
@@ -327,7 +348,7 @@ export class PostPipeline {
 
   private composes(): boolean {
     const volumetric = (this.volumetric?.quality ?? "off") !== "off";
-    return this.samples > 0 && (this.glowAllowed || this.blurAllowed || volumetric || this.scattering.length > 0);
+    return this.samples > 0 && (this.gradeAllowed || this.glowAllowed || this.blurAllowed || volumetric || this.scattering.length > 0);
   }
 
   /** An effect switched on after the warm-up: stay on the canvas until everything it draws with is ready. */

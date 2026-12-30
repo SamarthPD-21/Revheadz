@@ -1144,8 +1144,9 @@ ${FOLIAGE_GLSL}`)
     this.snowCover.value = cover;
   }
 
-  setLight(wet: number): void {
+  setLight(wet: number, horizon?: THREE.Color, elevation = 0): void {
     this.roadWet.value = wet;
+    if (horizon) this.roadReflection.setSky(horizon, elevation);
     for (let i = 0; i < this.roadMaterials.length; i++) {
       const m = this.roadMaterials[i];
       m.roughness = 0.88 - 0.55 * wet;

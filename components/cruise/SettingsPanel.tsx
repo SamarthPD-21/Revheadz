@@ -273,6 +273,8 @@ export function SettingsPanel({ settings: s, update, fps, renderScale, accent, c
           <Segmented label="Planar reflections" options={PLANAR_REFLECTIONS} value={s.planarReflections} onPick={(planarReflections) => update({ planarReflections })} />
           <Row label="Volumetric lighting" />
           <Segmented label="Volumetric lighting" options={VOLUMETRICS} value={s.volumetrics} onPick={(volumetrics) => update({ volumetrics })} />
+          <Row label="Tone mapping" />
+          <Segmented label="Tone mapping" options={[{ id: "neutral", label: "Neutral" }, { id: "aces", label: "ACES Filmic" }]} value={s.toneMapping} onPick={(toneMapping) => update({ toneMapping })} />
           <Row label="Color grade" />
           <Segmented label="Color grade" options={COLOR_GRADE} value={s.colorGrade} onPick={(colorGrade) => update({ colorGrade })} />
           <div className="cruise-row cruise-toggles">

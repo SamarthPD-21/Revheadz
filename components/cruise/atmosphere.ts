@@ -7,10 +7,11 @@ import { Sky } from "three/examples/jsm/objects/Sky.js";
 import { mulberry32, smoothstep } from "../../lib/cruise/noise";
 import { snapShadowFocus } from "../../lib/cruise/shadows";
 import { EnvWatch } from "./envWatch";
-import { EnvironmentFilter } from "./environmentFilter";
+import { capturePolicy, RefreshGate, skyLevel } from "../../lib/cruise/environmentPolicy";
+import { EnvironmentCache, EnvironmentFilter } from "./environmentFilter";
 import { BLOOM_SIGNAL } from "./emissiveBloom";
 import { sunBloomWeight } from "../../lib/cruise/bloom";
-import { createGrade, resolveGrade, type Rgb } from "../../lib/cruise/colorGrade";
+import { displayExposure, createGrade, resolveGrade, type Rgb } from "../../lib/cruise/colorGrade";
 import { sunShaftStrength } from "../../lib/cruise/scattering";
 import type { Flare } from "./flareOverlay";
 import type { CloudQuality } from "../../lib/cruise/graphicsQuality";
@@ -53,8 +54,13 @@ export function sunElevation(hour: number, season: Season): number {
     : -20 * Math.sin(nightFrac * Math.PI);
 }
 
-export function environmentKey(elevation: number, weather: Weather, cloud: number, season: Season): number {
-  return Math.round(elevation / 5) + (weather === "changing" ? 4 + Math.round(cloud * 40) : WEATHER[weather]) * 32 + (SEASONS.indexOf(season) + 1) * 2048;
+export function environmentKey(elevation: number, weather: Weather, cloud: number, season: Season,
+  hour = 12, rain = 0, phase = 0, mode: CloudMode = "layered"): number {
+  const azimuth = Math.round((100 + ((hour - 6) / 13.5) * 160) / 6);
+  const sky = (Math.round(elevation / 4) + 8) * 64 + azimuth;
+  const state = ((weather === "changing" ? 4 : WEATHER[weather]) * 21 + Math.round(cloud * 20)) * 11 + Math.round(rain * 10);
+  const tier = mode === "off" ? 0 : capturePolicy[mode].id;
+  return (((phase * 5 + tier) * 4 + SEASONS.indexOf(season)) * 1200 + state) * 2048 + sky;
 }
 
 function solarDirection(out: THREE.Vector3, hour: number, elevation: number): void {
@@ -97,6 +103,25 @@ function tintColor(color: THREE.Color, tint: Rgb): void {
   color.b *= tint.b;
 }
 
+function sunColor(out: THREE.Color, elevation: number, season: Season): void {
+  out.setRGB(1, 0.6 + 0.34 * smoothstep(2, 25, elevation), 0.38 + 0.48 * smoothstep(2, 30, elevation), THREE.SRGBColorSpace);
+  if (season === "winter") out.lerp(WINTER_SUN, 0.35);
+}
+
+/** Colour of the light the sky sheds on the land, with `lunar` the moon's share of it. */
+function skyColor(out: THREE.Color, elevation: number, lunar: number): void {
+  const golden = smoothstep(-3, 2, elevation) * (1 - smoothstep(6, 20, elevation));
+  out.copy(SKY_NIGHT).lerp(SKY_DAY, smoothstep(-4, 8, elevation)).lerp(SKY_GOLD, golden * 0.4).lerp(SKY_MOONLIT, lunar * 3);
+}
+
+function gradeAir(air: THREE.Color, grade: ReturnType<typeof createGrade>): void {
+  const grey = 0.2126 * air.r + 0.7152 * air.g + 0.0722 * air.b;
+  air.r = grey + (air.r - grey) * grade.saturation;
+  air.g = grey + (air.g - grey) * grade.saturation;
+  air.b = grey + (air.b - grey) * grade.saturation;
+  tintColor(air, grade.sky);
+}
+
 /** What the time of day and weather do to the light, worked out once per change. */
 export interface Light {
   /** Sun height above the horizon, degrees. */
@@ -106,6 +131,8 @@ export interface Light {
   fog: THREE.Color;
   /** How wet the road is, 0-1. */
   wet: number;
+  /** How dark the cloud deck is, 0-1. */
+  darkness: number;
 }
 
 /**
@@ -133,20 +160,30 @@ export class Atmosphere {
   private readonly pmrem: EnvironmentFilter;
   private readonly envSky = new Sky();
   private readonly envDirection = new THREE.Vector3();
+  private readonly envMoonDirection = new THREE.Vector3();
   private readonly envFog = new THREE.Color();
-  private readonly clearColor = new THREE.Color();
-  private readonly preparedClearColor = new THREE.Color();
+  private readonly envCover: CloudCover = { coverage: 0, density: 0, darkness: 0 };
+  private readonly envCloudLight: CloudLight = { direction: new THREE.Vector3(0, 1, 0), sun: new THREE.Color(), ambient: new THREE.Color(), horizon: new THREE.Color(), lining: 0 };
+  private readonly envSunColor = new THREE.Color();
+  private readonly envSkyColor = new THREE.Color();
+  private readonly envAir = new THREE.Color();
+  private readonly envGrade = createGrade();
   private preparedKey = NaN;
-  private preparedHour = NaN;
-  private preparedCloud = NaN;
-  private preparedNight = 0;
+  private readonly gate = new RefreshGate();
+  private tier: CloudQuality = "layered";
+  private hour = 12;
+  private season: Season = "summer";
+  private weather: Weather = "clear";
+  private rain = 0;
+  private cloudy = 0;
+  private predictedUntil = 0;
   private readonly envScene = new THREE.Scene();
   /** The land under the reflected sky, so water and paint reflect ground below the horizon, not more sky. */
   private readonly envGround = new THREE.Mesh(
     new THREE.SphereGeometry(400, 32, 8, 0, Math.PI * 2, Math.PI / 2 + 0.01, Math.PI / 2),
     new THREE.MeshBasicMaterial({ side: THREE.BackSide }),
   );
-  private readonly environments = new Map<number, THREE.WebGLRenderTarget>();
+  private readonly environments = new EnvironmentCache();
   private envKey = NaN;
   /** Set only with ?debug. */
   envWatch: EnvWatch | null = null;
@@ -158,11 +195,12 @@ export class Atmosphere {
   grading = true;
   readonly grade = createGrade();
   private readonly gradeInput = { elevation: 0, cloud: 0, haze: 0, wet: 0, rain: 0, winter: 0 };
+  private readonly envGradeInput = { ...this.gradeInput };
   /** The fog as seen: graded, where `light.fog` (which the reflections are filtered with) is not. */
   private readonly air = new THREE.Color();
   /** The sun's shadows: none, ordinary, or a finer map. */
   shadows: "off" | "on" | "high" = "on";
-  readonly light: Light = { elevation: 30, night: 0, fog: DAY_FOG.clone(), wet: 0 };
+  readonly light: Light = { elevation: 30, night: 0, fog: DAY_FOG.clone(), wet: 0, darkness: 0 };
   private readonly sunDir = new THREE.Vector3();
   /** The low sun as it lights the air: where it is, its colour and how strongly shafts show. */
   readonly shafts = { direction: this.sunDir, color: this.sun.color, strength: 0 };
@@ -286,6 +324,7 @@ export class Atmosphere {
     this.sun.shadow.radius = 2;
 
     this.pmrem = new EnvironmentFilter(renderer);
+    this.pmrem.size = capturePolicy[this.tier].size;
     this.envSky.scale.setScalar(1000);
     this.envScene.add(this.envSky);
     this.envScene.add(this.envGround);
@@ -298,7 +337,7 @@ export class Atmosphere {
   /** Street-lamp light in the eyes (0..1): trims exposure a little, so leaving a lit stretch opens it back up. */
   setGlare(glare: number): void {
     this.glare = glare;
-    this.renderer.toneMappingExposure = this.exposureBase * (1 - 0.14 * glare);
+    this.renderer.toneMappingExposure = displayExposure(this.exposureBase, glare, this.renderer.toneMapping === THREE.ACESFilmicToneMapping);
   }
 
   /** Sets the hour, weather and reflections. */
@@ -316,7 +355,7 @@ export class Atmosphere {
 
     // sunlight: warm and low at the ends of the day, white and strong at noon, dimmed by cloud
     this.sun.position.copy(this.sunDir).multiplyScalar(60);
-    this.sun.color.setRGB(1, 0.6 + 0.34 * smoothstep(2, 25, elevation), 0.38 + 0.48 * smoothstep(2, 30, elevation), THREE.SRGBColorSpace);
+    sunColor(this.sun.color, elevation, season);
     this.sun.intensity = NOON_SUN_INTENSITY * day * (1 - cloudy * 0.7);
     this.sun.castShadow = this.shadows !== "off";
     // (the shadow pass stays compiled; with the sun down its map just stops being redrawn)
@@ -337,19 +376,17 @@ export class Atmosphere {
     // (a moonlit night: enough cool light to read the hills and the road edge by)
     this.moon.intensity = (0.06 + 0.3 * (0.5 + 0.5 * Math.cos(this.moonDisc.material.uniforms.phase.value))) * night * (1 - cloudy * 0.8);
 
-    this.hemi.color.copy(SKY_NIGHT).lerp(SKY_DAY, day).lerp(SKY_GOLD, golden * 0.4);
     this.hemi.groundColor.setRGB(0.22 * day + 0.03, 0.18 * day + 0.03, 0.12 * day + 0.04, THREE.SRGBColorSpace);
     // the sky stays bright a while after sunset (and before sunrise) and lights the land from above
     const twilight = smoothstep(-7, 0, elevation) * (1 - smoothstep(0, 8, elevation));
     this.hemi.intensity = (0.22 + 0.5 * day + golden * 0.6 + twilight * 0.5) * (1 + cloudy * 0.6);
     const lunarAmbient = moonlightAmbient(this.moonDisc.material.uniforms.phase.value, night, cloudy);
     this.hemi.intensity += lunarAmbient;
-    this.hemi.color.lerp(SKY_MOONLIT, lunarAmbient * 3);
+    skyColor(this.hemi.color, elevation, lunarAmbient);
 
     // fog follows the horizon: blue by day, amber at sunset, near black at night, grey in bad weather
     const fog = fogColor(this.light.fog, this.greyFog, elevation, day, night, cloudy, season);
     if (season === "winter") {
-      this.sun.color.lerp(WINTER_SUN, 0.35);
       this.hemi.groundColor.lerp(WINTER_GROUND, day * 0.65);
     } else if (season === "spring") {
       this.sun.intensity *= 0.92;
@@ -368,13 +405,11 @@ export class Atmosphere {
       tintColor(this.sun.color, grade.sun);
       tintColor(this.hemi.color, grade.sky);
       tintColor(this.hemi.groundColor, grade.shadow);
-      const grey = 0.2126 * air.r + 0.7152 * air.g + 0.0722 * air.b;
-      air.r = grey + (air.r - grey) * grade.saturation;
-      air.g = grey + (air.g - grey) * grade.saturation;
-      air.b = grey + (air.b - grey) * grade.saturation;
-      tintColor(air, grade.sky);
+      gradeAir(air, grade);
     }
-    this.lightClouds(air, current, elevation, day, night, golden);
+    const cover = cloudCover(current, this.cover);
+    this.lightClouds(this.cloudLight, cover, air, elevation, this.sun.color, this.hemi.color, this.sunDir, this.moonOffset);
+    this.clouds.setLight(this.cloudLight, cover);
     const density = (current.snow ?? 0) > 0 ? DENSITY.clear + current.haze * (DENSITY.fog - DENSITY.clear) : weather === "changing" ? DENSITY.clear + current.haze * (DENSITY.fog - DENSITY.clear) : DENSITY[weather];
     // the same fog object, changed in place (a new one would make every material re-check its shader)
     if (scene.fog instanceof THREE.FogExp2) {
@@ -394,11 +429,11 @@ export class Atmosphere {
     this.moonDisc.material.uniforms.opacity.value = night * (1 - cloudy * 0.8);
     this.moonDisc.position.copy(this.moonOffset).normalize().multiplyScalar(3900);
     this.moonDisc.lookAt(0, 0, 0);
-    this.environmentMoon.material.uniforms.phase.value = this.moonDisc.material.uniforms.phase.value;
-    this.environmentMoon.material.uniforms.opacity.value = this.moonDisc.material.uniforms.opacity.value;
-    this.environmentMoon.position.copy(this.moonOffset).normalize().multiplyScalar(975);
-    this.environmentMoon.lookAt(0, 0, 0);
-
+    if (!this.pmrem.capturing) {
+      this.environmentMoon.material.uniforms.opacity.value = this.moonDisc.material.uniforms.opacity.value;
+      this.environmentMoon.position.copy(this.moonOffset).normalize().multiplyScalar(975);
+      this.environmentMoon.lookAt(0, 0, 0);
+    }
     // the eye adjusts: as the light on the ground falls (low sun, twilight, cloud) the exposure opens
     // up to keep the road readable, until it's properly night, which is left dark
     const lit = this.sun.intensity * Math.max(0, this.sunDir.y) + this.hemi.intensity;
@@ -408,59 +443,115 @@ export class Atmosphere {
     this.light.elevation = elevation;
     this.light.night = night;
     this.light.wet = current.wet;
-    scene.environmentIntensity = 0.15 + 0.3 * day;
+    this.light.darkness = this.cover.darkness;
+    scene.environmentIntensity = skyLevel(elevation, this.cover.darkness);
 
-    // reflections: re-filter the sky when the light has moved on enough to notice
-    const key = environmentKey(elevation, weather, cloudy, season);
-    if (key !== this.envKey) {
-      this.envKey = key;
-      let next = this.environments.get(key);
-      if (next) {
-        this.environments.delete(key);
-      } else if (key === this.preparedKey && hour === this.preparedHour && cloudy === this.preparedCloud
-        && this.renderer.getClearColor(this.clearColor).equals(this.preparedClearColor)) {
-        next = this.pmrem.take() ?? undefined;
-      }
-      this.cancelPrewarm();
-      if (next) {
-        this.envWatch?.hit(key);
-      } else {
-        setSky(this.envSky, this.sunDir, elevation, cloudy);
-        this.setEnvironmentGround(day, night, fog);
-        const at = this.envWatch ? performance.now() : 0;
-        next = this.pmrem.generate(this.envScene);
-        this.envWatch?.miss(key, performance.now() - at);
-      }
-      this.environments.set(key, next);
-      // two full days of sky fit (so a change of weather keeps the last one); the oldest leave first
-      if (this.environments.size > 36) {
-        const oldest = this.environments.keys().next().value!;
-        this.environments.get(oldest)!.dispose();
-        this.environments.delete(oldest);
-      }
-      scene.environment = next.texture;
+    this.hour = hour;
+    this.weather = weather;
+    this.cloudy = cloudy;
+    this.rain = current.rain;
+    this.season = season;
+    if (!Number.isFinite(this.envKey)) {
+      this.prepareSky(hour, elevation, cloudy, season, current.rain);
+      this.generate(scene, this.keyAt(0), performance.now());
     }
   }
 
+  private generate(scene: THREE.Scene, key: number, now: number): void {
+    const at = performance.now();
+    this.publish(scene, key, this.pmrem.generate(this.envScene), now);
+    this.envWatch?.miss(key, performance.now() - at);
+  }
+
+  private publish(scene: THREE.Scene, key: number, target: THREE.WebGLRenderTarget, now: number): void {
+    scene.environment = target.texture;
+    this.environments.publish(key, target);
+    this.envKey = key;
+    this.gate.last = now;
+    this.cancelPrewarm();
+  }
+
+  private keyAt(time: number): number {
+    return environmentKey(this.light.elevation, this.weather, this.cloudy, this.season, this.hour,
+      this.rain, this.phase(time), this.clouds.mode);
+  }
+
+  phase(time: number): number {
+    return this.clouds.mode === "off" ? 0 : Math.floor(time / 24);
+  }
+
+  get cloudMode(): CloudMode { return this.clouds.mode; }
+
+  /** True reserves this frame for current conditions. */
+  refresh(scene: THREE.Scene, now: number, time: number, headroom = true): boolean {
+    const key = this.keyAt(time);
+    const interval = capturePolicy[this.tier].interval;
+    const due = this.gate.due(key, now, interval);
+    if (key === this.envKey) {
+      if (Number.isFinite(this.preparedKey)) {
+        if (now > this.predictedUntil) this.cancelPrewarm();
+        else if (headroom) this.stepPrewarm();
+      }
+      return now - this.gate.last < interval || Number.isFinite(this.preparedKey);
+    }
+    if (this.preparedKey !== key) this.cancelPrewarm();
+    // Prefer spare frames for half a second, then allow one current-sky slice per frame.
+    if (!due || (!headroom && now - this.gate.last < interval + 500)) return true;
+    const next = this.environments.remove(key) ?? this.pmrem.take();
+    if (next) {
+      this.publish(scene, key, next, now);
+      this.envWatch?.hit(key);
+    } else if (this.preparedKey === key) {
+      this.stepPrewarm();
+    } else if (!this.beginPrewarm(key, this.hour, this.light.elevation, this.cloudy, this.season, this.rain)) {
+      this.generate(scene, key, now);
+    }
+    return true;
+  }
+
   /** Lights the clouds, and draws the air along the horizon towards their colour as they close over. */
-  private lightClouds(air: THREE.Color, current: Forecast, elevation: number, day: number, night: number, golden: number): void {
-    const cover = cloudCover(current, this.cover);
-    const light = this.cloudLight;
+  private lightClouds(light: CloudLight, cover: CloudCover, air: THREE.Color, elevation: number,
+    sun: THREE.Color, sky: THREE.Color, sunDirection: THREE.Vector3, moonDirection: THREE.Vector3): void {
+    const day = smoothstep(-4, 8, elevation);
+    const night = 1 - smoothstep(-9, -1, elevation);
+    const golden = smoothstep(-3, 2, elevation) * (1 - smoothstep(6, 20, elevation));
     const byMoon = elevation < -6;
     if (byMoon) {
       const lit = 0.3 + 0.35 * (1 + Math.cos(this.moonDisc.material.uniforms.phase.value));
-      light.direction.copy(this.moonOffset).normalize();
+      light.direction.copy(moonDirection).normalize();
       light.sun.copy(CLOUD_MOON).multiplyScalar(lit * (1 - smoothstep(-9, -6, elevation)));
     } else {
-      light.direction.copy(this.sunDir);
-      light.sun.copy(this.sun.color).multiplyScalar((0.25 + 0.9 * day) * smoothstep(-6, -1, elevation));
+      light.direction.copy(sunDirection);
+      light.sun.copy(sun).multiplyScalar((0.25 + 0.9 * day) * smoothstep(-6, -1, elevation));
     }
-    light.ambient.copy(this.hemi.color).multiplyScalar(0.25 + 0.5 * day).lerp(CLOUD_NIGHT, night * 0.85);
+    light.ambient.copy(sky).multiplyScalar(0.25 + 0.5 * day).lerp(CLOUD_NIGHT, night * 0.85);
     light.lining = byMoon ? 0.5 : 0.35 + golden * 1.2;
     light.horizon.copy(light.ambient).lerp(light.sun, 0.3 * (1 - cover.darkness)).multiplyScalar(1 - cover.darkness * 0.4);
     air.lerp(light.horizon, 0.3 * smoothstep(0.5, 1, cover.coverage));
     light.horizon.lerp(air, 0.65);
-    this.clouds.setLight(light, cover);
+  }
+
+  /** Lights the captured clouds for their own hour, leaving the live sky alone. */
+  private prepareCloudLight(elevation: number, cloudy: number, season: Season, rain: number): void {
+    const cover = cloudCover({ cloud: cloudy, rain }, this.envCover);
+    const night = 1 - smoothstep(-9, -1, elevation);
+    const sun = this.envSunColor;
+    const sky = this.envSkyColor;
+    sunColor(sun, elevation, season);
+    skyColor(sky, elevation, moonlightAmbient(this.moonDisc.material.uniforms.phase.value, night, cloudy));
+    const air = this.envAir.copy(this.envFog);
+    if (this.grading) {
+      const input = Object.assign(this.envGradeInput, this.gradeInput);
+      input.elevation = elevation;
+      input.cloud = cloudy;
+      input.rain = rain;
+      const grade = resolveGrade(this.envGrade, input);
+      tintColor(sun, grade.sun);
+      tintColor(sky, grade.sky);
+      gradeAir(air, grade);
+    }
+    this.lightClouds(this.envCloudLight, cover, air, elevation, sun, sky, this.envDirection, this.envMoonDirection);
+    this.clouds.freezeCapture(this.envScene, this.envCloudLight.direction, cover, this.envCloudLight);
   }
 
   private setEnvironmentGround(day: number, night: number, fog: THREE.Color): void {
@@ -476,45 +567,31 @@ export class Atmosphere {
     return this.environments.has(key);
   }
 
-  beginPrewarm(key: number, hour: number, elevation: number, cloudy: number, season: Season): boolean {
-    this.renderer.getClearColor(this.preparedClearColor);
+  private prepareSky(hour: number, elevation: number, cloudy: number, season: Season, rain: number): void {
     const day = smoothstep(-4, 8, elevation);
     const night = 1 - smoothstep(-9, -1, elevation);
     solarDirection(this.envDirection, hour, elevation);
     setSky(this.envSky, this.envDirection, elevation, cloudy);
     this.setEnvironmentGround(day, night, fogColor(this.envFog, this.greyFog, elevation, day, night, cloudy, season));
-    this.preparedNight = night;
-    this.preparedCloud = cloudy;
-    this.setCaptureMoon();
-    const started = this.pmrem.begin(this.envScene);
-    this.restoreCaptureMoon();
-    if (started) {
-      this.preparedKey = key;
-      this.preparedHour = hour;
-    }
+    const moon = this.environmentMoon;
+    moon.material.uniforms.phase.value = this.moonDisc.material.uniforms.phase.value;
+    moon.material.uniforms.opacity.value = night * (1 - cloudy * 0.8);
+    this.envMoonDirection.copy(this.envDirection).multiplyScalar(-60).setY(Math.abs(this.envDirection.y) * 60 + 20).normalize();
+    moon.position.copy(this.envMoonDirection).multiplyScalar(975);
+    moon.lookAt(0, 0, 0);
+    this.prepareCloudLight(elevation, cloudy, season, rain);
+  }
+
+  beginPrewarm(key: number, hour: number, elevation: number, cloudy: number, season: Season, rain = 0, until = 0): boolean {
+    this.prepareSky(hour, elevation, cloudy, season, rain);
+    const started = this.pmrem.begin(this.envScene, this.environments.recycle(this.pmrem.size));
+    this.preparedKey = started ? key : NaN;
+    this.predictedUntil = until;
     return started;
   }
 
   stepPrewarm(): void {
-    if (this.pmrem.capturing) {
-      this.setCaptureMoon();
-      this.pmrem.step();
-      this.restoreCaptureMoon();
-    } else this.pmrem.step();
-  }
-
-  private setCaptureMoon(): void {
-    const moon = this.environmentMoon;
-    moon.material.uniforms.opacity.value = this.preparedNight * (1 - this.preparedCloud * 0.8);
-    moon.position.copy(this.envDirection).multiplyScalar(-60).setY(Math.abs(this.envDirection.y) * 60 + 20).normalize().multiplyScalar(975);
-    moon.lookAt(0, 0, 0);
-  }
-
-  private restoreCaptureMoon(): void {
-    const moon = this.environmentMoon;
-    moon.material.uniforms.opacity.value = this.moonDisc.material.uniforms.opacity.value;
-    moon.position.copy(this.moonOffset).normalize().multiplyScalar(975);
-    moon.lookAt(0, 0, 0);
+    this.pmrem.step();
   }
 
   cancelPrewarm(): void {
@@ -524,7 +601,7 @@ export class Atmosphere {
 
   /** Prepare the requested sky before the first draw, without changing the live hour. */
   async warmEnvironments(hour: number, weather: Weather, scene: THREE.Scene): Promise<void> {
-    if (!this.disposed) this.set(hour, weather, scene);
+    if (!this.disposed && !Number.isFinite(this.envKey)) this.set(hour, weather, scene);
   }
 
   /** The flare draws its own shaders, so render it once while loading. */
@@ -618,6 +695,11 @@ export class Atmosphere {
       this.shadows = shadows;
     }
     const mode: CloudMode = clouds ? tier : "off";
+    if (this.tier !== tier || this.clouds.mode !== mode) {
+      this.cancelPrewarm();
+      this.tier = tier;
+      this.pmrem.size = capturePolicy[tier].size;
+    }
     this.clouds.setMode(mode);
   }
 
@@ -651,8 +733,7 @@ export class Atmosphere {
     this.disposed = true;
     this.flare?.dispose();
     this.flareTextures.forEach((t) => t.dispose());
-    this.environments.forEach((target) => target.dispose());
-    this.environments.clear();
+    this.environments.dispose();
     this.pmrem.dispose();
     this.envSky.geometry.dispose();
     this.envSky.material.dispose();

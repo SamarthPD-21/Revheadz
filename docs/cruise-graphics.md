@@ -36,6 +36,8 @@ canvas instead.
   budget, and restores it only after sustained time below the budget with measured headroom for the
   effect's estimated cost (`hasHeadroom`). With no GPU timer it changes nothing.
 - `ADAPTIVE_JOBS` is the set of effects the governor may lower right now: planar reflections.
+  In the driving scene, GPU pressure switches the water and wet-road mirror off, and it is redrawn at
+  once on recovery. An older picture is never reused under load: the moving car's reflection would trail it.
   Clouds, surface detail, volumetrics, colour grade and glow stay fixed until their jobs finish.
 
 Diagnostics live in `lib/cruise/graphicsDiagnostics.ts`: fixed-size counters for resident and
@@ -196,3 +198,45 @@ One run each.
   build differ by as much, so three runs do not settle it either way.
 - Not measured: High and Low, the other routes, 60 s captures, fixed-resolution and single-effect pairs,
   allocation timelines, and a visible (not headless) window.
+
+## Reflected clouds and tone mapping
+
+Low captures a 64 px dome every 8 seconds at most. Medium uses 64 px layered clouds
+with a 5 second minimum interval. High uses 128 px layered clouds at 3 seconds and
+Ultra uses a 128 px directional march at 2 seconds. Each capture freezes the sky,
+light and wind. The last complete environment stays visible through capture and
+filtering. A 16 MiB cache counts padded half-float atlases and depth attachments.
+
+The world takes only 15–45% of the captured sky, up to 1.8 times that under a dark
+daytime cloud deck. A car's clear coat and polished glass take all of it around
+sunrise and sunset and reflect a little more head-on, so sunrise colour shows in
+the roof and rear window. A soft bounce in the sky's own colour adds to it while
+the sun is low, so red paint does not turn brown under an orange dawn. Under a high
+sun they take 60%, keeping the paint deep.
+
+A soaked road mirrors 35–55% of the captured sky, more down the road than at your
+feet, and never more than that share of the sky overhead: the clear horizon under a
+cloud deck would otherwise turn it white. It also skips the overcast fill. By day it
+never mirrors less than a near-neutral grey taken from the horizon (fed in at 1.7
+times the horizon's brightness at your feet and up to 2.5 times down the road, of which
+the road returns only a small part), so it still reads as wet under a dim overcast
+capture; night keeps the captured sky alone.
+
+**Neutral remains the default** for new and existing drivers. ACES Filmic is available
+on every preset. Both paths use the renderer exposure. The composer adds glow and
+blur in linear HDR, applies the selected curve once, then grades before sRGB output.
+
+For matched grey inputs at base exposure 1, the curves give approximately the
+following linear outputs before grading, including the ACES exposure factor of 0.94.
+
+| Linear input | Neutral | ACES Filmic |
+| --- | --- | --- |
+| 0.02 | 0.0025 | 0.0066 |
+| 2.0 | 0.960 | 0.880 |
+
+ACES lifts these shadows and leaves more highlight headroom. These curve samples
+cannot establish how well saturated paint and brake lights keep their colour.
+Matched driving captures are still pending. Compare both operators with the same
+car, camera, clock, weather seed and wind phase at dawn, noon, dusk, night and
+storm onset. Keep Neutral until ACES also shows better vehicle colour, cloud detail,
+brake-light separation and night visibility across those views.

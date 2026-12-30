@@ -38,6 +38,7 @@ export interface Settings {
   vegetation: "low" | "medium" | "high";
   shadows: "off" | "on" | "high";
   /** Glow round lights at night and in the rain. */
+  toneMapping: "neutral" | "aces";
   bloom: boolean;
   clouds: boolean;
   surfaceDetail: FeatureChoice;
@@ -76,6 +77,7 @@ export const DEFAULTS: Settings = {
   distance: "medium",
   vegetation: "high",
   shadows: "on",
+  toneMapping: "neutral",
   bloom: true,
   clouds: true,
   surfaceDetail: "auto",
@@ -125,6 +127,7 @@ export function restoreSettings(value: unknown): Settings {
   const s: Settings = { ...DEFAULTS, ...saved, camera: cameraModeOf(saved.camera) };
   for (const key of FEATURES) if (s[key] !== "off") s[key] = "auto";
   for (const key of BOOLEAN_KEYS) if (typeof s[key] !== "boolean") (s as unknown as Record<string, unknown>)[key] = DEFAULTS[key];
+  if (s.toneMapping !== "aces") s.toneMapping = DEFAULTS.toneMapping;
   if (!SCALE_VALUES.includes(s.scale)) s.scale = DEFAULTS.scale;
   if (!FPS_VALUES.includes(s.fps)) s.fps = DEFAULTS.fps;
   if (!WEATHER_VALUES.includes(s.weather)) s.weather = DEFAULTS.weather;
@@ -163,6 +166,7 @@ export function graphicsOf(s: Settings): Graphics {
     adaptiveResolution: s.adaptiveResolution,
     range: { ...RANGES[s.distance], density: DENSITY[s.vegetation] },
     shadows: s.shadows,
+    toneMapping: s.toneMapping,
     bloom: s.bloom,
     bloomTier: resolveQuality(s).bloom,
     clouds: s.clouds,

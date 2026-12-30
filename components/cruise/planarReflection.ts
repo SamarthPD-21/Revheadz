@@ -182,7 +182,7 @@ export class PlanarReflection {
     camera.matrixWorld.decompose(this.eye, this.turn, this.scale);
     this.forward.set(0, 0, -1).applyQuaternion(this.turn);
     const confidence = view.wet > WET_ROAD ? this.fitRoad(view) : 0;
-    const receiver = chooseReceiver(view.wet, confidence, confidence > 0 ? false : this.waterInView(view));
+    const receiver = chooseReceiver(view.wet, confidence, confidence <= 0 && this.waterInView(view));
     this.pendingReceiver = receiver;
     this.pendingConfidence = confidence;
     this.prepared = true;
@@ -194,8 +194,15 @@ export class PlanarReflection {
     return true;
   }
 
-  /** Picks a mirror for this frame and redraws the picture if it is due. */
-  update(scene: THREE.Scene, camera: THREE.PerspectiveCamera, view: PlanarView): void {
+  /**
+   * Picks a mirror for this frame and redraws the picture if it is due. Under load (`throttled`)
+   * there is none: an old picture would leave the moving car's reflection behind it.
+   */
+  update(scene: THREE.Scene, camera: THREE.PerspectiveCamera, view: PlanarView, throttled = false): void {
+    if (throttled) {
+      this.off();
+      return;
+    }
     if (!this.prepared) this.prepare(camera, view);
     this.prepared = false;
     const target = this.target;

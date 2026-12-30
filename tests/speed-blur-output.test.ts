@@ -30,3 +30,13 @@ describe("speed blur fused into the output pass", () => {
     expect(() => fuseSpeedBlur("void main(){}")).toThrow();
   });
 });
+
+it("runs each selected operator once before grading and display transfer", () => {
+  const shader = fuseSpeedBlur(OutputShader.fragmentShader);
+  for (const operator of ["NeutralToneMapping", "ACESFilmicToneMapping"]) {
+    expect(shader.split(operator)).toHaveLength(2);
+    expect(shader.indexOf(operator)).toBeLessThan(shader.indexOf("applyGrade(gl_FragColor.rgb)"));
+  }
+  expect(shader.split("applyGrade(gl_FragColor.rgb)")).toHaveLength(2);
+  expect(shader.indexOf("applyGrade(gl_FragColor.rgb)")).toBeLessThan(shader.indexOf("sRGBTransferOETF"));
+});
