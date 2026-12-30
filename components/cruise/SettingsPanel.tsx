@@ -236,6 +236,8 @@ export function SettingsPanel({ settings: s, update, fps, renderScale, accent, c
             <Segmented label="Camera" options={CAMERA_MODES.map((id) => ({ id, label: CAMERA_LABEL[id] }))} value={s.camera} onPick={(camera) => update({ camera })} />
             <details className="menu-more"><summary>More camera options</summary>
           <Toggle label="Camera shake" on={s.shake} onToggle={() => update({ shake: !s.shake })} />
+          <Row label="Motion blur" hint="High and Ultra" />
+          <Segmented label="Motion blur" options={[{ id: "auto" as const, label: "Auto" }, { id: "off" as const, label: "Off" }]} value={s.motionBlur} onPick={(motionBlur) => update({ motionBlur })} />
           <Row label="Field of view" hint={`${s.fov}°`} />
           <input type="range" min={45} max={85} step={1} value={s.fov} aria-label="Field of view" style={{ accentColor: accent }} onChange={(e) => update({ fov: Number(e.target.value) })} />
             </details>

@@ -111,7 +111,7 @@ it("gives every route a complete set of settings on every preset", () => {
 });
 
 it("switches single effects back on for paired comparisons", () => {
-  expect(BENCH_FEATURES).toEqual(["bloom", "clouds", "shadows", "shake", "surfaceDetail", "planarReflections", "volumetrics", "colorGrade"]);
+  expect(BENCH_FEATURES).toEqual(["bloom", "clouds", "shadows", "shake", "surfaceDetail", "planarReflections", "volumetrics", "colorGrade", "motionBlur"]);
   const route = benchRoute("?debug&bench=highway&preset=low&on=bloom,clouds,shadows,planarReflections,volumetrics,colorGrade,surfaceDetail,shake")!;
   expect(route.on).toEqual(["bloom", "clouds", "shadows", "planarReflections", "volumetrics", "colorGrade", "surfaceDetail", "shake"]);
   expect(benchSettings(route)).toMatchObject({

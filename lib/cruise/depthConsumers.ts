@@ -3,9 +3,9 @@
  * holds a claim on it, and copies it out only on the frames where a holder says it will read it.
  * A new effect adds its name here and claims through the pipeline.
  */
-export type DepthConsumer = "scattering" | "flare" | "occlusion";
+export type DepthConsumer = "scattering" | "flare" | "occlusion" | "velocity";
 
-const BIT: Record<DepthConsumer, number> = { scattering: 1, flare: 2, occlusion: 4 };
+const BIT: Record<DepthConsumer, number> = { scattering: 1, flare: 2, occlusion: 4, velocity: 8 };
 
 export class DepthConsumers {
   private claims = 0;

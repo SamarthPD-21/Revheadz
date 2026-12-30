@@ -130,7 +130,10 @@ describe("post pipeline", () => {
     expect(path()).toBe(graphics.bloom ? "composer" : "direct");
     post.bloom.strength = 0;
     expect(path(0.003)).toBe(graphics.motionBlur ? "composer" : "direct");
+    // camera shake no longer has any say over the blur
     post.configure({ ...graphics, shake: false });
+    expect(path(0.003)).toBe(graphics.motionBlur ? "composer" : "direct");
+    post.configure({ ...graphics, motionBlur: false });
     expect(path(0.003)).toBe("direct");
   });
 
@@ -539,7 +542,8 @@ describe("volumetric lighting", () => {
 
   it("leaves the flare and the mist to the canvas where volumetric lighting is off", () => {
     const { post, path } = build({ depthResolves: true });
-    post.configure({ bloom: true, motionBlur: true, volumetrics: "off" });
+    // (motion blur off too: it reads the scene's depth on its own account)
+    post.configure({ bloom: true, motionBlur: false, volumetrics: "off" });
     const lens = new THREE.Object3D();
     lens.position.set(0, 100, -1000);
     post.flare = { lens, elements: [] };

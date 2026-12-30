@@ -278,6 +278,8 @@ export class CruiseScene {
   private readonly lookOffset = new THREE.Vector3();
   private readonly lookSpring = new CameraSpring();
   private shakeAllowed = true;
+  /** The view the motion blur's history belongs to. */
+  private blurCamera: CameraMode | null = null;
   private readonly rand = mulberry32(77);
   private lastHour = NaN;
   private lastWeather: Weather | null = null;
@@ -378,6 +380,7 @@ export class CruiseScene {
     this.scene.add(this.smoke.mesh);
 
     this.post = new PostPipeline(this.renderer, this.scene, this.camera);
+    this.post.setMovers(this.car.root, this.car.wheels);
     this.post.variants = (compile) => this.shaderVariants(compile);
     this.post.grade = this.atmo.grade;
     this.planar = new PlanarReflection(this.renderer, this.world.planar, this.post.samples);
@@ -563,6 +566,7 @@ export class CruiseScene {
   /** Stands the car where it was just put back on the road, with the camera straight behind it. */
   private showReset(): void {
     this.cine = null;
+    this.post?.cut?.();
     this.skids?.clear?.();
     this.smoke?.clear?.();
     this.puffs?.clear?.();
@@ -630,6 +634,7 @@ export class CruiseScene {
     const bonnet = hit ? hit.point.clone().applyMatrix4(inverse).y : bounds.max.y * 0.7;
     this.bonnetEye.set(nose, bonnet + 0.36, 0);
     this.carLod = new CarLod(this.car);
+    this.post?.setMovers?.(this.car.root, this.car.wheels);
     // before the reflections take their copy of each material's hooks
     for (const lamp of [this.car.head, this.car.tail, ...(this.car.reverseLenses ?? [])]) if (lamp) emissiveSignal(lamp);
     this.reflections.attach(inner);
@@ -788,6 +793,7 @@ export class CruiseScene {
     this.pauseMotion = !reducedMotion;
     if (paused === this.pauseActive) return;
     this.pauseActive = paused;
+    this.post?.cut?.();
     if (paused) {
       this.previewHour = false;
       this.pauseCamera = { position: this.camera.position.clone(), quaternion: this.camera.quaternion.clone(), up: this.camera.up.clone(), fov: this.camera.fov };
@@ -952,6 +958,10 @@ export class CruiseScene {
     this.puffs.update(dt, 0.3 + 0.7 * (1 - this.atmo.light.night), this.size.h * this.renderer.getPixelRatio(), this.camera.fov, this.viewMasks.main.planes, this.viewMasks.reflection.planes);
     this.shadowDirty.reset();
     if (this.atmo.shadows !== "off") this.renderer.shadowMap.needsUpdate = true;
+    if (look.camera !== this.blurCamera) {
+      this.blurCamera = look.camera;
+      this.post.cut?.();
+    }
     const blur = speedBlurAmount(drive.speedKmh, look.camera === "chase" || look.camera === "far" || look.camera === "hood");
     const renderAt = this.timings.start();
     if (this.gpuTimer) { this.renderer.info.reset(); this.gpuTimer.begin(); }
@@ -1070,6 +1080,7 @@ export class CruiseScene {
       // The inside front tyre follows the tighter arc. Bikes use one steered front wheel.
       node.rotation.y = steers ? -Math.atan2(steering, 1 - spots[i].z * steering / wheelbase) : 0;
       rotor.rotation.z = -(wheel.turned % (Math.PI * 2));
+      if (rotor.userData) rotor.userData.turned = wheel.turned;
     }
     this.tyreContacts?.update(this.body.contacts?.share, pose.wheels, this.body.airborne);
     const blob = this.contactShadow;

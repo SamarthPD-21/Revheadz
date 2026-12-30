@@ -5,6 +5,7 @@ import { OutputShader } from "three/examples/jsm/shaders/OutputShader.js";
 import { GRADE_GLSL } from "../../lib/cruise/colorGrade";
 import { DEPTH_TOLERANCE } from "../../lib/cruise/scattering";
 import { HEIGHT_FOG } from "../../lib/cruise/heightFog";
+import { MIN_MOTION, WEIGHT_GLSL } from "../../lib/cruise/motionVectors";
 
 const SAMPLE = "gl_FragColor = texture2D( tDiffuse, vUv );";
 const TRANSFER = "#ifdef SRGB_TRANSFER";
@@ -74,9 +75,37 @@ const BLUR = `uniform float amount;
         if (glow > 0.0) color.rgb += texture2D(tBloom, uv).rgb * glow;
         return color;
       }
+      uniform float uMotion;
+      uniform int uSamples;
+      uniform highp sampler2D tVelocity, tNeighbor;
+      uniform vec2 uTexel;
+      ${WEIGHT_GLSL}
+      // gathers along the fastest movement nearby, each sample counted by depth and its own speed
+      vec3 streaked(vec3 centre) {
+        vec2 fastest = texture2D(tNeighbor, vUv).rg;
+        float reach = length(fastest);
+        if (reach < ${MIN_MOTION}) return centre;
+        vec3 here = texture2D(tVelocity, vUv).rgb;
+        float own = length(here.rg);
+        float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
+        float total = 1.0 / max(own, 1.0);
+        vec3 sum = centre * total;
+        for (int i = 0; i < 9; i++) {
+          if (i >= uSamples) break;
+          float t = (float(i) + 0.5 + jitter * 0.8) / float(uSamples) - 0.5;
+          vec2 uv = vUv + fastest * t * uTexel;
+          vec3 there = texture2D(tVelocity, uv).rgb;
+          float w = motionWeight(abs(t) * reach, own, here.b, length(there.rg), there.b);
+          sum += lit(uv).rgb * w;
+          total += w;
+        }
+        return sum / total;
+      }
       void main_blur(out vec4 color) {
         color = lit(vUv);
-        if (amount > 0.0) {
+        if (uMotion > 0.0) {
+          color.rgb = streaked(color.rgb);
+        } else if (amount > 0.0) {
           vec2 radial = vUv - vec2(0.5, 0.54);
           float edge = smoothstep(0.2, 0.65, length(radial));
           vec2 offset = radial * amount * edge;
@@ -104,11 +133,17 @@ export function fuseSpeedBlur(shader: string): string {
 
 /**
  * Output pass (tone map + colour transfer) that also adds `tBloom` when `glow` > 0, the air's
- * scattering when `scatter` > 0, and applies the radial speed blur when `amount` > 0. The colour grade follows the tone map, at strength `uGrade.z`.
+ * scattering when `scatter` > 0, and applies velocity motion blur when `uMotion` > 0, or else the
+ * radial speed blur when `amount` > 0. The colour grade follows the tone map, at strength `uGrade.z`.
  */
 export type SpeedBlurOutputPass = OutputPass & {
   uniforms: {
     amount: { value: number };
+    uMotion: { value: number };
+    uSamples: { value: number };
+    tVelocity: { value: THREE.Texture | null };
+    tNeighbor: { value: THREE.Texture | null };
+    uTexel: { value: THREE.Vector2 };
     glow: { value: number };
     tBloom: { value: THREE.Texture | null };
     scatter: { value: number };
@@ -129,6 +164,11 @@ export type SpeedBlurOutputPass = OutputPass & {
 export function speedBlurOutputPass(): SpeedBlurOutputPass {
   const pass = new OutputPass() as SpeedBlurOutputPass;
   pass.uniforms.amount = { value: 0 };
+  pass.uniforms.uMotion = { value: 0 };
+  pass.uniforms.uSamples = { value: 0 };
+  pass.uniforms.tVelocity = { value: null };
+  pass.uniforms.tNeighbor = { value: null };
+  pass.uniforms.uTexel = { value: new THREE.Vector2(1, 1) };
   pass.uniforms.glow = { value: 0 };
   pass.uniforms.tBloom = { value: null };
   pass.uniforms.scatter = { value: 0 };

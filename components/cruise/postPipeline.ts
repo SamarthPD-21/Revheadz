@@ -9,7 +9,9 @@ import { DepthConsumers, type DepthConsumer } from "../../lib/cruise/depthConsum
 import { fogMode } from "../../lib/cruise/heightFog";
 import { BLOOM_SIGNAL, EmissiveBloom } from "./emissiveBloom";
 import { primeOutput, speedBlurOutputPass } from "./speedBlur";
-import { bloomLevels } from "../../lib/cruise/bloom";
+import { MOTION_PROFILES, type MotionProfile } from "../../lib/cruise/motionVectors";
+import { VelocityPass, type MovingWheel } from "./velocityPass";
+import { bloomLevels }from "../../lib/cruise/bloom";
 import { fusedStrength, type Grade } from "../../lib/cruise/colorGrade";
 import type { QualityFeatures } from "../../lib/cruise/graphicsQuality";
 import type { GraphicsDiagnostics } from "../../lib/cruise/graphicsDiagnostics";
@@ -75,6 +77,12 @@ export class PostPipeline {
   private gradeAllowed = false;
   private glowAllowed = true;
   private blurAllowed = false;
+  /** In use while motion blur is on and the device can resolve depth; otherwise the radial blur stands in. */
+  private velocity: VelocityPass | null = null;
+  /** Built on first use and then kept, holding no buffers while out of use. */
+  private motionPass: VelocityPass | null = null;
+  private moverRoot: THREE.Object3D | null = null;
+  private moverWheels: readonly MovingWheel[] = [];
   private width = 0;
   private height = 0;
   private pixelRatio = 0;
@@ -123,15 +131,16 @@ export class PostPipeline {
     this.composer.addPass(this.output);
   }
 
-  /** What the settings allow; speed blur counts as camera movement, so it goes with the shake. */
-  configure({ bloom, bloomTier, motionBlur, shake, colorGrade, volumetrics, toneMapping }: { toneMapping?: "neutral" | "aces"; bloom: boolean; bloomTier?: QualityFeatures["bloom"]; motionBlur?: boolean; shake?: boolean; colorGrade?: QualityFeatures["colorGrade"]; volumetrics?: QualityFeatures["volumetrics"] }): void {
+  /** What the settings allow. */
+  configure({ bloom, bloomTier, motionBlur, tier, colorGrade, volumetrics, toneMapping }: { toneMapping?: "neutral" | "aces"; bloom: boolean; bloomTier?: QualityFeatures["bloom"]; motionBlur?: boolean; shake?: boolean; tier?: "low" | "medium" | "high" | "ultra";colorGrade?: QualityFeatures["colorGrade"]; volumetrics?: QualityFeatures["volumetrics"] }): void {
     // Direct draws and the output pass share one operator; the scene render is forced linear in composed mode.
     this.toneMapping = toneMapping === "aces" ? THREE.ACESFilmicToneMapping : THREE.NeutralToneMapping;
     this.renderer.toneMapping = this.toneMapping;
     this.gradeAllowed = colorGrade === "fused";
     this.glowAllowed = bloom;
     this.bloom.levels = bloomLevels(bloomTier);
-    this.blurAllowed = (motionBlur ?? false) && (shake ?? true);
+    this.blurAllowed = motionBlur ?? false;
+    this.setMotion(this.blurAllowed ? MOTION_PROFILES[tier === "ultra" ? "ultra" : "high"] : null);
     this.setVolumetrics(volumetrics ?? "off");
     if (this.unwarmed && this.composes()) void this.link();
   }
@@ -145,7 +154,49 @@ export class PostPipeline {
     if (x > 0 && y > 0 && (x !== target.width || y !== target.height)) {
       this.composer.setSize(x, y);
       this.spare?.setSize(x, y);
+      this.output.uniforms.uTexel.value.set(1 / x, 1 / y);
     }
+  }
+
+  /** The rigid parts that blur by their own movement: the car's body and wheels. */
+  setMovers(root: THREE.Object3D, wheels: readonly MovingWheel[]): void {
+    this.moverRoot = root;
+    this.moverWheels = wheels;
+    this.velocity?.setMovers(root, wheels);
+  }
+
+  /** A camera cut, reset or pause: the next frame has nothing to streak from. */
+  cut(): void {
+    this.velocity?.cut();
+  }
+
+  /** Builds, resizes or releases the velocity buffers to match the settings. */
+  private setMotion(profile: MotionProfile | null): void {
+    const granted = this.claimDepth("velocity", profile !== null);
+    if (!profile || !granted) {
+      if (!this.velocity) return;
+      this.composer.passes.splice(this.composer.passes.indexOf(this.velocity), 1);
+      this.velocity.release();
+      this.velocity = null;
+      const { uMotion, tVelocity, tNeighbor } = this.output.uniforms;
+      uMotion.value = 0;
+      tVelocity.value = tNeighbor.value = null;
+      return;
+    }
+    this.output.uniforms.uSamples.value = profile.samples;
+    if (this.velocity) return this.velocity.setProfile(profile);
+    const pass = (this.motionPass ??= new VelocityPass(this.camera as THREE.PerspectiveCamera, this.composer.renderTarget2, profile));
+    this.velocity = pass;
+    pass.setProfile(profile);
+    this.composer.insertPass(pass, this.composer.passes.indexOf(this.bloom));
+    const { width, height } = this.composer.renderTarget2;
+    pass.setSize(width, height);
+    this.output.uniforms.uTexel.value.set(1 / width, 1 / height);
+    if (this.moverRoot) pass.setMovers(this.moverRoot, this.moverWheels);
+    this.output.uniforms.tVelocity.value = pass.velocity.texture;
+    this.output.uniforms.tNeighbor.value = pass.neighbours.texture;
+    // switched on mid-drive: link ahead of the first frame that needs it
+    if (this.warmed && !this.unwarmed) void Promise.all(pass.compile(this.renderer)).catch(() => {});
   }
 
   /**
@@ -202,6 +253,13 @@ export class PostPipeline {
     this.bloom.enabled = this.glowAllowed;
     this.output.uniforms.glow.value = this.glowAllowed ? this.glowAmount() : 0;
     this.output.uniforms.amount.value = 0;
+    // one velocity frame as well, with no history, so its programs are linked
+    const velocity = this.velocity;
+    if (velocity) {
+      this.output.uniforms.uMotion.value = 0;
+      velocity.prepare(0);
+      velocity.enabled = true;
+    }
     // the scattering draws once too, with nothing to add, so its program and depth copy are ready
     const volumetric = this.volumetric;
     if (volumetric) {
@@ -218,6 +276,7 @@ export class PostPipeline {
     } finally {
       this.renderer.toneMapping = toneMapping;
       if (volumetric) volumetric.warming = false;
+      if (velocity) velocity.enabled = false;
     }
   }
 
@@ -226,7 +285,10 @@ export class PostPipeline {
     let captureAt = diagnostics ? performance.now() : 0;
     for (let i = 0; i < this.captures.length; i++) this.captures[i](this.renderer, dt);
     if (diagnostics) diagnostics.pass("captures", performance.now() - captureAt);
-    const amount = this.blurAllowed ? blur : 0;
+    const velocity = this.velocity;
+    const moving = velocity !== null && !this.linking && velocity.prepare(dt);
+    // the radial blur only stands in where there is no velocity to be had
+    const amount = this.blurAllowed && !velocity ? blur : 0;
     const glow = this.glowAllowed && this.bloom.strength > 0.02;
     this.output.uniforms.amount.value = amount;
     this.bloom.enabled = glow;
@@ -240,7 +302,7 @@ export class PostPipeline {
     frame.width = this.buffer.x;
     frame.height = this.buffer.y;
     frame.glow = glow;
-    frame.blur = amount;
+    frame.blur = moving ? 1 : amount;
     frame.scattering = scattering;
     // wherever the scene's depth can be had, the overlay owns the flare, light to scatter or not
     const owned = volumetric && volumetric.quality !== "off" && this.flare?.lens.visible ? this.flare : null;
@@ -248,6 +310,8 @@ export class PostPipeline {
     frame.grading = this.output.uniforms.uGrade.value.z > 0;
     this.composed = !this.linking && selectPipeline(frame) === "composer";
     const flare = this.composed && owned && this.flareOverlay.aim(owned, this.camera) ? owned : null;
+    if (velocity) velocity.enabled = this.composed && moving;
+    this.output.uniforms.uMotion.value = velocity?.enabled ? 1 : 0;
     this.prepareScattering(this.composed, flare !== null);
     captureAt = diagnostics ? performance.now() : 0;
     if (this.composed) {
@@ -272,6 +336,7 @@ export class PostPipeline {
       this.renderer.render(this.scene, this.camera);
       if (diagnostics) diagnostics.pass("scene", performance.now() - captureAt);
     }
+    velocity?.commit(dt);
   }
 
   /** Copies the scene's depth out only for a frame that reads it, and lays any scattering over it. */
@@ -280,6 +345,7 @@ export class PostPipeline {
     const active = composed && Boolean(volumetric?.active);
     this.depth.read("scattering", active);
     this.depth.read("flare", flare);
+    this.depth.read("velocity", composed && Boolean(this.velocity?.enabled));
     this.composer.renderTarget2.resolveDepthBuffer = this.depth.resolves;
     const { scatter, tScatter, tDepth, uClip, uScatterSize, mist, tMist, uMistColor, uMistSunColor } = this.output.uniforms;
     scatter.value = active ? 1 : 0;
@@ -371,6 +437,8 @@ export class PostPipeline {
   dispose(): void {
     this.disposed = true;
     this.composer.renderTarget2.depthTexture?.dispose();
+    // out of the pass list while the blur is off, but its programs are still held
+    if (!this.velocity) this.motionPass?.dispose();
     for (const pass of this.composer.passes) pass.dispose();
     this.composer.dispose();
     this.spare?.dispose();
@@ -410,7 +478,7 @@ export class PostPipeline {
     const glow = new THREE.Group();
     for (const material of bloom.materials) glow.add(new THREE.Mesh(QUAD, material));
     primeOutput(renderer, output, this.composer);
-    const pending: Promise<unknown>[] = [];
+    const pending: Promise<unknown>[] = this.velocity?.compile(renderer) ?? [];
     if (this.volumetric && this.volumetric.quality !== "off") pending.push(this.compileScattering());
     try {
       renderer.setRenderTarget(bloom.targets[0]);

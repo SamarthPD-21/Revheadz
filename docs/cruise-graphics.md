@@ -53,12 +53,39 @@ surface detail, planar reflections, volumetrics, colour grade, camera shake and 
 preset returns the four effect choices to automatic. Settings are saved in `localStorage` under
 `revheadz:cruise`; missing or unknown values take their defaults.
 
+## Motion blur
+
+Saved as `motionBlur` (`auto` or `off`), separate from camera shake. A saved record with no value
+takes `off` if it had shake off, otherwise `auto`. Low and Medium never blur.
+
+| | High | Ultra |
+| --- | --- | --- |
+| Velocity buffer | half resolution | full resolution |
+| Tiles | 16×16 px | 16×16 px |
+| Samples | 5 | 9 |
+| Longest streak | 10 px | 18 px |
+
+The still world's movement comes from the resolved scene depth and the camera; the car's opaque
+parts and wheels are drawn once more from their own previous transforms. Traffic-free scenery that
+moves on its own (swaying plants, spray, rain) takes the camera's movement only. Streaks are scaled
+to a 1/120 s shutter. Movement under half a pixel is left sharp. A wheel's smear is limited, so a
+fast wheel neither wraps nor runs backwards.
+
+There is no streak on the first frame after a pause, a reset, a change of car, model or camera, a
+resize, a frame longer than 0.1 s, or a camera jump. `?off=motionBlur` and `?on=motionBlur` give the
+paired benchmark runs.
+
+Cost on paper, not yet measured on a GPU: High at 1920×1080 adds a 960×540 RGBA16F velocity target
+and three small tile targets (about 5 MB), Ultra a 1920×1080 one (about 17 MB); both add one depth
+resolve (shared with the volumetrics), four fullscreen draws and one extra draw per opaque car mesh.
+No frame-time, soak or visual results have been recorded for it yet.
+
 ## Fallback behaviour
 
 | Missing on the device | What happens |
 | --- | --- |
 | Multisampled half-float targets | Drawn straight to the antialiased canvas: no glow, speed blur, reflections or volumetrics |
-| Depth resolve | Volumetrics stay off |
+| Depth resolve | Volumetrics stay off; motion blur is the old radial speed blur above 200 km/h |
 | `EXT_disjoint_timer_query_webgl2` | GPU time reports as null; adaptive resolution goes by frame time alone |
 | Web Workers | Tiles are built on the main thread |
 | GPU time over 16.67 ms (running average) | Planar reflection is held until it falls under 14.5 ms |

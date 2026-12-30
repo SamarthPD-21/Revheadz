@@ -106,7 +106,7 @@ it("keeps the scene multisampled at every setting and leaves speed blur to High 
     world: { setRange: vi.fn(), setSurfaceDetail: vi.fn(), setShadowFilter: vi.fn() }, atmo: { setQuality: vi.fn(), setGlare: vi.fn() }, smoke: { setTier: vi.fn() }, post,
   });
   const high = graphicsOf({ ...DEFAULTS, distance: "far" });
-  for (const [graphics, blurred] of [[high, true], [graphicsOf(DEFAULTS), false], [{ ...high, motionBlur: undefined }, false], [{ ...high, shake: false }, false]] as const) {
+  for (const [graphics, blurred] of [[high, true], [graphicsOf(DEFAULTS), false], [{ ...high, motionBlur: undefined }, false], [{ ...high, shake: false }, true], [graphicsOf({ ...DEFAULTS, distance: "far", motionBlur: "off" }), false]] as const) {
     scene.setGraphics(graphics);
     composed.mockClear();
     renderer.render.mockClear();

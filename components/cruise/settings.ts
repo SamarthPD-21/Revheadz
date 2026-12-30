@@ -48,6 +48,8 @@ export interface Settings {
   /** Field of view, degrees. */
   fov: number;
   shake: boolean;
+  /** Streaks from the camera's and the car's movement, on the higher presets. */
+  motionBlur: "auto" | "off";
   /** Frames a second in the corner. */
   showFps: boolean;
 
@@ -86,6 +88,7 @@ export const DEFAULTS: Settings = {
   colorGrade: "auto",
   fov: 60,
   shake: true,
+  motionBlur: "auto",
   showFps: false,
   engineVolume: 0.8,
   worldVolume: 0.8,
@@ -124,9 +127,12 @@ export function restoreSettings(value: unknown): Settings {
   // the old on/off "auto gears" switch becomes the gearbox choice
   if (!saved.gears && saved.autoGears !== undefined) saved.gears = saved.autoGears ? "auto" : "manual";
   delete saved.autoGears;
+  // the blur used to go off with the camera shake, so keep it off for those who turned that off
+  if (saved.motionBlur === undefined && saved.shake === false) saved.motionBlur = "off";
   const s: Settings = { ...DEFAULTS, ...saved, camera: cameraModeOf(saved.camera) };
   for (const key of FEATURES) if (s[key] !== "off") s[key] = "auto";
   for (const key of BOOLEAN_KEYS) if (typeof s[key] !== "boolean") (s as unknown as Record<string, unknown>)[key] = DEFAULTS[key];
+  if (s.motionBlur !== "off") s.motionBlur = "auto";
   if (s.toneMapping !== "aces") s.toneMapping = DEFAULTS.toneMapping;
   if (!SCALE_VALUES.includes(s.scale)) s.scale = DEFAULTS.scale;
   if (!FPS_VALUES.includes(s.fps)) s.fps = DEFAULTS.fps;
@@ -178,6 +184,6 @@ export function graphicsOf(s: Settings): Graphics {
     tier: resolveQuality(s).tier,
     fov: s.fov,
     shake: s.shake,
-    motionBlur: s.distance === "far" || s.distance === "extreme",
+    motionBlur: s.motionBlur !== "off" && ["high", "ultra"].includes(resolveQuality(s).tier),
   };
 }

@@ -33,6 +33,7 @@ const OFF = {
   planarReflections: { planarReflections: "off" },
   volumetrics: { volumetrics: "off" },
   colorGrade: { colorGrade: "off" },
+  motionBlur: { motionBlur: "off" },
 } satisfies Record<string, Partial<Settings>>;
 export type BenchFeature = keyof typeof OFF;
 export const BENCH_FEATURES = Object.keys(OFF) as BenchFeature[];
@@ -45,6 +46,7 @@ const ON = {
   planarReflections: { planarReflections: "auto" },
   volumetrics: { volumetrics: "auto" },
   colorGrade: { colorGrade: "auto" },
+  motionBlur: { motionBlur: "auto" },
 } satisfies Record<string, Partial<Settings>>;
 const SCALES: readonly Settings["scale"][] = ["auto", "50", "75", "100", "150"];
 
