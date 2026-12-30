@@ -1,3 +1,4 @@
+import { bakeCar } from "./carCavity";
 import { FrameTimings } from "./frameTimings";
 import { GpuTimer } from "./gpuTimer";
 import { ProgramWatch } from "./programWatch";
@@ -210,6 +211,7 @@ export class CruiseScene {
   private readonly pivot = new THREE.Vector3();
   private flames!: ExhaustFlames;
   private readonly skids = new SkidMarks();
+  private fineCavity = false;
   private surfaceTier = SURFACE_TIERS.medium;
   private gritDue = 0;
   private readonly surfaceLook: SmokeLook = { color: new THREE.Color(), opacity: 0, size: 0, life: 0 };
@@ -581,6 +583,7 @@ export class CruiseScene {
   }
 
   private mountCar(keepPose = false) {
+    bakeCar(this.car, this.fineCavity);
     const inner = this.car.root;
     inner.position.x = -this.car.length / 2; // the car's middle sits on the road point
     this.carRoot.add(inner);
@@ -656,6 +659,11 @@ export class CruiseScene {
     this.mirrorWetRoad = g.tier === "ultra";
     this.post.configure(g);
     const tier = g.tier ?? "medium";
+    const fine = tier === "high" || tier === "ultra";
+    if (fine !== this.fineCavity) {
+      this.fineCavity = fine;
+      if (this.car) bakeCar(this.car, fine);
+    }
     this.smoke?.setTier?.(tier);
     this.skids?.setTier?.(tier);
     this.surfaceTier = SURFACE_TIERS[tier];

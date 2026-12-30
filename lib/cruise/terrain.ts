@@ -7,7 +7,7 @@ export type RGB = [number, number, number];
 /** Road lookup reach includes the widest rock cuts and mountain foothills. */
 export const WILD_M = 2000;
 const RIDGE_BLEND_M = 420;
-export const TERRAIN_VERSION = 9;
+export const TERRAIN_VERSION = 10;
 export const ROAD_MARGIN = 0.3;
 export const SHOULDER_M = 1.8;
 

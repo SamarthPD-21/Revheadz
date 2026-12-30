@@ -56,7 +56,7 @@ it("builds the same tiles from worker ground as on the main thread, with no hole
   expect([...b.keys()].sort()).toEqual([...a.keys()].sort());
   for (const [key, tile] of a) {
     const other = b.get(key)!;
-    for (const name of ["position", "color", "normal", "verge"]) {
+    for (const name of ["position", "color", "normal", "verge", "bakedLight"]) {
       expect(Array.from(other.mesh.geometry.getAttribute(name).array as Float32Array)).toEqual(Array.from(tile.mesh.geometry.getAttribute(name).array as Float32Array));
     }
     expect(other.plants).toEqual(tile.plants);
@@ -169,4 +169,48 @@ it("lays the same far ground and horizon from worker-sampled lattice points, dro
   main.dispose();
   offloaded.dispose();
   late.dispose();
+}, 60_000);
+
+type Internals = { tileWork: unknown; tilePool: { active: number }; tiles: Tiles; chunks: Map<unknown, THREE.Group> };
+const inside = (w: World) => w as unknown as Internals;
+
+it("hands back the mesh of a half-built tile when the graphics tier changes", () => {
+  const world = makeWorld();
+  const { s, p } = route[0];
+  world.update(p.x, p.z, s, Infinity, false);
+  for (const tier of ["high", "low", "ultra", "medium", "high", "low"] as const) {
+    // no time budget: one slice of the next stale tile, then stop
+    world.setRange(RANGES.near, tier === "low" ? "ultra" : "low");
+    world.update(p.x, p.z, s, 0, false);
+    expect(inside(world).tileWork).not.toBeNull();
+    world.setRange(RANGES.near, tier);
+    expect(inside(world).tileWork).toBeNull();
+    expect(inside(world).tilePool.active).toBe(inside(world).tiles.size);
+  }
+  expect(() => world.update(p.x, p.z, s, Infinity, false)).not.toThrow();
+  world.dispose();
+}, 60_000);
+
+it("marks the ground only under the plants drawn, laying the marks again when density changes", () => {
+  const { s, p } = route[0];
+  const built = (density: number) => {
+    const world = new World(new Landscape(21), 1);
+    world.setRange({ ...RANGES.near, density });
+    world.update(p.x, p.z, s, Infinity, false);
+    return world;
+  };
+  const marks = (w: World) => [...inside(w).tiles].sort(([a], [b]) => a.localeCompare(b))
+    .map(([, t]) => { const a = t.mesh.geometry.getAttribute("bakedLight"); return Array.from({ length: a.count }, (_, i) => a.getZ(i)); });
+  const total = (w: World) => marks(w).flat().reduce((sum, v) => sum + v, 0);
+  const changed = built(1), fresh = built(0.45);
+  const full = total(changed);
+  changed.setRange({ ...RANGES.near, density: 0.45 });
+  expect(marks(changed)).toEqual(marks(fresh));
+  expect(total(changed)).toBeLessThan(full);
+  // with no plants drawn, only the roadside props leave marks
+  for (const group of inside(changed).chunks.values()) delete group.userData.contacts;
+  changed.setRange({ ...RANGES.near, density: 0 });
+  expect(total(changed)).toBe(0);
+  changed.dispose();
+  fresh.dispose();
 }, 60_000);

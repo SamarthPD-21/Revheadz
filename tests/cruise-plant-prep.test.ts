@@ -6,7 +6,7 @@ import type { TileData } from "../lib/cruise/tileJob";
 import { hash2 } from "../lib/cruise/noise";
 import { SCENERY_CELL } from "../lib/cruise/streaming";
 import { lin } from "../lib/cruise/tileSample";
-import { CROWNS, crownFor, plantVariation, readyPlants } from "../lib/cruise/plantPrep";
+import { CROWNS, crownFor, plantVariation, readyPlants, shadeBase } from "../lib/cruise/plantPrep";
 import { treeGeometry } from "../components/cruise/trees";
 import { IMPOSTOR_SIZE } from "../components/cruise/impostors";
 import { PLANT_RADIUS } from "../components/cruise/world";
@@ -150,6 +150,20 @@ describe("plants reloaded from the tile cache", () => {
     fresh.dispose();
     reloaded.dispose();
   }, 60_000);
+});
+
+describe("base shading", () => {
+  it("darkens a trunk's foot and leaves the foliage to its own shader", () => {
+    const g = shadeBase(treeGeometry("bush"));
+    const color = g.getAttribute("color"), leaf = g.getAttribute("foliage");
+    let darkestWood = 1;
+    for (let i = 0; i < leaf.count; i++) {
+      if (leaf.getX(i)) expect(color.getX(i)).toBe(1);
+      else darkestWood = Math.min(darkestWood, color.getX(i));
+    }
+    expect(darkestWood).toBeLessThan(0.85);
+    g.dispose();
+  });
 });
 
 describe("plant variation", () => {

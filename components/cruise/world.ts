@@ -1,5 +1,7 @@
+import { ContactMask, contactRadius, farCavity, fineAmbient, horizonPad, skyVisibility } from "../../lib/cruise/ambientBake";
+import { carryDecode } from "./groundDecode";
 import { streamGeometry, restoreStreamGeometry, publishGeometry, publishInstances, publishTriangles } from "./streamGeometry";
-import { installDecodeMaterial, measureAttributeBytes, packedColorsAttribute, packedNormalsAttribute, packedPositionsAttribute, quantizePositionsFixedStep, registerDecodeState, syncMeshDecode, type DecodeUniform } from "../../lib/cruise/meshPacking";
+import { installDecodeMaterial, measureAttributeBytes, packedColorsAttribute, packedNormalsAttribute, packedPositionsAttribute, quantizePositionsFixedStep, syncMeshDecode, type DecodeUniform } from "../../lib/cruise/meshPacking";
 import { grassTuft, meadowDetail } from "./grass";
 import { CameraFade } from "./cameraFade";
 import { RoadDetails, RoadsideDecor, decorBatch, propWriter, showDecor, type DecorBatch } from "./roadDetails";
@@ -20,7 +22,7 @@ import { SURFACE_BLOCK, SURFACE_DECLARATIONS, SURFACE_NORMAL, SURFACE_ROUGHNESS 
 import { SURFACE_TIERS, surfaceTier } from "../../lib/cruise/surfaceNoise";
 import { IMPOSTOR_SIZE, impostorMaterial, sceneryLod, sceneryTexture, sceneryTransition } from "./impostors";
 import { PlantSectors, PlantSlab, type PlantCull, type SlabCell } from "../../lib/cruise/plantSlab";
-import { selectPlantBatches, packPlantBatches, type BatchStats, type PlantBatch, type PlantSelection } from "../../lib/cruise/plantBatches";
+import { drawnCount, selectPlantBatches, packPlantBatches, type BatchStats, type PlantBatch, type PlantSelection } from "../../lib/cruise/plantBatches";
 import type { GraphicsDiagnostics } from "../../lib/cruise/graphicsDiagnostics";
 import type { ViewMasks } from "../../lib/cruise/visibility";
 import { BufferPool, runSlice, SCENERY_LOOKAHEAD } from "../../lib/cruise/streaming";
@@ -36,7 +38,7 @@ import { tileJob, type TileData, type TileJob } from "../../lib/cruise/tileJob";
 import { TileQueue } from "../../lib/cruise/tileQueue";
 import type { FarRequest, TileResponse, WorkerResponse } from "../../lib/cruise/tileWorker";
 import { lin, sampleFarPoint, sampleTileRow, tileHeight, createHeightBlocks, fillHeightBlocksFromGrid, finishHeightBlocks, addHeightSample, type HeightBlocks } from "../../lib/cruise/tileSample";
-import { crownFor, readyPlants, type PlantBand } from "../../lib/cruise/plantPrep";
+import { crownFor, readyPlants, shadeBase, type PlantBand } from "../../lib/cruise/plantPrep";
 import { createInstanceBounds, refreshInstanceBounds, type InstanceBounds } from "../../lib/cruise/instanceBounds";
 import { VIEW_KEY_SIZE, viewChanged } from "../../lib/cruise/visibility";
 import { createHorizon, ensureHorizon, clearHorizon, invalidateHorizon, horizonNeedsReset, insertOccluder, occluderFromAABB, queryOcclusion, horizonBinsForTier, type OccluderBlock, type OcclusionQuery } from "../../lib/cruise/horizon";
@@ -562,6 +564,10 @@ export class World {
   private readonly pt: RoadPoint = { x: 0, y: 0, z: 0, heading: 0, curvature: 0, grade: 0 };
 
   constructor(private readonly land: Landscape, maxAnisotropy: number) {
+    shadeBase(this.poleGeo);
+    shadeBase(this.signPostGeo);
+    this.signPostMat.vertexColors = true;
+    this.poleMat.vertexColors = true;
     this.woodland = gradientNoise(land.seed + 401);
     this.footing = new GroundProbe(land);
     this.barriers = new Barriers(land);
@@ -662,21 +668,20 @@ export class World {
         normal: new Float32Array(vertices * 3),
         color: new Float32Array(vertices * 3),
         verge: new Float32Array(vertices),
+        bakedLight: new Uint8Array(vertices * 3),
       };
       geometry.setAttribute("position", new THREE.Int16BufferAttribute(new Int16Array(vertices * 3), 3, true));
       geometry.setAttribute("normal", new THREE.Int16BufferAttribute(new Int16Array(vertices * 3), 3, true));
       geometry.setAttribute("color", new THREE.Uint8BufferAttribute(new Uint8Array(vertices * 3), 3, true));
       geometry.setAttribute("verge", new THREE.BufferAttribute(scratch.verge, 1));
+      geometry.setAttribute("bakedLight", new THREE.BufferAttribute(scratch.bakedLight, 3, true));
       (geometry.userData as Record<string, unknown>).scratch = scratch;
       geometry.userData.meshDecode = { scale: [1, 1, 1], offset: [0, 0, 0] } satisfies DecodeUniform;
       geometry.setDrawRange(0, index.length);
       const mesh = new THREE.Mesh(geometry, this.terrainMat);
       mesh.layers.enable(REFLECTION_LAYER);
       mesh.receiveShadow = true;
-      mesh.onBeforeRender = (_r, _s, camera, geometry, mat) => {
-        syncMeshDecode(mesh, mat as THREE.Material);
-        const depth = (mesh as unknown as { customDepthMaterial?: THREE.Material }).customDepthMaterial;
-        if (depth) syncMeshDecode(mesh, depth);
+      mesh.onBeforeRender = (_r, _s, camera, geometry) => {
         hideHorizonOccluded.call(mesh, _r as THREE.WebGLRenderer, _s as THREE.Scene, camera, geometry as THREE.BufferGeometry);
       };
       mesh.onAfterRender = (_r, _s, camera, geometry) => {
@@ -689,6 +694,7 @@ export class World {
     for (const kind of KINDS) {
       const tree = kind === "pine" || kind === "broad" || kind === "bush";
       const mat = tree ? treeMaterial(kind as Tree) : new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: kind === "rock", roughness: 0.92, envMapIntensity: 0.3, side: kind === "grass" || kind === "flower" ? THREE.DoubleSide : THREE.FrontSide });
+      if (tree) mat.vertexColors = true;
       if (kind !== "rock") this.sway(mat, kind === "grass" || kind === "flower" ? 0 : 0.8, kind === "grass" || kind === "flower" ? 0.16 : 0.035, kind === "grass" || kind === "flower", false, kind === "grass" || kind === "flower" ? 0 : 0.03, tree);
       if (tree) treeShape(mat, this.season, kind === "pine", false, this.wind);
       else if (kind === "grass" || kind === "flower") {
@@ -717,7 +723,7 @@ export class World {
       }
       if (tree) this.cameraFade.apply(mat, true);
       if (kind in IMPOSTOR_SIZE) sceneryTransition(mat, this.groundQuality, false, this.sceneryReach, this.sceneryShare, this.wind);
-      const slab = new PlantSlab(plantGeometry(kind), mat, CAP[kind], false);
+      const slab = new PlantSlab(shadeBase(plantGeometry(kind)), mat, CAP[kind], false);
       const m = slab.mesh;
       this.slabs.set(m, slab);
       this.plantSlabs.push(slab);
@@ -828,10 +834,8 @@ export class World {
       this.surfaces.push(tex);
     }
     const mat = this.terrainMat;
-    const terrainDecode = { offset: new THREE.Vector3(0, 0, 0), scale: new THREE.Vector3(1, 1, 1) };
-    (mat.userData as Record<string, unknown>).decodeState = terrainDecode;
-    registerDecodeState(mat, terrainDecode);
     mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uFineShading = this.fineShading;
       shader.uniforms.uSeason = this.season;
       shader.uniforms.uDetail = { value: this.detail };
       shader.uniforms.uGrass = { value: this.surfaces[0] };
@@ -841,14 +845,20 @@ export class World {
       shader.uniforms.uSurface = this.surface;
       shader.uniforms.uSurfaceTile = this.surfaceDetail.ground;
       shader.uniforms.uRoadWet = this.roadWet;
-      shader.uniforms.uDecodeOffset = { value: terrainDecode.offset };
-      shader.uniforms.uDecodeScale = { value: terrainDecode.scale };
       shader.vertexShader = shader.vertexShader
-        .replace("#include <common>", "#include <common>\nuniform vec3 uDecodeOffset;\nuniform vec3 uDecodeScale;\nattribute float verge; varying vec3 vGround; varying vec3 vSlope; varying float vVerge;")
-        .replace("#include <begin_vertex>", "#include <begin_vertex>\ntransformed = transformed * uDecodeScale + uDecodeOffset;")
-        .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvGround = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz; vSlope = normalize(mat3(modelMatrix) * normal); vVerge = verge;");
+        .replace("#include <common>", "#include <common>\nattribute vec3 decodeOffset; attribute vec3 decodeScale;\nattribute vec3 bakedLight; varying vec3 vBake; attribute float verge; varying vec3 vGround; varying vec3 vSlope; varying float vVerge;")
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\ntransformed = transformed * decodeScale + decodeOffset;")
+        .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvGround = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz; vSlope = normalize(mat3(modelMatrix) * normal); vVerge = verge; vBake = bakedLight;");
       shader.fragmentShader = shader.fragmentShader
-        .replace("#include <common>", "#include <common>\nuniform sampler2D uDetail, uGrass, uDirt, uRock; uniform float uGroundQuality; uniform float uSeason;\nvarying vec3 vGround; varying vec3 vSlope; varying float vVerge;\n" + SURFACE_DECLARATIONS)
+        .replace("#include <common>", "#include <common>\nvarying vec3 vBake; uniform sampler2D uDetail, uGrass, uDirt, uRock; uniform float uGroundQuality; uniform float uSeason;\nvarying vec3 vGround; varying vec3 vSlope; varying float vVerge; uniform float uFineShading;\n" + SURFACE_DECLARATIONS)
+        .replace("#include <aomap_fragment>", `#include <aomap_fragment>
+          float contact = smoothstep(0.008, mix(0.31, 0.27, uFineShading), vBake.z) * smoothstep(0.5, 3.0, vVerge) * smoothstep(${WATER_Y.toFixed(2)}, ${(WATER_Y+1).toFixed(2)}, vGround.y);
+          // Far plants are thinned out as cards, so their marks fade with them.
+          contact *= 1.0 - smoothstep(220.0, 400.0, distance(vGround.xz, cameraPosition.xz));
+          float cavity = min(0.68, vBake.x * 1.4 * (1.0 - 0.3*vBake.y));
+          reflectedLight.indirectDiffuse *= (1.0 - cavity) * (1.0 - 0.84*contact);
+          // The midday sun swamps the sky light, so hollows and footprints take some of it too.
+          reflectedLight.directDiffuse *= (1.0 - mix(0.5, 0.8, uFineShading)*cavity) * (1.0 - 0.68*contact);`)
         .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>\n${SURFACE_ROUGHNESS}`)
         .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>\n${SURFACE_NORMAL}`)
         .replace(
@@ -982,16 +992,15 @@ export class World {
         fi.push(a, a + F, a + 1, a + 1, a + F, a + F + 1);
       }
     }
+    fg.setAttribute("bakedLight", new THREE.BufferAttribute(new Uint8Array(F * F * 3), 3, true));
     fg.setIndex(fi);
     fg.setAttribute("normal", new THREE.BufferAttribute(new Float32Array(F * F * 3), 3));
     fg.setAttribute("verge", new THREE.Float32BufferAttribute(new Float32Array(F * F).fill(1000), 1));
+    carryDecode(fg);
     const far = new THREE.Mesh(fg, this.terrainMat);
     far.frustumCulled = false;
     far.layers.enable(REFLECTION_LAYER);
-    far.onBeforeRender = (_r, _s, camera, geometry, mat) => {
-      syncMeshDecode(far, mat as THREE.Material);
-      const depth = (far as unknown as { customDepthMaterial?: THREE.Material }).customDepthMaterial;
-      if (depth) syncMeshDecode(far, depth);
+    far.onBeforeRender = (_r, _s, camera, geometry) => {
       hideHorizonOccluded.call(far, _r as THREE.WebGLRenderer, _s as THREE.Scene, camera, geometry as THREE.BufferGeometry);
     };
     far.onAfterRender = (_r, _s, camera, geometry) => {
@@ -1006,6 +1015,16 @@ export class World {
    * frames: tiles beyond the new reach go, missing ones are built nearest first.
    */
   setRange(range: Range, tier: Tier = "medium"): void {
+    if (tier !== this.ambientTier) {
+      this.ambientTier = tier;
+      this.cancelTile();
+      for (const key of this.tiles.keys()) this.staleTiles.add(key);
+      this.tilesPending = true;
+      this.fineShading.value = fineAmbient(tier) ? 1 : 0;
+      for (const tile of this.tiles.values()) this.refreshContacts(tile.ix, tile.iz);
+      this.cancelFar();
+      this.farCentre = "";
+    }
     this.water.setTier(tier);
     this.horizonTier = tier === "low" ? 0 : tier === "medium" ? 1 : tier === "high" ? 2 : 3;
     this.wind.uFoliageQuality.value = this.horizonTier;
@@ -1024,6 +1043,8 @@ export class World {
     this.cancelChunk();
     if (old.ring !== range.ring) this.offsets = tileOffsets(range.ring);
     this.range = range;
+    // Contacts follow the plants drawn, so a new density lays them again.
+    if (old.density !== range.density) for (const tile of this.tiles.values()) this.refreshContacts(tile.ix, tile.iz);
     this.updateSurface();
     this.shadowEpoch++;
     this.cancelFar();
@@ -1287,6 +1308,10 @@ ${FOLIAGE_GLSL}`)
         this.group.remove(tile.mesh);
         this.tilePool.release(tile.mesh);
         this.tiles.delete(key);
+        for (let j = iz - 1; j <= iz + 1; j++) for (let k = ix - 1; k <= ix + 1; k++) {
+          const near = this.tiles.get(`${k},${j}`);
+          if (near) this.unshaded.add(near);
+        }
         activeTiles[i] = activeTiles[activeTiles.length - 1];
         activeTiles.pop();
         this.staleTiles.delete(key);
@@ -1297,6 +1322,9 @@ ${FOLIAGE_GLSL}`)
         prunedTile = true;
       } else if (moved) this.water.addTile(ix, iz, tile.mesh.geometry.getAttribute("position").array);
     }
+    // once each, however many neighbours went (a tile dropped later in the loop is skipped)
+    for (const { ix, iz } of this.unshaded) this.refreshContacts(ix, iz);
+    this.unshaded.clear();
     if (prunedTile) this.invalidateHorizonState();
     // build the missing ones, nearest first
     const want = this.wanted;
@@ -1484,6 +1512,60 @@ ${FOLIAGE_GLSL}`)
   /** Told when built ground had to be redone (anything caching heights should forget them). */
   onRoadGrew: (() => void) | null = null;
 
+  private ambientTier: Tier = "medium";
+  private readonly mask = new ContactMask();
+  private readonly unshaded = new Set<Tile>();
+  private readonly fineShading = { value: 0 };
+
+  private refreshAround(ix: number, iz: number) {
+    for (let j = iz-1; j <= iz+1; j++) for (let i = ix-1; i <= ix+1; i++) this.refreshContacts(i, j);
+  }
+
+  private refreshContacts(ix: number, iz: number) {
+    const tile = this.tiles.get(`${ix},${iz}`);
+    const fine = fineAmbient(this.ambientTier);
+    if (!tile) return;
+    const mask = this.mask;
+    mask.reset(this.ambientTier, RES+1);
+    const x = ix*TILE, z = iz*TILE;
+    for (let j = iz-1; j <= iz+1; j++) for (let i = ix-1; i <= ix+1; i++) {
+      const other = this.tiles.get(`${i},${j}`);
+      if (!other) continue;
+      for (const kind of ["pine","broad","rock","bush"] as const) {
+        for (const band of other.ready![kind]) {
+          const m = band.mats;
+          const drawn = drawnCount(band.cols.length/3, this.range.density, band.fraction);
+          for (let k = 0; k < drawn*16; k += 16) {
+            mask.stamp(m[k+12]-x, m[k+14]-z, contactRadius(Math.hypot(m[k], m[k+2])*PLANT_RADIUS[kind], fine), TILE);
+          }
+        }
+      }
+    }
+    for (const group of this.chunks.values()) {
+      const a = group.userData.contacts as number[];
+      if (a) for (let k = 0; k < a.length; k += 2) mask.stamp(a[k]-x, a[k+1]-z, fine ? 3 : 4.6, TILE, 0.6);
+    }
+    const attr = tile.mesh.geometry.getAttribute("bakedLight");
+    for (let j = 0; j <= RES; j++) for (let i = 0; i <= RES; i++) {
+      attr.setZ(j*(RES+1)+i, mask.sample(i/RES,j/RES));
+    }
+    attr.needsUpdate = true;
+  }
+
+  private refreshProps(group: THREE.Group) {
+    const a = group.userData.contacts as number[];
+    if (!a) return;
+    const touched = new Set<Tile>();
+    for (let k = 0; k < a.length; k += 2) {
+      for (let j = Math.floor((a[k+1]-6)/TILE); j <= Math.floor((a[k+1]+6)/TILE); j++)
+        for (let i = Math.floor((a[k]-6)/TILE); i <= Math.floor((a[k]+6)/TILE); i++) {
+          const tile = this.tiles.get(`${i},${j}`);
+          if (tile) touched.add(tile);
+        }
+    }
+    for (const tile of touched) this.refreshContacts(tile.ix, tile.iz);
+  }
+
   private buildTile(ix: number, iz: number) {
     for (const _ of this.buildTileSteps(ix, iz)) void _;
   }
@@ -1522,6 +1604,26 @@ ${FOLIAGE_GLSL}`)
       sampleTileRow(this.land, dist, x0, z0, step, N, j, hs, cols, vergeSamples, q);
       yield;
     }
+    // Extend only the fine bake. Cached and worker heights retain their one-cell halo.
+    const tier = this.ambientTier;
+    const pad = horizonPad(tier);
+    const stride = N + 2 * pad;
+    const horizon = pad === 1 ? hs : new Float32Array(stride * stride);
+    if (pad > 1) {
+      // The existing road query covers WILD_M beyond the tile, including this halo.
+      for (let j = 0; j < stride; j++) {
+        for (let i = 0; i < stride; i++) {
+          if (i >= pad - 1 && i <= stride - pad && j >= pad - 1 && j <= stride - pad) {
+            horizon[j * stride + i] = hs[(j - pad + 1) * B + i - pad + 1];
+            continue;
+          }
+          const x = x0 + (i - pad) * step, z = z0 + (j - pad) * step;
+          dist.terrainQuery(x, z, q);
+          horizon[j * stride + i] = this.land.height(x, z, q[0], q[1], step, dist.lastS);
+        }
+        yield;
+      }
+    }
     const border = this.border;
     const geo = mesh.geometry;
     const scratch = (geo.userData as { scratch: { position: Float32Array; normal: Float32Array; color: Float32Array; verge: Float32Array } }).scratch;
@@ -1530,9 +1632,14 @@ ${FOLIAGE_GLSL}`)
     const colors = scratch.color;
     const verge = scratch.verge;
     colors.set(cols);
+    const light = (geo.getAttribute("bakedLight") as THREE.BufferAttribute).array as Uint8Array;
     for (let j = 0; j < N; j++) {
       for (let i = 0; i < N; i++) {
         const k = (j * N + i) * 3;
+        const sky = skyVisibility(horizon, (j + pad) * stride + i + pad, stride, step, tier);
+        light[k] = Math.round(255 * (1 - sky));
+        light[k + 1] = Math.round(255 * Math.min(1, (cols[k] + cols[k + 1] + cols[k + 2]) / 3));
+        light[k + 2] = 0;
         if (saved) {
           dist.terrainQuery(x0 + i * step, z0 + j * step, q);
           verge[j * N + i] = q[0] - (dist.lastIndex >= 0 ? roadHalfAt(dist.lastIndex * STEP) : ROAD_HALF);
@@ -1588,6 +1695,7 @@ ${FOLIAGE_GLSL}`)
       addHeightSample(blocks, x0 + bx, z0 + bz, by);
       nor.copyWithin(bottom * 3, top * 3, top * 3 + 3);
       colors.copyWithin(bottom * 3, top * 3, top * 3 + 3);
+      light.copyWithin(bottom * 3, top * 3, top * 3 + 3);
       verge[bottom] = verge[top];
       if (i % 8 === 7) yield;
     }
@@ -1604,7 +1712,9 @@ ${FOLIAGE_GLSL}`)
     if (colPacked) geo.setAttribute("color", colPacked.attr);
     else geo.setAttribute("color", new THREE.BufferAttribute(colors.slice(0, vertexCount * 3), 3));
     geo.attributes.verge.needsUpdate = true;
+    (geo.getAttribute("bakedLight") as THREE.BufferAttribute).needsUpdate = true;
     geo.userData.meshDecode = posPacked.decode;
+    carryDecode(geo);
     geo.userData.packError = { position: posPacked.maxError, normal: norPacked.maxError, color: colPacked?.maxError ?? 0 };
     (geo.userData as Record<string, unknown>).originalAttributeBytes = vertexCount * (3 * 4 + 3 * 4 + 3 * 4 + 1 * 4);
     (geo.userData as Record<string, unknown>).packedAttributeBytes = measureAttributeBytes(geo);
@@ -1726,6 +1836,7 @@ ${FOLIAGE_GLSL}`)
       this.horizonTiles.push(tile);
     }
     this.tiles.set(key, tile);
+    this.refreshAround(ix, iz);
     this.invalidateHorizonState();
     this.water.addTile(ix, iz, pos);
     if (!saved) {
@@ -2186,6 +2297,12 @@ ${FOLIAGE_GLSL}`)
     geo.attributes.color.array.set(col.array.subarray(0, size));
     geo.attributes.normal.array.set(normals.subarray(0, size));
     geo.attributes.position.needsUpdate = geo.attributes.color.needsUpdate = geo.attributes.normal.needsUpdate = true;
+    const light = geo.getAttribute("bakedLight") as THREE.BufferAttribute;
+    const fine = fineAmbient(this.ambientTier);
+    for (let j = 0; j < F; j++) {
+      for (let i = 0; i < F; i++) light.setX(j * F + i, fine ? farCavity(heights, F, i, j, FAR_STEP) : 0);
+    }
+    light.needsUpdate = true;
     geo.computeBoundingSphere();
     let minY = Infinity, maxY = -Infinity;
     const pa = geo.attributes.position.array as Float32Array;
@@ -2279,6 +2396,7 @@ ${FOLIAGE_GLSL}`)
     this.decor.release((g.userData.decor ?? []) as DecorBatch[]);
     this.releaseRoad(g);
     this.chunks.delete(c);
+    this.refreshProps(g);
   }
 
   sampleAcoustics(x: number, y: number, z: number, out: AcousticSample): void {
@@ -2343,6 +2461,7 @@ ${FOLIAGE_GLSL}`)
     mesh.onBeforeRender = (_r, _s, _c, _g, mat) => { syncDecode(mesh, mat as THREE.Material); };
     // At most one split per interval, eight points per bank ring on each side.
     const bank = new THREE.Mesh(streamGeometry(2 * (2 * CHUNK + 1) * 8, { position: 3, normal: 3, color: 3, verge: 1 }, 2 * CHUNK * 7 * 6), this.terrainMat);
+    bank.geometry.setAttribute("bakedLight", new THREE.BufferAttribute(new Uint8Array(2 * (2 * CHUNK + 1) * 8 * 3), 3, true));
     bank.onBeforeRender = (_r, _s, _c, _g, mat) => { syncDecode(bank, mat as THREE.Material); };
     const edge = new THREE.Mesh(streamGeometry(CHUNK * 30, { position: 3, normal: 3 }), this.wallMats.jersey);
     edge.onBeforeRender = (_r, _s, _c, _g, mat) => { syncDecode(edge, mat as THREE.Material); };
@@ -2541,6 +2660,7 @@ ${FOLIAGE_GLSL}`)
       }
     }
     publishGeometry(bg, bankVertices, bankIndices, { pack: true, maxPositionError: 0.002, positionStep: [1 / 256, 1 / 256, 1 / 256], origin: [ox, oy, oz] });
+    carryDecode(bg);
     yield;
     bank.name = "road earthwork";
     bank.receiveShadow = true;
@@ -2710,6 +2830,8 @@ ${FOLIAGE_GLSL}`)
     // chevron boards on the outside of the tight bends, every 16 m, facing the traffic coming
     const nb = slot.nb;
     nb.fill(0);
+    const contacts: number[] = [];
+    group.userData.contacts = contacts;
     let ns = 0;
     const m4s = slot.matrix;
     for (let i = 0; i < CHUNK; i += 8) {
@@ -2726,6 +2848,7 @@ ${FOLIAGE_GLSL}`)
       m4s.setPosition(p.x + rx * d - ox, base, p.z + rz * d - oz);
       const which = p.curvature > 0 ? 0 : 1; // the arrows point the way the road turns
       boards[which].setMatrixAt(nb[which]++, m4s);
+      contacts.push(p.x + rx*d, p.z + rz*d);
       signPosts.setMatrixAt(ns++, m4s);
     }
     boards[0].count = nb[0];
@@ -2758,6 +2881,7 @@ ${FOLIAGE_GLSL}`)
       m4s.setPosition(a.x - ox, a.y - oy, a.z - oz);
       const age = weathering(this.land.seed, sAt, a.side as 1 | -1);
       poles.setColorAt(np2, tint.setRGB(age, age * 0.97, age * 0.94));
+      contacts.push(a.x, a.z);
       poles.setMatrixAt(np2++, m4s);
       // three wires to the next pole, sagging about half a metre
       const b = poleAt(sAt + 50);
@@ -2869,6 +2993,7 @@ ${FOLIAGE_GLSL}`)
     group.userData.decorTier = tier;
     this.group.add(group);
     this.chunks.set(c, group);
+    this.refreshProps(group);
     return group;
   }
 

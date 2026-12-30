@@ -37,6 +37,9 @@ export interface BatchStats {
   rejectedBatches: number;
 }
 
+/** How many of a cell's `total` plants are drawn solid: always the first ones. */
+export const drawnCount = (total: number, density: number, fraction: number) => Math.floor(total * density + fraction);
+
 /** Chooses the cells (and how many instances of each) that fill one instanced mesh, in tile order. */
 export function selectPlantBatches<T extends PlantCell>(
   s: PlantSelection & { tiles: Iterable<{ ix: number; iz: number; ready: T[] }> },
@@ -57,7 +60,7 @@ export function selectPlantBatches<T extends PlantCell>(
       const fromTileCentre = Math.hypot(src.x - (camTile.x + 0.5) * tileSize, src.z - (camTile.z + 0.5) * tileSize);
       const density = distant ? Math.min(1, s.density * sceneryDensity(Math.max(0, fromTileCentre - tileSize / Math.SQRT2 - SCENERY_CELL / Math.SQRT2), s.reach) + 0.04) : s.density;
       const total = src.cols.length / 3;
-      const count = distant ? Math.ceil(total * density) : Math.floor(total * density + src.fraction);
+      const count = distant ? Math.ceil(total * density) : drawnCount(total, density, src.fraction);
       if (count) {
         // pool[i] is only ever the i-th pushed batch of a pass, so sorting `out` cannot alias two slots
         const slot = out.length;

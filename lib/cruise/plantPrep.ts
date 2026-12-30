@@ -106,3 +106,19 @@ export function *readyPlants(list: number[], seed: number, crown?: Crown): Gener
   }
   return bands;
 }
+
+/** Shared vertex tint multiplies the colour of each instance. Leaves are left to their own shader's shading. */
+export function shadeBase(g: THREE.BufferGeometry) {
+  const p = g.getAttribute("position");
+  const leaf = g.getAttribute("foliage");
+  const color = g.getAttribute("color") ?? new THREE.BufferAttribute(new Float32Array(p.count*3).fill(1), 3);
+  g.computeBoundingBox();
+  const { min, max } = g.boundingBox!;
+  for (let i = 0; i < p.count; i++) {
+    if (leaf?.getX(i)) continue;
+    const f = 1 - 0.62 *(1 - (p.getY(i)-min.y)/Math.max(0.001, max.y-min.y))**2;
+    color.setXYZ(i, color.getX(i)*f, color.getY(i)*f, color.getZ(i)*f);
+  }
+  g.setAttribute("color", color);
+  return g;
+}
