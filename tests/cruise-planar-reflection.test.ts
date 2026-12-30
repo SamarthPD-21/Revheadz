@@ -104,9 +104,9 @@ describe("receiver choice and cadence", () => {
 
   const pose = (x: number, turn = 0) => new Float64Array([x, 2, 0, 0, Math.sin(turn / 2), 0, Math.cos(turn / 2)]);
 
-  it("captures at most every second frame while moving", () => {
+  it("captures every frame while moving", () => {
     const schedule = new ReflectionSchedule(7);
-    expect([0, 1, 2, 3, 4].map((i) => schedule.due("water", pose(i * 0.3)))).toEqual([true, false, true, false, true]);
+    expect([0, 1, 2, 3, 4].map((i) => schedule.due("water", pose(i * 0.3)))).toEqual([true, true, true, true, true]);
   });
 
   it("holds a still picture, refreshing it only now and then", () => {

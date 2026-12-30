@@ -110,8 +110,8 @@ export function chooseReceiver(wet: number, roadConfidence: number, waterVisible
 }
 
 /**
- * When to redraw the reflection: at most every second frame while things move, at once after a
- * jump or a change of receiver, and only now and then while nothing changes. `state` starts with
+ * When to redraw the reflection: every frame while things move, so it never steps behind the
+ * view it is shown in, and only now and then while nothing changes. `state` starts with
  * the camera's position and quaternion; anything after that is compared for change.
  */
 export class ReflectionSchedule {
@@ -136,7 +136,7 @@ export class ReflectionSchedule {
       const turned = Math.abs(state[3] * last[3] + state[4] * last[4] + state[5] * last[5] + state[6] * last[6]);
       due = moved > JUMP_M || turned < JUMP_COS;
     }
-    if (!due && this.age >= 2) {
+    if (!due) {
       due = this.age >= REFRESH_FRAMES;
       for (let i = 0; !due && i < last.length; i++) due = Math.abs(state[i] - last[i]) > 1e-4;
     }

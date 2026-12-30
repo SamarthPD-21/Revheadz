@@ -20,7 +20,7 @@ import { PostPipeline } from "./postPipeline";
 import { PlanarReflection, REFLECTION_LAYER, type PlanarView } from "./planarReflection";
 import { bridgeAt } from "../../lib/cruise/verge";
 import { emissiveSignal } from "./emissiveBloom";
-import { FeatureGovernor, FRAME_CEILING_MS, GPU_BUDGET_MS, type QualityFeatures, type Tier } from "../../lib/cruise/graphicsQuality";
+import { EFFECT_POLICIES, FeatureGovernor, FRAME_CEILING_MS, GPU_BUDGET_MS, type QualityFeatures, type Tier } from "../../lib/cruise/graphicsQuality";
 import { easeHour, hourArc, HOURS_PER_S } from "../../lib/cruise/hourTransition";
 import { FIXED_WEATHER, forecastCloud, forecastCycle, sampleWeather, type Forecast } from "../../lib/cruise/forecast";
 import { mulberry32 } from "../../lib/cruise/noise";
@@ -426,7 +426,8 @@ export class CruiseScene {
     if (gpu !== undefined && Number.isFinite(gpu)) {
       this.planarGpuMs += (gpu - this.planarGpuMs) * 0.05;
       if (this.planarGpuMs > FRAME_CEILING_MS) this.planarHeld = true;
-      else if (this.planarGpuMs < GPU_BUDGET_MS) this.planarHeld = false;
+      // leave room for the mirror itself, or bringing it back puts it straight out again
+      else if (this.planarGpuMs < GPU_BUDGET_MS - EFFECT_POLICIES.planarReflections.costMs) this.planarHeld = false;
     }
     if (!this.planarAllowed) {
       this.planar.off();
