@@ -58,8 +58,8 @@ export const MODELS: Record<string, ModelEntry> = {
   boxer4_rally: { file: "model.glb" },
   ferrari_f2004: { file: "model.glb", yawDeg: 180, swapWheelNames: true },
   gp_racer: { file: "model.glb", yawDeg: 180, swapWheelNames: true },
-  ninja_h2: { file: "model.glb", yawDeg: 180, swapWheelNames: true, swapLamps: true },
+  ninja_h2: { file: "model.glb", yawDeg: 180, swapWheelNames: true },
   panigale_v4: { file: "model.glb" },
   superbike_i4: { file: "model.glb" },
-  vtwin_cruiser: { file: "model.glb", yawDeg: 180, swapWheelNames: true, swapLamps: true },
+  vtwin_cruiser: { file: "model.glb", yawDeg: 180, swapWheelNames: true },
 };

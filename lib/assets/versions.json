@@ -95,8 +95,8 @@
     "sounds": "b171aa1bb1"
   },
   "ninja_h2": {
-    "card": "42ccef937b",
-    "model": "a0208be154",
+    "card": "de92d26e15",
+    "model": "fb201b24a0",
     "sounds": "900fde6f07"
   },
   "pagani_zonda": {
@@ -105,8 +105,8 @@
     "sounds": "0780e4d955"
   },
   "panigale_v4": {
-    "card": "cd51275036",
-    "model": "19394ef3e4",
+    "card": "540729f044",
+    "model": "a83e69cbec",
     "sounds": "99752c6c68"
   },
   "porsche_gt3rs": {
@@ -135,8 +135,8 @@
     "sounds": "319f80074b"
   },
   "superbike_i4": {
-    "card": "7a8c5c4e3d",
-    "model": "f6efebba6e",
+    "card": "c779ad6692",
+    "model": "42599589a8",
     "sounds": "e5adecda37"
   },
   "supra_mk4": {
@@ -170,8 +170,8 @@
     "sounds": "c71d5e0ca2"
   },
   "vtwin_cruiser": {
-    "card": "859f405404",
-    "model": "7b029ca15a",
+    "card": "3c1bb836fc",
+    "model": "48260c8015",
     "sounds": "082fb23a90"
   }
 }

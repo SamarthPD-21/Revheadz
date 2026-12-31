@@ -18,7 +18,7 @@ render() {
   local accent
   accent="$(node -e 'console.log(require("./scripts/blender/replacement-sources.json")[process.argv[1]]?.cardPaint ?? require("./public/vehicles/" + process.argv[1] + "/config.json").ui.accent)' "$id")"
   local angle=-38
-  case "$id" in ferrari_f2004|gp_racer) angle=142 ;; esac  # these two face the other way in their models
+  case "$id" in ferrari_f2004|gp_racer|ninja_h2|vtwin_cruiser) angle=142 ;; esac  # these face the other way in their models
   if ! "$BLENDER" --disable-autoexec --background --threads "${BLENDER_THREADS:-2}" --factory-startup --python-exit-code 1 --python scripts/blender/render_cards.py -- "public/vehicles/$id/model.glb" "$TMP_CARDS/$id.png" "$accent" "$angle" > "$TMP_CARDS/$id.log" 2>&1; then
     cat "$TMP_CARDS/$id.log"
     return 1
