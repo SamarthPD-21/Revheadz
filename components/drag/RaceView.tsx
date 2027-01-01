@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { AudioEngine } from "../../lib/audio/AudioEngine";
 import { driveWithCpu, type CpuSkill } from "../../lib/drag/cpu";
 import { rateLaunch, rateShift, type Tone } from "../../lib/drag/rating";
-import { decide, DragRun, QUARTER_MILE_M, STAGE_MS, TREE_MS, type DriveKey, type DriveLog, type RunResult } from "../../lib/drag/race";
+import { decide, DragRun, QUARTER_MILE_M, redLightCall, STAGE_MS, TREE_MS, type DriveKey, type DriveLog, type RunResult } from "../../lib/drag/race";
 import type { SimListener, SimState } from "../../lib/sim/types";
 import type { VehicleConfig } from "../../lib/vehicles/types";
 import { CarArt } from "../CarArt";
@@ -383,11 +383,12 @@ export function RaceView({ me, opp, startAt, opponent, audio, oppAudio, sfx, onI
         const by = Number.isFinite(margin) ? ` by ${(margin / 1000).toFixed(3)} s` : "";
         const rt = (r: RunResult) => (r.reactionMs === null ? "–" : r.redLight ? "RED" : (r.reactionMs / 1000).toFixed(3));
         const sub = `Reaction ${rt(run.result!)} vs ${rt(or.result!)}`;
+        const red = redLightCall(run.result!, or.result!, "They");
         race.outcome =
           w === "a"
-            ? { word: "WIN", text: or.result!.redLight ? "They red-lit" : by ? by.trim() : "They didn't finish", sub, tone: "win", at: now }
+            ? { word: "WIN", text: red ? red.banner : by ? by.trim() : "They didn't finish", sub, tone: "win", at: now }
             : w === "b"
-              ? { word: run.result!.redLight ? "RED LIGHT" : "LOSE", text: run.result!.redLight ? "You jumped the green" : by ? by.trim() : "You didn't finish", sub, tone: "lose", at: now }
+              ? { word: run.result!.redLight ? "RED LIGHT" : "LOSE", text: red ? red.banner : by ? by.trim() : "You didn't finish", sub, tone: "lose", at: now }
               : { word: "DEAD HEAT", text: "Nothing in it", sub, tone: "tie", at: now };
         if (w === "a") sfx.crowd(true);
         navigator.vibrate?.(w === "a" ? [30, 60, 30, 60, 90] : 80);

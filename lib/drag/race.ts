@@ -421,6 +421,18 @@ export function bracketOffsets(dialA: number, dialB: number): [number, number] {
 
 export type Outcome = "a" | "b" | "tie";
 
+export function redLightCall(mine: Pick<RunResult, "redLight" | "reactionMs">, theirs: Pick<RunResult, "redLight" | "reactionMs">, oppName: string): { headline: string; detail: string; banner: string } | null {
+  if (!mine.redLight && !theirs.redLight) return null;
+  if (!theirs.redLight) return { headline: "Red light! You jumped the start.", detail: "You left before the green.", banner: "You jumped the green" };
+  if (!mine.redLight) return { headline: `${oppName} red-lit. You win.`, detail: `${oppName} left before the green.`, banner: "They red-lit" };
+  // both did: the one further ahead of the green loses, as in decide()
+  const early = mine.reactionMs! - theirs.reactionMs!;
+  if (early === 0) return { headline: "You both jumped together. Dead heat!", detail: "You both left before the green.", banner: "You both jumped" };
+  return early > 0
+    ? { headline: `${oppName} jumped first. You win.`, detail: `You both left before the green, ${oppName} first.`, banner: "They jumped first" }
+    : { headline: "Red light! You jumped first.", detail: "You both left before the green, you first.", banner: "You jumped first" };
+}
+
 /**
  * Who reached the finish first, counting the bracket head start. A red light loses
  * (both red: the earlier one loses), a no-start loses.

@@ -10,7 +10,7 @@ import { hostRoom, joinRoom, normaliseCode, randomCode, type Message, type Playe
 import { copyText, shareOrCopy, type ShareResult } from "../../lib/ui/share";
 import { loadTrackTime, saveTrackTime, type TimeOfDay } from "../../lib/ui/trackTime";
 import { CLASSES, classOf, type DragClass } from "../../lib/drag/classes";
-import { decide, dialIn, type DriveKey, type DriveLog, type RunResult } from "../../lib/drag/race";
+import { decide, dialIn, redLightCall, type DriveKey, type DriveLog, type RunResult } from "../../lib/drag/race";
 import { Simulation } from "../../lib/sim/Simulation";
 import { getVehicle } from "../../lib/vehicles";
 import type { VehicleConfig } from "../../lib/vehicles/types";
@@ -966,11 +966,10 @@ function TimeSlip({
 }) {
   void offsets; // heads-up: both zero
   const { outcome, marginMs, mine, theirs } = result;
-  const headline = mine.redLight
-    ? "Red light! You jumped the start."
-    : theirs?.redLight
-      ? `${oppName} red-lit. You win.`
-      : outcome === "win"
+  const red = theirs ? redLightCall(mine, theirs, oppName) : mine.redLight ? { headline: "Red light! You jumped the start." } : null;
+  const headline = red
+    ? red.headline
+    : outcome === "win"
         ? `You win by ${fmt(marginMs)} s`
         : outcome === "lose"
           ? `${oppName} wins by ${fmt(marginMs)} s`
@@ -1057,12 +1056,11 @@ function TimeSlip({
  */
 function Breakdown({ mine, theirs, myCfg, oppCfg, oppName, outcome }: { mine: RunResult; theirs: RunResult; myCfg: VehicleConfig; oppCfg: VehicleConfig; oppName: string; outcome: Result["outcome"] }) {
   if (mine.redLight || theirs.redLight || mine.dnf || theirs.dnf) {
-    const who = mine.redLight ? "You" : theirs.redLight ? oppName : mine.dnf ? "You" : oppName;
-    const what = mine.redLight || theirs.redLight ? "left before the green: a red light loses, whatever happens after" : "never launched";
+    const red = redLightCall(mine, theirs, oppName);
     return (
       <div className="breakdown">
         <p className="breakdown-verdict">
-          {who} {what}.
+          {red ? `${red.detail} A red light loses, whatever happens after.` : `${mine.dnf ? "You" : oppName} never launched.`}
         </p>
       </div>
     );
